@@ -5,7 +5,10 @@ accident, the OAuth page must not reflect input, and roles must not escalate.
 These run without a DB or Redis.
 """
 
+import ast
+import importlib
 import socket
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -17,8 +20,11 @@ from app.ai import registry as registry_module
 from app.main import app
 from app.routers import rbac
 from app.routers.oauth import _is_allowed_redirect_uri, _login_form
-from app.services import kb_service
+from app.routers import sources as sources_router
+from app.services import auth_service, kb_service
 from app.services.auth_service import get_current_user
+from app.services.permission_engine import can_access_skill
+from app.services.storage_service import safe_content_type
 
 # API routes that are public on purpose.
 PUBLIC_API_ROUTES = {"/api/auth/login", "/api/auth/status", "/api/health"}
@@ -163,46 +169,141 @@ async def test_internal_urls_are_refused(url):
         await kb_service._extract_text_from_url(url)
 
 
+def _fake_network(monkeypatch, resolve, handler):
+    """`resolve` maps a host to an address; `handler` answers the actual connection."""
+    monkeypatch.setattr(
+        kb_service.socket, "getaddrinfo",
+        lambda host, port, *_, **__: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", (resolve(host), port))
+        ],
+    )
+    monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(handler))
+
+
 @pytest.mark.asyncio
 async def test_redirect_to_internal_address_is_refused(monkeypatch):
-    def resolve(host, port, *_, **__):
-        ip = "93.184.215.14" if host == "public.example" else host
-        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port))]
-
-    monkeypatch.setattr(kb_service.socket, "getaddrinfo", resolve)
     seen = []
 
     def handler(request):
         seen.append(request.url.host)
         return httpx.Response(302, headers={"location": "http://10.0.0.1/secret"})
 
-    real_client = httpx.AsyncClient
-    monkeypatch.setattr(
-        httpx, "AsyncClient",
-        lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw),
-    )
+    _fake_network(monkeypatch, lambda h: "93.184.215.14" if h == "public.example" else h, handler)
     with pytest.raises(ValueError, match="internal"):
         await kb_service._extract_text_from_url("http://public.example/")
-    assert seen == ["public.example"]
+    assert seen == ["93.184.215.14"]
+
+
+@pytest.mark.asyncio
+async def test_connects_to_the_address_that_was_checked(monkeypatch):
+    """A name that turns internal after the check must not be resolved again."""
+    answers = iter(["93.184.215.14", "10.0.0.1"])
+    seen = []
+
+    def handler(request):
+        seen.append((request.url.host, request.headers["host"], request.extensions["sni_hostname"]))
+        return httpx.Response(200, text="ok")
+
+    _fake_network(monkeypatch, lambda _h: next(answers), handler)
+    content = await kb_service._extract_text_from_url("https://public.example/")
+    assert content[0]["content"] == "ok"
+    assert seen == [("93.184.215.14", "public.example", "public.example")]
 
 
 @pytest.mark.asyncio
 async def test_public_html_page_becomes_markdown(monkeypatch):
-    monkeypatch.setattr(
-        kb_service.socket, "getaddrinfo",
-        lambda host, port, *_, **__: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", port))],
-    )
     page = "<html><head><script>x()</script></head><body><h1>Quy trình</h1><p>Nội dung</p></body></html>"
-    real_client = httpx.AsyncClient
-    monkeypatch.setattr(
-        httpx, "AsyncClient",
-        lambda **kw: real_client(
-            transport=httpx.MockTransport(lambda _r: httpx.Response(200, html=page)), **kw
-        ),
-    )
+    _fake_network(monkeypatch, lambda _h: "93.184.215.14", lambda _r: httpx.Response(200, html=page))
     content = (await kb_service._extract_text_from_url("http://public.example/"))[0]["content"]
     assert "# Quy trình" in content and "Nội dung" in content
     assert "<" not in content and "x()" not in content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("response,message", [
+    ({"content": b"x" * 101, "headers": {"content-type": "text/plain"}}, "larger"),
+    ({"content": b"\x00", "headers": {"content-type": "application/zip"}}, "Unsupported"),
+])
+async def test_oversized_and_binary_pages_are_refused(monkeypatch, response, message):
+    monkeypatch.setattr(kb_service, "_MAX_URL_BYTES", 100)
+    _fake_network(monkeypatch, lambda _h: "93.184.215.14", lambda _r: httpx.Response(200, **response))
+    with pytest.raises(ValueError, match=message):
+        await kb_service._extract_text_from_url("http://public.example/")
+
+
+# --- Stored files ----------------------------------------------------------
+
+@pytest.mark.parametrize("content_type", [
+    "text/html", "TEXT/HTML; charset=utf-8", "image/svg+xml", "application/xhtml+xml",
+    "text/xml", "application/javascript", "", None,
+])
+def test_executable_types_are_stored_as_downloads(content_type):
+    assert safe_content_type(content_type) == "application/octet-stream"
+
+
+@pytest.mark.parametrize("content_type", ["application/pdf", "image/png", "text/plain"])
+def test_preview_types_are_kept(content_type):
+    assert safe_content_type(content_type) == content_type
+
+
+# --- Object-level access ---------------------------------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role,action,allowed", [
+    ("viewer", "read", True), ("viewer", "edit", False), ("viewer", "delete", False),
+    ("viewer", "create", False), ("contributor", "create", True), ("contributor", "delete", False),
+    ("knowledge_manager", "delete", True),
+])
+async def test_global_skill_needs_the_matching_permission(role, action, allowed):
+    user = SimpleNamespace(role="employee", global_role=role, department_ids=[])
+    assert await can_access_skill(None, user, SimpleNamespace(departments=[]), action) is allowed
+
+
+def test_contributor_cannot_file_into_another_department():
+    user = SimpleNamespace(role="employee", global_role="contributor", department_ids=["a"])
+    sources_router._require_own_departments(user, ["a"])
+    sources_router._require_own_departments(user, [])
+    with pytest.raises(HTTPException) as exc:
+        sources_router._require_own_departments(user, ["a", "b"])
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_update_rejects_unknown_role():
+    body = rbac.EmployeeCreate(name="x", email="x@example.org", role="super_admin")
+    with pytest.raises(HTTPException) as exc:
+        await rbac.update_employee(ADMIN_ID, body, _FakeDb(_person()), MANAGER)
+    assert exc.value.status_code == 400
+
+
+def test_long_password_is_accepted():
+    password = "ă" * 60
+    assert auth_service.verify_password(password, auth_service.hash_password(password))
+
+
+# --- Imports inside functions ----------------------------------------------
+
+def test_every_internal_import_resolves():
+    """Imports inside functions fail only when called, so check them all here."""
+    missing = []
+    root = Path(rbac.__file__).parents[2]
+    # Leftovers of the removed workspaces; nothing loads them
+    unused = {"scopes.py", "policy_engine.py"}
+    for path in (root / "app").rglob("*.py"):
+        if path.name in unused:
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.ImportFrom) or node.level or not (node.module or "").startswith("app"):
+                continue
+            module = importlib.import_module(node.module)
+            for alias in node.names:
+                if hasattr(module, alias.name):
+                    continue
+                try:
+                    importlib.import_module(f"{node.module}.{alias.name}")
+                except ImportError:
+                    missing.append(f"{path.name}:{node.lineno} {node.module}.{alias.name}")
+    assert not missing
 
 
 # --- Self-hosted embedding model -------------------------------------------

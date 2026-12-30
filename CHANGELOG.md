@@ -31,6 +31,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Changing the departments of a finished document moves its wiki pages to the
   new departments. It used to delete the pages and leave the document in
   `processing` until it was marked as failed.
+- The first document of a department or workspace can be written to the wiki.
+  Creating the index and log page of the new scope used to fail.
 
 ### Changed
 

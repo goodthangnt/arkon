@@ -40,6 +40,7 @@ class _FakeDb:
         self.objects = []
         self.missing = set()  # ids that db.get does not find
         self.reject_insert = False
+        self.updates = []
         self.winner = None  # row of a parallel request, visible once ours was rejected
 
     def rows(self, model):
@@ -73,6 +74,7 @@ class _FakeDb:
     async def execute(self, statement):
         """Applies an UPDATE if the row is still in the state that it names."""
         params = statement.compile().params
+        self.updates.append((str(statement), set(params)))
         for row in self.rows(Source):
             expected = {k[:-2]: v for k, v in params.items() if k.endswith("_1")}
             if all(getattr(row, k) == v for k, v in expected.items()):
@@ -201,6 +203,10 @@ async def test_repeat_returns_the_same_document(env):
     assert len(env.stored) == len(env.db.rows(Source)) == len(env.db.rows(AuditLog)) == 1
     # Both name the same job, and arq runs a job id once
     assert len({job_id for _, _, job_id in env.jobs}) == 1
+    # The row looks fresh to the sweep, and only if no other request changed it
+    ((sql, params),) = env.db.updates
+    assert "updated_at=now()" in sql
+    assert {"status_1", "job_id_1"} <= params
 
 
 @pytest.mark.asyncio
@@ -255,6 +261,8 @@ async def test_repeat_requeues_a_document_that_was_never_read(env):
     assert response.status == "pending"
     assert response.error_message is None
     assert env.source.job_id != first_job
+    ((_, params),) = env.db.updates
+    assert {"status_1", "job_id_1"} <= params
     assert env.jobs == [("ingest_file_task", str(response.id), env.source.job_id)]
     assert len(env.stored) == 1
 

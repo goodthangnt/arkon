@@ -7,6 +7,7 @@ These run without a DB or Redis.
 
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -154,6 +155,34 @@ async def test_sweep_looks_at_waiting_and_running_documents(env):
     assert ["pending", "processing"] in [
         sorted(v) for v in statement.compile().params.values() if isinstance(v, (list, tuple))
     ]
+    # A document that was just stored has no job yet; only the cutoff protects it
+    assert "sources.updated_at <" in str(statement)
+    (cutoff,) = [v for v in statement.compile().params.values() if isinstance(v, datetime)]
+    assert datetime.now(timezone.utc) - cutoff >= timedelta(minutes=30)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("job_id,runs", [
+    ("ingest-x-old", False), ("ingest-x-new", True), ("job-of-a-retry", True),
+])
+async def test_job_of_a_deleted_document_does_not_run(monkeypatch, job_id, runs):
+    """No file in storage makes the task stop right after the check."""
+    source = _stale("pending", job_id="ingest-x-new", minio_key=None)
+
+    async def get(*_):
+        return source
+
+    @asynccontextmanager
+    async def session():
+        yield SimpleNamespace(get=get)
+
+    monkeypatch.setattr(app.database, "async_session_factory", session)
+    task = worker.ingest_file_task({"job_id": job_id}, str(source.id))
+    if runs:
+        with pytest.raises(ValueError, match="no file"):
+            await task
+    else:
+        assert await task is None
 
 
 def test_sweep_does_not_wait_behind_documents():

@@ -118,6 +118,12 @@ async def ingest_file_task(ctx: dict, source_id: str):
         if not source:
             logger.warning(f"Source {source_id} not found, it may have been deleted.")
             return
+        # A document that was deleted and uploaded again keeps its id, so the job of the
+        # deleted one can still be waiting. Only the job named in the row may run.
+        job_id = ctx.get("job_id") or ""
+        if job_id.startswith("ingest-") and job_id != source.job_id:
+            logger.info(f"Source {source_id}: skipping outdated job {job_id}")
+            return
         if not source.minio_key:
             raise ValueError(f"Source {source_id} has no file in storage")
 

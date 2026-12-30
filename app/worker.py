@@ -17,6 +17,7 @@ from arq import cron
 from arq import func as arq_func
 from arq.connections import ArqRedis, RedisSettings, create_pool
 from loguru import logger
+from sqlalchemy import delete as sql_delete
 from sqlalchemy import select
 
 from app.config import settings
@@ -169,7 +170,10 @@ async def ingest_file_task(ctx: dict, source_id: str):
             await tracker.update(30, "Extracting images...")
             images = extract_images(file_data, file_name, source_id)
 
-            # Persist images so wiki content_md can reference them by uuid.
+            # Persist images so wiki content_md can reference them by uuid. An earlier
+            # attempt may have stored them already; the text built below refers to the
+            # new rows, so replace the old ones in the same transaction.
+            await session.execute(sql_delete(SourceImage).where(SourceImage.source_id == sid))
             for img in images:
                 row = SourceImage(
                     source_id=uuid.UUID(source_id),

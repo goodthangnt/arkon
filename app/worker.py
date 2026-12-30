@@ -31,6 +31,10 @@ def _get_redis_settings() -> RedisSettings:
     )
 
 
+# arq drops a job that waited longer than this. Its default of one day is shorter
+# than the queue behind a large batch of documents.
+ARQ_JOB_TTL_MS = 30 * 24 * 3600 * 1000
+
 # arq Redis pool (lazy init)
 _arq_pool: Optional[ArqRedis] = None
 
@@ -39,7 +43,7 @@ async def get_arq_pool() -> ArqRedis:
     """Lazy-init arq Redis connection pool."""
     global _arq_pool
     if _arq_pool is None:
-        _arq_pool = await create_pool(_get_redis_settings())
+        _arq_pool = await create_pool(_get_redis_settings(), expires_extra_ms=ARQ_JOB_TTL_MS)
     return _arq_pool
 
 
@@ -1040,11 +1044,34 @@ async def sweep_stuck_ai_review_cron(ctx: dict):
             )
 
 
-async def sweep_stuck_processing_cron(ctx: dict):
-    """Periodic safety net: flip any Source stuck in status='processing' for
-    longer than 2x the worker job_timeout back to 'error'.
+async def _queued_source_ids() -> set[str]:
+    """First argument of every waiting or running job; for ingestion, the source id.
 
-    A source gets stuck when the worker process dies AFTER writing
+    Not Source.job_id: some enqueue paths do not update it. A job whose data has
+    expired is skipped, because arq will drop it without running it.
+    """
+    from arq.constants import default_queue_name, job_key_prefix
+    from arq.jobs import deserialize_job
+
+    pool = await get_arq_pool()
+    job_ids = await pool.zrange(default_queue_name, 0, -1)
+    if not job_ids:
+        return set()
+    stored = await pool.mget([job_key_prefix + job_id.decode() for job_id in job_ids])
+    jobs = [deserialize_job(data) for data in stored if data]
+    return {str(job.args[0]) for job in jobs if job.args}
+
+
+async def sweep_stuck_processing_cron(ctx: dict):
+    """Periodic safety net: flip any Source that sat in 'processing' or 'pending'
+    for longer than 2x the worker job_timeout, and has no job left in the queue,
+    to 'error'.
+
+    A document that is only waiting behind a long queue still has its job, so it
+    is left alone. A 'pending' document without a job lost it (Redis was down or
+    flushed, or the job expired) and would otherwise wait forever.
+
+    A processing source gets stuck when the worker process dies AFTER writing
     status='processing' but BEFORE finishing the pipeline — OOM, SIGKILL,
     container restart, hung LLM call. The in-worker try/except can't catch
     process death so the source row stays at 'processing' indefinitely with
@@ -1064,6 +1091,7 @@ async def sweep_stuck_processing_cron(ctx: dict):
     from datetime import datetime, timedelta, timezone
 
     from sqlalchemy import or_, select
+    from sqlalchemy.orm import defer
 
     from app.database import async_session_factory
     from app.database.models import Source
@@ -1071,18 +1099,32 @@ async def sweep_stuck_processing_cron(ctx: dict):
     timeout_sec = max(int(settings.worker_job_timeout) * 2, 1800)
     cutoff = datetime.now(timezone.utc) - timedelta(seconds=timeout_sec)
 
+    # Read the queue before the rows: a job added in between belongs to a row that
+    # was just updated, so the cutoff leaves it out.
+    queued = await _queued_source_ids()
+
     async with async_session_factory() as session:
         rows = (await session.execute(
             select(Source).where(
-                Source.status == "processing",
+                Source.status.in_(("pending", "processing")),
                 or_(Source.updated_at < cutoff, Source.updated_at.is_(None)),
-            )
+            ).options(defer(Source.full_text), defer(Source.outline_json))
         )).scalars().all()
+        rows = [s for s in rows if str(s.id) not in queued]
 
         if not rows:
             return
 
         for src in rows:
+            # Nothing was attempted, so the auto-recovery counter stays as it is.
+            if src.status == "pending":
+                src.status = "error"
+                src.error_message = src.progress_message = (
+                    "The processing job was lost. Press Retry to queue it again."
+                    if src.minio_key or src.url
+                    else "The file was not stored. Delete this document and upload it again."
+                )
+                continue
             src.auto_recover_count = (src.auto_recover_count or 0) + 1
             src.status = "error"
             attempts = src.auto_recover_count
@@ -1104,7 +1146,7 @@ async def sweep_stuck_processing_cron(ctx: dict):
         await session.commit()
         logger.warning(
             f"sweep_stuck_processing_cron: flipped {len(rows)} source(s) "
-            f"from 'processing' → 'error' (stuck >{timeout_sec}s)"
+            f"to 'error' (stuck >{timeout_sec}s with no queued job)"
         )
 
 
@@ -1330,9 +1372,6 @@ class WorkerSettings:
         # Every 10 minutes — quick recovery from stuck 'running' AI reviews
         # caused by hard worker death (OOM, SIGKILL, container restart).
         cron(sweep_stuck_ai_review_cron, minute={0, 10, 20, 30, 40, 50}),
-        # Every 10 minutes — recover sources stuck at 'processing' from the
-        # same class of failures. Flips to 'error' only; no auto-retry.
-        cron(sweep_stuck_processing_cron, minute={5, 15, 25, 35, 45, 55}),
         # Hourly: delete orphan sources stuck in awaiting_approval.
         cron(cleanup_orphan_awaiting_approval_cron, minute=15),
     ]
@@ -1359,7 +1398,11 @@ class SkillWorkerSettings:
     health_check_interval = 30
     
     cron_jobs = [
-        cron(cleanup_temp_uploads_cron, minute=0)
+        cron(cleanup_temp_uploads_cron, minute=0),
+        # Every 10 minutes: recover documents whose job was lost. Flips to 'error'
+        # only; no auto-retry. It runs here because arq queues crons with ordinary
+        # jobs, so on the document worker it would wait behind the batch it protects.
+        cron(sweep_stuck_processing_cron, minute={5, 15, 25, 35, 45, 55}),
     ]
 
     @staticmethod

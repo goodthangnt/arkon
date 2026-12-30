@@ -42,8 +42,8 @@ async def get_arq_pool() -> ArqRedis:
     """Lazy-init arq Redis connection pool."""
     global _arq_pool
     if _arq_pool is None:
-        from app.worker import _get_redis_settings
-        _arq_pool = await create_pool(_get_redis_settings())
+        from app.worker import ARQ_JOB_TTL_MS, _get_redis_settings
+        _arq_pool = await create_pool(_get_redis_settings(), expires_extra_ms=ARQ_JOB_TTL_MS)
     return _arq_pool
 
 

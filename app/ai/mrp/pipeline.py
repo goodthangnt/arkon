@@ -80,7 +80,7 @@ async def run_commit_phase(
     Uses apply_create / apply_update from wiki_service (idempotent via upsert
     fallback). All pages are flushed then committed in a single transaction.
     """
-    from app.ai.mrp.merger import merge_page_content
+    from app.ai.mrp.merger import has_content_of_others, merge_page_content
     from app.database.models import Source
     from app.services import wiki_service
     from app.services.embedding_storage import (
@@ -149,11 +149,13 @@ async def run_commit_phase(
                     )
                     final_content = pr.content_md
 
-                    if existing_page and existing_page.content_md and merge_llm:
-                        existing_sources = set(str(sid) for sid in (existing_page.source_ids or []))
-                        is_new_source = str(source.id) not in existing_sources
-
-                        if is_new_source and len(existing_page.content_md.strip()) > 100:
+                    if existing_page and existing_page.content_md:
+                        # Also when this source is compiled again: other sources
+                        # may have added to the page in the meantime.
+                        if (
+                            has_content_of_others(existing_page.source_ids, source.id)
+                            and len(existing_page.content_md.strip()) > 100
+                        ):
                             final_content = await merge_page_content(
                                 merge_llm,
                                 existing_page.content_md,

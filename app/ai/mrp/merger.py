@@ -9,11 +9,13 @@ Three layers of protection (inspired by LLM Wiki):
   2. Body merge via LLM — produces a coherent unified page.
   3. Sanity check — reject if merged body is too short (truncation guard).
 
-Fallback: any LLM failure or sanity-check rejection falls back to using the
-new content directly (existing behavior).
+Fallback: any LLM failure or sanity-check rejection keeps both versions on the
+page, one after the other. Nothing from another source is ever dropped.
 """
 
 import asyncio
+import re
+from typing import Optional
 
 from loguru import logger
 
@@ -27,7 +29,7 @@ from app.ai.providers.base import LLMProvider
 # reject the merge — the LLM almost certainly stripped content.
 BODY_SHRINK_THRESHOLD = 0.7
 
-MERGE_TIMEOUT = 120  # seconds
+MERGE_TIMEOUT = 600  # seconds; the merged page is written out in full
 
 MERGE_SYSTEM = """\
 You are a wiki page merger. You receive two versions of the same wiki page:
@@ -55,8 +57,27 @@ Return ONLY the merged markdown content, no other text.
 # Public API
 # ---------------------------------------------------------------------------
 
+def has_content_of_others(page_source_ids: Optional[list], source_id) -> bool:
+    """Whether a page holds content that does not come from this source alone.
+
+    A page without sources was written by a person.
+    """
+    return {str(sid) for sid in (page_source_ids or [])} != {str(source_id)}
+
+
+def keep_both(existing_content: str, new_content: str) -> str:
+    """Put the new version below the existing one, without a second page title."""
+    existing, new = existing_content.strip(), new_content.strip()
+    if new in existing:
+        return existing
+    if existing in new:
+        return new
+    new = re.sub(r"\A# [^\n]*\n+", "", new)
+    return f"{existing}\n\n---\n\n{new}"
+
+
 async def merge_page_content(
-    llm: LLMProvider,
+    llm: Optional[LLMProvider],
     existing_content: str,
     new_content: str,
     slug: str,
@@ -64,7 +85,7 @@ async def merge_page_content(
     """
     Merge new_content into existing_content using LLM.
 
-    Returns merged content on success, or new_content on failure (fallback).
+    Returns merged content on success, or both versions on failure (fallback).
     """
     # Fast path: if existing is empty or very short, just use new content
     if not existing_content or len(existing_content.strip()) < 50:
@@ -73,6 +94,9 @@ async def merge_page_content(
     # Fast path: identical content
     if existing_content.strip() == new_content.strip():
         return new_content
+
+    if llm is None:
+        return keep_both(existing_content, new_content)
 
     prompt = (
         f"Merge these two versions of wiki page `{slug}`:\n\n"
@@ -98,9 +122,9 @@ async def merge_page_content(
             logger.warning(
                 f"MRP MERGE rejected for '{slug}': merged={len(merged)} chars, "
                 f"threshold={min_acceptable} (max input={max_input_len}). "
-                f"Falling back to new content."
+                f"Keeping both versions."
             )
-            return new_content
+            return keep_both(existing_content, new_content)
 
         logger.info(
             f"MRP MERGE success for '{slug}': "
@@ -110,5 +134,5 @@ async def merge_page_content(
         return merged
 
     except Exception as exc:
-        logger.warning(f"MRP MERGE failed for '{slug}': {exc}. Falling back to new content.")
-        return new_content
+        logger.warning(f"MRP MERGE failed for '{slug}': {type(exc).__name__}: {exc}. Keeping both versions.")
+        return keep_both(existing_content, new_content)

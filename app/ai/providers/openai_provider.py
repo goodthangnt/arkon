@@ -96,6 +96,11 @@ class OpenAIEmbedding(EmbeddingProvider):
 class OpenAILLM(LLMProvider):
     """OpenAI LLM provider."""
 
+    def _temperature(self, value: float) -> float:
+        """Some routers hold a finished response open for over a minute when the
+        temperature is exactly 0, which runs into the callers' timeouts."""
+        return 0.01 if value == 0 and self.config.base_url else value
+
     def __init__(self, config: ProviderConfig):
         super().__init__(config)
         self._client = None
@@ -125,7 +130,7 @@ class OpenAILLM(LLMProvider):
         kwargs: dict = {
             "model": self.config.model_id,
             "messages": messages,
-            "temperature": temperature,
+            "temperature": self._temperature(temperature),
         }
         if max_tokens is not None:
             kwargs["max_tokens"] = max_tokens
@@ -150,7 +155,7 @@ class OpenAILLM(LLMProvider):
             "model": self.config.model_id,
             "messages": openai_messages,
             "tools": tools,
-            "temperature": temperature,
+            "temperature": self._temperature(temperature),
         }
         if max_tokens is not None:
             kwargs["max_tokens"] = max_tokens

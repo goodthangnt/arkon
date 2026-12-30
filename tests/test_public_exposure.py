@@ -17,6 +17,8 @@ from fastapi import HTTPException
 from fastapi.routing import APIRoute
 
 from app.ai import registry as registry_module
+from app.ai.providers.base import ProviderConfig
+from app.ai.providers.openai_provider import OpenAILLM
 from app.main import app
 from app.routers import rbac
 from app.routers.oauth import _is_allowed_redirect_uri, _login_form
@@ -324,3 +326,13 @@ async def test_dimensions_sent_only_when_supported(monkeypatch, spec_id, expecte
     monkeypatch.setattr("app.services.config_service.ConfigService", FakeConfig)
     config = await registry_module.ProviderRegistry(None)._load_embedding_config(spec_id=spec_id)
     assert config.dimensions == expected
+
+
+@pytest.mark.parametrize("base_url,value,expected", [
+    ("http://router.example/v1", 0, 0.01),
+    ("http://router.example/v1", 0.3, 0.3),
+    (None, 0, 0),
+])
+def test_routers_never_get_zero_temperature(base_url, value, expected):
+    llm = OpenAILLM(ProviderConfig(provider="openai", api_key="x", model_id="m", base_url=base_url))
+    assert llm._temperature(value) == expected

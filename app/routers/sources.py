@@ -612,10 +612,16 @@ async def update_source(
         source.progress = 0
         source.progress_message = "Re-queued after department change..."
         source.error_message = None
-        await db.flush()
+        # Save first: the worker reads the departments to decide where pages go.
+        await db.commit()
 
+        # A compiled document only needs its saved pages written to the new scopes.
+        # The map-reduce task would skip it and leave it in 'processing' forever.
+        compiled = source.pipeline_phase in ("refine", "verify", "commit")
         pool = await get_arq_pool()
-        job = await pool.enqueue_job("ingest_map_reduce_task", str(source_id))
+        job = await pool.enqueue_job(
+            "ingest_refine_task" if compiled else "ingest_map_reduce_task", str(source_id),
+        )
         if job:
             source.job_id = job.job_id
 

@@ -28,6 +28,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   their jobs no longer expire after one day.
 - Retry works again for documents with images whose captioning job was lost. It
   used to fail every time because the images were stored a second time.
+- Changing the departments of a finished document moves its wiki pages to the
+  new departments. It used to delete the pages and leave the document in
+  `processing` until it was marked as failed.
 
 ### Changed
 

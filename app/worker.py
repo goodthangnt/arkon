@@ -1368,7 +1368,8 @@ class WorkerSettings:
         arq_func(ingest_file_task, timeout=3600),
         ingest_url_task,
         arq_func(caption_images_task, timeout=3600),
-        ingest_map_reduce_task,
+        # Long documents: several rounds of extraction calls of up to 5 minutes
+        arq_func(ingest_map_reduce_task, timeout=3600),
         ingest_refine_task,
         regenerate_plan_task,
         reembed_all_pages_task,

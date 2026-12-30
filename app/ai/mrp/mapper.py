@@ -30,7 +30,7 @@ from app.utils.progress import ProgressTracker
 CHUNK_TARGET_CHARS = 20_000
 OVERLAP_CHARS = 1_000
 MAX_MAP_CONCURRENCY = 6
-EXTRACT_TIMEOUT = 120  # seconds per extraction call
+EXTRACT_TIMEOUT = 300  # seconds per extraction call; dense legal text often needs over 120
 OVERLAP_SEPARATOR = "[…context from previous section…]\n"
 
 
@@ -352,7 +352,8 @@ async def run_map_phase(
     of SourceChunkExtract ORM objects with status='done'.
 
     Persists each chunk result to DB immediately for resume capability.
-    Retries failed chunks once sequentially before continuing.
+    Retries failed chunks once. Raises ValueError if a chunk is still missing:
+    its text would otherwise be left out of the wiki without anyone knowing.
     """
     from app.database.models import Source, SourceChunkExtract
 
@@ -415,32 +416,30 @@ async def run_map_phase(
                     row.error_message = None
                     await session.commit()
             except Exception as e:
-                logger.warning(f"MRP MAP chunk {chunk.index} failed: {e}")
+                # str() of a timeout is empty
+                reason = f"{type(e).__name__}: {e}"
+                logger.warning(f"MRP MAP chunk {chunk.index} failed: {reason}")
                 async with commit_lock:
                     row.status = "error"
-                    row.error_message = str(e)[:500]
+                    row.error_message = reason[:500]
                     await session.commit()
             pct = 10 + int(40 * (done_count + chunk.index + 1) / max(len(chunks), 1))
             await tracker.update(pct, f"Extracting chunk {chunk.index + 1}/{len(chunks)}...")
 
     await asyncio.gather(*[_extract_with_sem(c) for c in pending_chunks])
 
-    # Sequential retry for failed chunks
-    error_chunks = [c for c in chunks if existing_by_idx[c.index].status == "error"]
+    error_chunks = [c for c in pending_chunks if existing_by_idx[c.index].status != "done"]
     if error_chunks:
         logger.info(f"MRP MAP: retrying {len(error_chunks)} failed chunks for source={source_id}")
-        for chunk in error_chunks:
-            row = existing_by_idx[chunk.index]
-            try:
-                extract = await extract_chunk(llm, chunk)
-                row.extract_json = extract
-                row.status = "done"
-                row.error_message = None
-                await session.commit()
-            except Exception as e:
-                logger.warning(f"MRP MAP chunk {chunk.index} retry failed: {e}")
+        await asyncio.gather(*[_extract_with_sem(c) for c in error_chunks])
 
-    # Return all done rows
     done_rows = [existing_by_idx[c.index] for c in chunks if existing_by_idx[c.index].status == "done"]
     logger.info(f"MRP MAP complete: {len(done_rows)}/{len(chunks)} chunks done for source={source_id}")
+
+    missing = [existing_by_idx[c.index] for c in chunks if existing_by_idx[c.index].status != "done"]
+    if missing:
+        raise ValueError(
+            f"{len(missing)} of {len(chunks)} parts of the document could not be extracted "
+            f"({missing[0].error_message}). Retry processes only the missing parts."
+        )
     return strategy, done_rows

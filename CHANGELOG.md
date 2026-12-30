@@ -26,6 +26,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   storage failure no longer leaves a document without a file.
 - Documents that wait behind a long queue are no longer marked as failed, and
   their jobs no longer expire after one day.
+- A long document is no longer reported as done when the AI could not extract
+  some of its parts. It fails with a clear message, and Retry processes only
+  the missing parts. Each part now has 5 minutes instead of 2.
 - A scanned page with a long run of spaces in a heading no longer blocks the
   worker, and with it every other document, while the outline is built.
 - Retry works again for documents with images whose captioning job was lost. It

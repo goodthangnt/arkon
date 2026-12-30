@@ -60,6 +60,13 @@ class Settings(BaseSettings):
     # --- CORS ---
     cors_origins: str = Field(default="*")
 
+    # --- OAuth ---
+    oauth_allowed_redirect_uris: str = Field(
+        default="https://claude.ai/api/mcp/auth_callback",
+        description="Comma-separated redirect URIs that MCP clients may register. "
+                    "http://localhost and http://127.0.0.1 are always allowed.",
+    )
+
     # --- Portal ---
     portal_base_url: str = Field(
         default="",

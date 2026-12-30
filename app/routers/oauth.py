@@ -9,12 +9,14 @@ Endpoints:
   POST /oauth/token                              — exchange code for MCP token
 """
 
-from urllib.parse import urlencode
+from html import escape
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.database import get_db
 from app.services.auth_service import authenticate_employee
 from app.services.oauth_service import OAuthService
@@ -78,6 +80,25 @@ async def oauth_protected_resource_metadata_path_suffix(request: Request):
 # Dynamic client registration (RFC 7591)
 # ---------------------------------------------------------------------------
 
+def _is_allowed_redirect_uri(uri: object) -> bool:
+    """Registration is anonymous, so an open redirect list would let anyone
+    collect authorization codes through the genuine login page."""
+    if not isinstance(uri, str):
+        return False
+    allowed = {u.strip() for u in settings.oauth_allowed_redirect_uris.split(",") if u.strip()}
+    if uri in allowed:
+        return True
+    try:
+        parts = urlsplit(uri)
+        host = parts.hostname
+    except ValueError:
+        return False
+    # Backslashes and userinfo are parsed differently by browsers
+    if "\\" in uri or "@" in parts.netloc:
+        return False
+    return parts.scheme == "http" and host in {"localhost", "127.0.0.1"}
+
+
 @router.post("/register", status_code=201)
 async def register_client(
     request: Request,
@@ -89,6 +110,8 @@ async def register_client(
 
     if not redirect_uris:
         raise HTTPException(status_code=400, detail="redirect_uris required")
+    if not isinstance(redirect_uris, list) or not all(map(_is_allowed_redirect_uri, redirect_uris)):
+        raise HTTPException(status_code=400, detail="invalid_redirect_uri")
 
     svc = OAuthService(db)
     client = await svc.register_client(name, redirect_uris)
@@ -118,6 +141,11 @@ def _login_form(
     code_challenge_method: str,
     error: str = "",
 ) -> str:
+    # These values come from the query string of an anonymous request
+    client_id, redirect_uri, state, code_challenge, code_challenge_method, error = (
+        escape(v, quote=True)
+        for v in (client_id, redirect_uri, state, code_challenge, code_challenge_method, error)
+    )
     error_html = f'<p class="error">{error}</p>' if error else ""
     return f"""<!DOCTYPE html>
 <html lang="en">

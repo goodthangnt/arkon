@@ -84,10 +84,10 @@ EMBEDDING_CATALOG: dict[str, EmbeddingModelSpec] = {
         notes="Highest quality OpenAI embedding. ~6.5x cost of 3-small.",
     ),
     # --- Self-hosted, OpenAI-compatible ---
-    "openai/text-embedding-bge-m3": EmbeddingModelSpec(
-        id="openai/text-embedding-bge-m3",
+    "openai/P40/BAAI/bge-m3": EmbeddingModelSpec(
+        id="openai/P40/BAAI/bge-m3",
         provider="openai",
-        model_id="text-embedding-bge-m3",
+        model_id="P40/BAAI/bge-m3",
         dimension=1024,
         max_input_tokens=8192,
         label="BGE-M3 (1024d, self-hosted)",

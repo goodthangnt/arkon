@@ -176,6 +176,20 @@ LLM_CATALOG: dict[str, LLMModelSpec] = {
         cost_per_1m_input_tokens=0.15,
         cost_per_1m_output_tokens=0.60,
     ),
+    # --- OpenAI-compatible router ---
+    "openai/cc/claude-sonnet-5": LLMModelSpec(
+        id="openai/cc/claude-sonnet-5",
+        provider="openai",
+        model_id="cc/claude-sonnet-5",
+        context_window_tokens=200_000,
+        max_output_tokens=16_000,
+        supports_tools=True,
+        supports_vision=True,
+        label="Claude Sonnet 5 (router)",
+        cost_per_1m_input_tokens=None,
+        cost_per_1m_output_tokens=None,
+        notes="Set llm_base_url to the router first. Token limits are conservative.",
+    ),
 }
 
 

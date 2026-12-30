@@ -310,7 +310,7 @@ def test_every_internal_import_resolves():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("spec_id,expected", [
-    ("openai/text-embedding-bge-m3", None),
+    ("openai/P40/BAAI/bge-m3", None),
     ("openai/text-embedding-3-small", 1536),
 ])
 async def test_dimensions_sent_only_when_supported(monkeypatch, spec_id, expected):

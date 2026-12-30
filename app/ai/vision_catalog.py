@@ -75,6 +75,17 @@ VISION_CATALOG: dict[str, VisionModelSpec] = {
         cost_per_1m_input_tokens=0.15,
         cost_per_image=None,
     ),
+    # --- OpenAI-compatible router ---
+    "openai/cc/claude-haiku-4-5-20251001": VisionModelSpec(
+        id="openai/cc/claude-haiku-4-5-20251001",
+        provider="openai",
+        model_id="cc/claude-haiku-4-5-20251001",
+        max_image_size_mb=20,
+        label="Claude Haiku 4.5 (router)",
+        cost_per_1m_input_tokens=None,
+        cost_per_image=None,
+        notes="Set vision_base_url to the router first.",
+    ),
 }
 
 

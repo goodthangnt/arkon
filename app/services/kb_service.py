@@ -9,6 +9,10 @@ Provider-agnostic: uses ProviderRegistry to resolve embedding/LLM/vision
 providers from app_config at runtime.
 """
 
+import asyncio
+import ipaddress
+import socket
+import tempfile
 import uuid
 from typing import Optional
 
@@ -345,15 +349,49 @@ async def _extract_text_from_file(
 
 
 
+async def _reject_internal_host(request) -> None:
+    """httpx request hook: refuse any hop that resolves to a non-public address."""
+    port = request.url.port or (443 if request.url.scheme == "https" else 80)
+    infos = await asyncio.to_thread(socket.getaddrinfo, request.url.host, port)
+    if any(not ipaddress.ip_address(i[4][0].split("%")[0]).is_global for i in infos):
+        raise ValueError("URLs pointing to internal addresses are not allowed")
+
+
 async def _extract_text_from_url(url: str) -> list[dict]:
-    """Extract text from a URL — markdown output preferred."""
+    """Extract text from a public URL — markdown output preferred.
+
+    The page is fetched here rather than by content-core, which neither checks
+    addresses nor keeps the URL private (it tries a third-party reader first).
+    """
+    import httpx
+
+    # httpx calls request hooks for every redirect hop
+    async with httpx.AsyncClient(
+        follow_redirects=True,
+        timeout=30,
+        trust_env=False,
+        # Some sites refuse the default client name
+        headers={"User-Agent": "Mozilla/5.0 (compatible; Arkon/0.1)"},
+        event_hooks={"request": [_reject_internal_host]},
+    ) as client:
+        resp = await client.get(url)
+        resp.raise_for_status()
+
+    content_type = resp.headers.get("content-type", "").split(";")[0].strip().lower()
+    if content_type in ("text/plain", "text/markdown"):
+        return [{"content": resp.text, "page_number": 1}]
+
     try:
         from content_core.content.extraction import extract_content
-        result = await extract_content({"url": url, "output_format": "markdown"})
+        if content_type == "application/pdf":
+            with tempfile.NamedTemporaryFile(suffix=".pdf") as tmp:
+                tmp.write(resp.content)
+                tmp.flush()
+                result = await extract_content({"file_path": tmp.name, "output_format": "markdown"})
+        else:
+            result = await extract_content({"content": resp.text, "output_format": "markdown"})
         return [{"content": result.content or "", "page_number": 1}]
     except Exception as e:
         logger.warning(f"URL extraction failed for {url}: {e}")
-        import httpx
-        async with httpx.AsyncClient() as client:
-            resp = await client.get(url, follow_redirects=True, timeout=30)
-            return [{"content": resp.text, "page_number": 1}]
+        # Binary content must not be decoded as text
+        return [{"content": "" if content_type == "application/pdf" else resp.text, "page_number": 1}]

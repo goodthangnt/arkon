@@ -750,12 +750,6 @@ export default function WikiPageViewer() {
                             className="max-w-full max-h-[600px] object-contain rounded-lg border shadow-md"
                           />
                         </div>
-                      ) : sourceData.file_name?.toLowerCase().match(/\.(docx|doc|xlsx|xls|pptx|ppt)$/) ? (
-                        <iframe
-                          src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(sourceData.download_url)}`}
-                          className="w-full h-[700px] bg-background border-none"
-                          title={sourceData.title || sourceData.file_name}
-                        />
                       ) : (
                         <div className="flex flex-col items-center justify-center p-12 text-center text-sm text-muted-foreground gap-3 min-h-[300px]">
                           <span className="material-symbols-outlined text-4xl text-muted-foreground/60">draft</span>

@@ -282,6 +282,8 @@ async def update_employee(
     if not emp:
         raise HTTPException(404, "Employee not found")
     _require_admin_for_admin(_user, emp, body)
+    if body.role not in ("admin", "employee"):
+        raise HTTPException(400, "Role must be 'admin' or 'employee'")
     if body.global_role not in ("viewer", "contributor", "knowledge_manager", "admin"):
         raise HTTPException(400, "Global role must be one of: viewer, contributor, knowledge_manager, admin")
     emp.name = body.name

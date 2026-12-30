@@ -182,6 +182,9 @@ async def can_access_skill(
     if f"skill:{action}:all" in permissions:
         return True
 
+    if f"skill:{action}:own_dept" not in permissions:
+        return False
+
     # Skill visible if it's Global (no depts) OR any overlap with user's depts.
     skill_dept_ids = {sd.department_id for sd in skill.departments}
     if not skill_dept_ids:

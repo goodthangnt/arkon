@@ -29,6 +29,7 @@ from app.services.auth_service import (
 )
 from app.services.permission_engine import (
     _get_user_permissions,
+    can_access_document,
     get_scope_level,
 )
 
@@ -157,6 +158,24 @@ def _to_response(source: Source, wiki_page_count: int = 0, image_count: int = 0)
     )
 
 
+def _require_own_departments(user: Employee, department_ids: list[uuid.UUID]) -> None:
+    """Users without doc:create:all may only assign their own departments."""
+    if user.role == "admin" or "doc:create:all" in _get_user_permissions(user):
+        return
+    if not set(department_ids) <= set(user.department_ids):
+        raise HTTPException(403, "You can only assign documents to your own departments")
+
+
+async def _require_readable(db: AsyncSession, user: Employee, source_id: uuid.UUID) -> Source:
+    """Load a source the user may read, or answer 404/403."""
+    source = await db.get(Source, source_id)
+    if not source:
+        raise HTTPException(status_code=404, detail="Source not found")
+    if not await can_access_document(db, user, source, "read"):
+        raise HTTPException(403, "Access denied")
+    return source
+
+
 def _source_load_options():
     """Common selectinload options for Source queries."""
     return [
@@ -272,7 +291,6 @@ async def get_source(
         raise HTTPException(status_code=404, detail="Source not found")
 
     # Check access using permission engine
-    from app.services.permission_engine import can_access_document
     if not await can_access_document(db, user, source, "read"):
         raise HTTPException(403, "Access denied")
 
@@ -301,9 +319,7 @@ async def get_source_progress(
     db: AsyncSession = Depends(get_db),
     _user: Employee = require_permission("doc:read"),
 ):
-    source = await db.get(Source, source_id)
-    if not source:
-        raise HTTPException(status_code=404, detail="Source not found")
+    source = await _require_readable(db, _user, source_id)
     wiki_count = await _wiki_page_count(db, source_id)
     return {
         "id": str(source.id),
@@ -342,13 +358,7 @@ async def upload_source(
                     raise HTTPException(400, f"Invalid department_id: {d}")
 
     # Scope validation: own_dept users can only assign their own department
-    perms = _get_user_permissions(user)
-    if user.role != "admin" and "doc:create:all" not in perms:
-        # User only has doc:create:own_dept — every assigned dept must overlap.
-        user_depts = set(user.department_ids)
-        for did in dept_uuids:
-            if did not in user_depts:
-                raise HTTPException(403, "You can only assign documents to your own departments")
+    _require_own_departments(user, dept_uuids)
 
     repo = Repository(db)
     source = Source(
@@ -414,6 +424,8 @@ async def add_url_source(
     db: AsyncSession = Depends(get_db),
     user: Employee = require_permission("doc:create"),
 ):
+    _require_own_departments(user, req.department_ids)
+
     repo = Repository(db)
     source = Source(
         title=req.title or req.url,
@@ -657,6 +669,7 @@ async def get_compilation_plan(
 ):
     """Return the current compilation plan for a source (MRP Phase 2.5)."""
     from app.database.models import SourceCompilationPlan
+    await _require_readable(db, _user, source_id)
     plan = (await db.execute(
         select(SourceCompilationPlan).where(SourceCompilationPlan.source_id == source_id)
     )).scalar_one_or_none()

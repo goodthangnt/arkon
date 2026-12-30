@@ -485,6 +485,9 @@ async def submit_skill_contribution(
     if not contribution:
         raise HTTPException(404, "Contribution not found")
 
+    if user.role != "admin" and str(contribution.contributor_id) != str(user.id):
+        raise HTTPException(403, "Access denied")
+
     if contribution.status not in (
         SkillContributionStatus.DRAFT.value,
         SkillContributionStatus.NEEDS_REVISION.value,

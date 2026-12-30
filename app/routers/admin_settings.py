@@ -58,7 +58,7 @@ class TestConnectionResult(BaseModel):
 @router.get("/settings")
 async def get_settings(
     db: AsyncSession = Depends(get_db),
-    _user: Employee = Depends(get_current_user),
+    _user: Employee = require_permission("org:settings:read"),
 ):
     """Get current app settings (masked sensitive values for UI)."""
     from app.services.config_service import ConfigService

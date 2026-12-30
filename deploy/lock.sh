@@ -9,7 +9,7 @@ CUTOFF=2026-06-04T00:00:00Z
 SECURITY_CUTOFF=2026-12-16T00:00:00Z
 SECURITY="aiohttp<4 aiosmtplib<6 anyio<5 authlib<2 certifi cryptography<49 dnspython<3
   fastmcp<4 fastmcp-slim<4 joserfc<2 langgraph-sdk<0.5 langsmith<0.9 lxml-html-clean<0.5
-  mcp<2 multidict<7 opentelemetry-api<2 orjson<4 pillow<12 pyasn1<0.7 pydantic-settings<3
+  mcp<2 multidict<7 opentelemetry-api<2 orjson<4 pillow<12 pip<27 pyasn1<0.7 pydantic-settings<3
   pyjwt<3 python-multipart<0.1 soupsieve<3 starlette<2 urllib3<3 yarl<2"
 EXTRA=""
 : > constraints.txt

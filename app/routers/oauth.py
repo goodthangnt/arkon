@@ -304,7 +304,7 @@ async def authorize_get(
     client = await svc.get_client(client_id)
     if not client:
         raise HTTPException(status_code=400, detail="invalid_client")
-    if redirect_uri not in client.redirect_uris:
+    if redirect_uri not in client.redirect_uris or not _is_allowed_redirect_uri(redirect_uri):
         raise HTTPException(status_code=400, detail="invalid_redirect_uri")
 
     return _login_form(client_id, redirect_uri, state, code_challenge, code_challenge_method)
@@ -325,6 +325,8 @@ async def authorize_post(
     client = await svc.get_client(client_id)
     if not client or redirect_uri not in client.redirect_uris:
         raise HTTPException(status_code=400, detail="invalid_client")
+    if not _is_allowed_redirect_uri(redirect_uri):
+        raise HTTPException(status_code=400, detail="invalid_redirect_uri")
 
     employee = await authenticate_employee(db, email, password)
     if not employee:

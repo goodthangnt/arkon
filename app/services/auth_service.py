@@ -11,6 +11,7 @@ Handles:
 
 import uuid
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from typing import Optional
 
 import bcrypt
@@ -36,14 +37,19 @@ security = HTTPBearer(auto_error=False)
 # Password hashing
 # ---------------------------------------------------------------------------
 
+def _bcrypt_input(password: str) -> bytes:
+    """bcrypt uses 72 bytes; newer releases raise on longer input instead of cutting it."""
+    return password.encode("utf-8")[:72]
+
+
 def hash_password(password: str) -> str:
     """Hash a password using bcrypt."""
-    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+    return bcrypt.hashpw(_bcrypt_input(password), bcrypt.gensalt()).decode("utf-8")
 
 
 def verify_password(password: str, password_hash: str) -> bool:
     """Verify a password against its hash."""
-    return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8"))
+    return bcrypt.checkpw(_bcrypt_input(password), password_hash.encode("utf-8"))
 
 
 # ---------------------------------------------------------------------------
@@ -76,6 +82,11 @@ def decode_access_token(token: str) -> Optional[dict]:
 # Login / authenticate
 # ---------------------------------------------------------------------------
 
+@lru_cache(maxsize=1)
+def _unknown_user_hash() -> str:
+    return hash_password("no such account")
+
+
 async def authenticate_employee(
     db: AsyncSession, email: str, password: str
 ) -> Optional[Employee]:
@@ -95,6 +106,8 @@ async def authenticate_employee(
     employee = result.scalar_one_or_none()
 
     if not employee or not employee.password_hash:
+        # Spend the same time as a real check, so timing does not reveal accounts
+        verify_password(password, _unknown_user_hash())
         return None
     if not verify_password(password, employee.password_hash):
         return None

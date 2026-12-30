@@ -1,0 +1,38 @@
+x-app: &app
+  image: arkon-backend:${ARKON_TAG:?}
+  volumes: !override ["temp_uploads:/app/temp_uploads"]
+services:
+  postgres: { image: "pgvector/pgvector:0.8.7-pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f" }
+  redis: { image: "redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe" }
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+    ports: !reset []
+  migrator: { <<: *app }
+  api: { <<: *app, ports: !reset [] }
+  worker: { <<: *app }
+  worker_skills: { <<: *app }
+  frontend:
+    image: arkon-frontend:${ARKON_TAG:?}
+    ports: !reset []
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000/login"]
+      interval: 15s
+      retries: 5
+  gateway:
+    image: nginx:1.28.3-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+    container_name: arkon_gateway
+    restart: always
+    depends_on: { api: { condition: service_healthy }, frontend: { condition: service_started } }
+    ports: ["${ARKON_BIND:?}:8080"]
+    environment:
+      ARKON_DOMAIN: ${ARKON_DOMAIN:?}
+      ARKON_NPM_IP: ${ARKON_NPM_IP:?}
+      ARKON_HOST_IP: ${ARKON_HOST_IP:?}
+      NGINX_ENVSUBST_FILTER: ^ARKON_
+    volumes: ["./deploy/gateway.conf.template:/etc/nginx/templates/default.conf.template:ro"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/gateway-health"]
+      interval: 15s
+      retries: 5
+volumes:
+  temp_uploads:

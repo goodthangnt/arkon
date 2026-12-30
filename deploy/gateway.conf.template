@@ -1,0 +1,35 @@
+log_format arkon '$remote_addr "$http_x_real_ip" $request_method $uri $status $body_bytes_sent $request_time';
+# Only POSTs that carry a client address from NPM are limited; an empty key is not counted.
+map $request_method $arkon_login_key { default ""; POST $http_x_real_ip; }
+limit_req_zone $arkon_login_key zone=arkon_login:10m rate=10r/m;
+server {
+  listen 8080;
+  server_tokens off;
+  access_log /dev/stdout arkon;       # no query strings: they carry signatures and OAuth codes
+  allow ${ARKON_NPM_IP}; allow ${ARKON_HOST_IP}; allow 127.0.0.1; deny all;
+  resolver 127.0.0.11 valid=10s ipv6=off;   # follow containers when their address changes
+  set $arkon_api http://api:5055;
+  set $arkon_web http://frontend:3000;
+  set $arkon_s3  http://minio:9000;
+  client_max_body_size 200m;
+  proxy_http_version 1.1;
+  proxy_buffering off;
+  proxy_read_timeout 300s;
+  proxy_set_header Connection "";
+  proxy_set_header Host ${ARKON_DOMAIN};
+  proxy_set_header X-Forwarded-Proto https;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  limit_req_status 429;
+  location = /gateway-health { access_log off; return 200 "ok\n"; }
+  location = /health { proxy_pass $arkon_api; }
+  location = /api/auth/login { limit_req zone=arkon_login burst=5 nodelay; proxy_pass $arkon_api; }
+  location = /oauth/register { limit_req zone=arkon_login burst=5 nodelay; proxy_pass $arkon_api; }
+  location = /oauth/authorize {
+    limit_req zone=arkon_login burst=5 nodelay;
+    add_header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; base-uri 'none'; frame-ancestors 'none'" always;
+    proxy_pass $arkon_api;
+  }
+  location ~ ^/(api|mcp|oauth|\.well-known)(/|$) { proxy_pass $arkon_api; }
+  location ^~ /arkon-files/ { limit_except GET { deny all; } proxy_pass $arkon_s3; }
+  location / { proxy_pass $arkon_web; }
+}

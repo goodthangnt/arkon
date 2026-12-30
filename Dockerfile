@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Install dependencies in a separate layer so they're cached on code-only changes
 COPY requirements.lock ./
-RUN pip install --no-cache-dir --require-hashes -r requirements.lock
+RUN pip install --no-cache-dir --require-hashes --no-deps -r requirements.lock
 
 # Bake in the tokenizer file; otherwise every new container downloads it and
 # uploads fail while that download is unavailable

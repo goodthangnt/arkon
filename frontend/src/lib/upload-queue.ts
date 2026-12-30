@@ -82,7 +82,7 @@ export function needsKnowledgeType(itemCount: number, typeId: string): boolean {
 /** currentUser returns the id of whoever is signed in, or null. */
 export function createUploadQueue(send: SendFile, currentUser: () => string | null) {
   let state = EMPTY_STATE;
-  let owner: string | null = null; // who started this list; another tab may sign in someone else
+  let owner: string | null = null; // who picked these files; another tab may sign in someone else
   let run = 0; // reset() bumps it, so an older loop stops and cannot write any more
   const listeners = new Set<() => void>();
 
@@ -116,6 +116,7 @@ export function createUploadQueue(send: SendFile, currentUser: () => string | nu
     /** Returns the names that were left out because the same file is already listed. */
     add(files: File[]): string[] {
       if (state.running) return [];
+      if (state.items.length === 0) owner = currentUser();
       const items = [...state.items];
       const duplicates: string[] = [];
       for (const file of files) {
@@ -148,7 +149,6 @@ export function createUploadQueue(send: SendFile, currentUser: () => string | nu
       if (state.running || state.items.length === 0) return false;
       if (needsKnowledgeType(state.items.length, settings.typeId)) return false;
       const current = ++run;
-      owner ??= currentUser();
       const pending = state.items.filter((i) => i.status !== "done");
       set({
         running: true,
@@ -165,7 +165,7 @@ export function createUploadQueue(send: SendFile, currentUser: () => string | nu
           const user = currentUser();
           if (user && user !== owner) {
             throw Object.assign(
-              new Error("Another account is signed in. Sign in again as the person who started this upload, or clear the list."),
+              new Error("Another account is signed in. Sign in again as the person who picked these files, or clear the list."),
               { status: 401 },
             );
           }

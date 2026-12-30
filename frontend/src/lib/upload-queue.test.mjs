@@ -125,6 +125,20 @@ test("a list never continues under another account, not even on retry", async ()
   assert.equal(await queue.start(SETTINGS), true);
 });
 
+test("files belong to the account that picked them", async () => {
+  let user = "user-1";
+  let calls = 0;
+  const queue = createUploadQueue(async () => { calls += 1; }, () => user);
+  queue.add(files(1));
+  user = "user-2";
+  assert.equal(await queue.start(SETTINGS), false);
+  assert.equal(calls, 0);
+  assert.match(queue.getState().items[0].error, /Another account/);
+  queue.reset();
+  queue.add(files(1));
+  assert.equal(await queue.start(SETTINGS), true);
+});
+
 test("removing the last unfinished file empties the list", async () => {
   const queue = createUploadQueue(async (item) => { if (item.file.name === "f1.txt") throw fail(500); });
   queue.add(files(2));

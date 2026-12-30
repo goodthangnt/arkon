@@ -246,7 +246,7 @@ class ProviderRegistry:
             api_key=api_key,
             model_id=spec.model_id,
             base_url=base_url,
-            dimensions=spec.dimension,
+            dimensions=spec.dimension if spec.supports_dimensions else None,
             extra={"spec_id": spec.id},
         )
 

@@ -28,6 +28,9 @@ class EmbeddingModelSpec:
     label: str                 # short label shown in UI
     cost_per_1m_tokens: float | None  # USD per 1M input tokens; None = unknown / free
     notes: str | None = None   # short hint for admins
+    # False when the server rejects the `dimensions` request field. Only valid for
+    # OpenAI-compatible providers; the Google provider always sends a dimension.
+    supports_dimensions: bool = True
 
 
 # All entries here MUST have a `dimension` value that has a matching
@@ -79,6 +82,18 @@ EMBEDDING_CATALOG: dict[str, EmbeddingModelSpec] = {
         label="OpenAI text-embedding-3-large (3072d)",
         cost_per_1m_tokens=0.13,
         notes="Highest quality OpenAI embedding. ~6.5x cost of 3-small.",
+    ),
+    # --- Self-hosted, OpenAI-compatible ---
+    "openai/text-embedding-bge-m3": EmbeddingModelSpec(
+        id="openai/text-embedding-bge-m3",
+        provider="openai",
+        model_id="text-embedding-bge-m3",
+        dimension=1024,
+        max_input_tokens=8192,
+        label="BGE-M3 (1024d, self-hosted)",
+        cost_per_1m_tokens=None,
+        notes="Self-hosted, OpenAI-compatible. Set embedding_base_url before switching.",
+        supports_dimensions=False,
     ),
 }
 

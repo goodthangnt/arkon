@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { api } from "@/lib/api";
+import { useDocumentUploads } from "@/lib/document-uploads";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -72,6 +73,13 @@ export default function KnowledgePage() {
   const [search, setSearch] = useState("");
   const pageSize = 20;
   
+  const { items: uploads, running: uploading } = useDocumentUploads();
+  const failedUploads = uploads.filter((i) => i.status === "failed").length;
+  const finishedUploads = failedUploads + uploads.filter((i) => i.status === "done").length;
+  let uploadLabel = "Upload Document";
+  if (uploading) uploadLabel = `Uploading ${finishedUploads + 1} of ${uploads.length}`;
+  else if (failedUploads > 0) uploadLabel = `Upload Document (${failedUploads} failed)`;
+
   const [typeDialogOpen, setTypeDialogOpen] = useState(false);
   const [editType, setEditType] = useState<KnowledgeType | null>(null);
 
@@ -160,7 +168,7 @@ export default function KnowledgePage() {
               className="bg-primary text-primary-foreground hover:bg-primary/90"
             >
               <span className="material-symbols-outlined text-base mr-1">add</span>
-              Upload Document
+              {uploadLabel}
             </Button>
           ) : (
             <Button
@@ -231,7 +239,7 @@ export default function KnowledgePage() {
         onOpenChange={setUploadOpen}
         types={types}
         departments={departments}
-        onUploaded={() => loadSources(false, page, search)}
+        onUploaded={() => loadSources(true, page, search)}
       />
 
       <KnowledgeTypeDialog

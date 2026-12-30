@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { api, setToken, clearToken, ApiError } from "@/lib/api";
+import { documentUploads } from "@/lib/document-uploads";
 
 export type WorkspaceMembership = {
   workspace_id: string;
@@ -86,11 +87,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         body: { email, password },
       }
     );
+    // Files picked by the previous person must not be uploaded under this account
+    documentUploads.reset();
     setToken(data.access_token);
     setUser(data.user);
   };
 
   const logout = () => {
+    documentUploads.reset();
     clearToken();
     setUser(null);
   };

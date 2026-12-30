@@ -259,7 +259,7 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
             {started && (
               <div className="flex flex-col gap-1">
                 <progress
-                  className="w-full h-2 accent-primary"
+                  className="w-full h-2 appearance-none rounded-full overflow-hidden bg-muted [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary [&::-moz-progress-bar]:bg-primary"
                   aria-label="Upload progress"
                   max={items.length}
                   value={done + failed}

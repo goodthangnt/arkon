@@ -1,7 +1,13 @@
 log_format arkon '$remote_addr "$http_x_real_ip" $request_method $uri $status $body_bytes_sent $request_time';
 # Only POSTs that carry a client address from NPM are limited; an empty key is not counted.
 map $request_method $arkon_login_key { default ""; POST $http_x_real_ip; }
-limit_req_zone $arkon_login_key zone=arkon_login:10m rate=10r/m;
+limit_req_zone $arkon_login_key zone=arkon_login:10m rate=20r/m;
+limit_req_zone $arkon_login_key zone=arkon_oauth:10m rate=20r/m;
+# Only PDFs need an unrestricted page: the browser's viewer does not run in a sandbox.
+map $upstream_http_content_type $arkon_file_csp {
+  default "default-src 'none'; sandbox";
+  application/pdf "";
+}
 server {
   listen 8080;
   server_tokens off;
@@ -22,14 +28,21 @@ server {
   limit_req_status 429;
   location = /gateway-health { access_log off; return 200 "ok\n"; }
   location = /health { proxy_pass $arkon_api; }
-  location = /api/auth/login { limit_req zone=arkon_login burst=5 nodelay; proxy_pass $arkon_api; }
-  location = /oauth/register { limit_req zone=arkon_login burst=5 nodelay; proxy_pass $arkon_api; }
+  location = /api/auth/login { limit_req zone=arkon_login burst=10 nodelay; proxy_pass $arkon_api; }
+  location = /oauth/register { limit_req zone=arkon_oauth burst=10 nodelay; proxy_pass $arkon_api; }
   location = /oauth/authorize {
-    limit_req zone=arkon_login burst=5 nodelay;
+    limit_req zone=arkon_oauth burst=10 nodelay;
     add_header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; base-uri 'none'; frame-ancestors 'none'" always;
     proxy_pass $arkon_api;
   }
   location ~ ^/(api|mcp|oauth|\.well-known)(/|$) { proxy_pass $arkon_api; }
-  location ^~ /arkon-files/ { limit_except GET { deny all; } proxy_pass $arkon_s3; }
+  # Other spellings must not reach the API through the frontend and skip the limits.
+  location ~* ^/(api|mcp|oauth|\.well-known)(/|$) { return 404; }
+  location ^~ /arkon-files/ {
+    limit_except GET { deny all; }
+    add_header X-Content-Type-Options nosniff always;
+    add_header Content-Security-Policy $arkon_file_csp always;
+    proxy_pass $arkon_s3;
+  }
   location / { proxy_pass $arkon_web; }
 }

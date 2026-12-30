@@ -218,6 +218,15 @@ async def list_employees(
     }
 
 
+def _require_admin_for_admin(actor, target=None, body=None) -> None:
+    """Non-admins with org:employees:manage must not touch or create admins."""
+    def is_admin(x) -> bool:
+        return x is not None and "admin" in (x.role, x.global_role)
+
+    if not is_admin(actor) and (is_admin(target) or is_admin(body)):
+        raise HTTPException(403, "Only an admin can manage admin accounts")
+
+
 @router.post("/employees", status_code=201)
 async def create_employee(
     body: EmployeeCreate,
@@ -225,6 +234,7 @@ async def create_employee(
     _user: Employee = require_permission("org:employees:manage"),
 ):
     """Create a new employee."""
+    _require_admin_for_admin(_user, None, body)
     if not body.password:
         raise HTTPException(400, "Password is required")
     if len(body.password) < 8:
@@ -271,6 +281,7 @@ async def update_employee(
     emp = await db.get(Employee, uuid.UUID(emp_id))
     if not emp:
         raise HTTPException(404, "Employee not found")
+    _require_admin_for_admin(_user, emp, body)
     if body.global_role not in ("viewer", "contributor", "knowledge_manager", "admin"):
         raise HTTPException(400, "Global role must be one of: viewer, contributor, knowledge_manager, admin")
     emp.name = body.name
@@ -314,6 +325,7 @@ async def delete_employee(
     emp = await db.get(Employee, uuid.UUID(emp_id))
     if not emp:
         raise HTTPException(404, "Employee not found")
+    _require_admin_for_admin(_user, emp)
     if emp.role == "admin":
         raise HTTPException(400, "Cannot delete an admin account")
     await log_audit(db, _user, "delete", "employee", str(emp.id), reason=emp.email)
@@ -336,6 +348,7 @@ async def add_employee_department(
     emp = await db.get(Employee, uuid.UUID(emp_id))
     if not emp:
         raise HTTPException(404, "Employee not found")
+    _require_admin_for_admin(_user, emp)
     dept = await db.get(Department, uuid.UUID(body.department_id))
     if not dept:
         raise HTTPException(404, "Department not found")
@@ -366,6 +379,7 @@ async def remove_employee_department(
     _user: Employee = require_permission("org:employees:manage"),
 ):
     """Remove an employee from a department."""
+    _require_admin_for_admin(_user, await db.get(Employee, uuid.UUID(emp_id)))
     ed = (await db.execute(
         select(EmployeeDepartment).where(
             EmployeeDepartment.employee_id == uuid.UUID(emp_id),
@@ -393,6 +407,7 @@ async def toggle_employee(
     emp = await db.get(Employee, uuid.UUID(emp_id))
     if not emp:
         raise HTTPException(404, "Employee not found")
+    _require_admin_for_admin(_user, emp)
     emp.is_active = not emp.is_active
     await log_audit(db, _user, "update", "employee", str(emp.id), reason=f"toggle active={emp.is_active}")
     await db.flush()
@@ -413,6 +428,7 @@ async def generate_mcp_token(
     emp = await db.get(Employee, uuid.UUID(emp_id))
     if not emp:
         raise HTTPException(404, "Employee not found")
+    _require_admin_for_admin(_user, emp)
 
     auth_svc = MCPAuthService(db)
     token = await auth_svc.generate_token(emp.id)
@@ -435,6 +451,7 @@ async def revoke_mcp_token(
     _user: Employee = require_permission("org:employees:manage"),
 ):
     """Revoke an employee's MCP token."""
+    _require_admin_for_admin(_user, await db.get(Employee, uuid.UUID(emp_id)))
     auth_svc = MCPAuthService(db)
     revoked = await auth_svc.revoke_token(uuid.UUID(emp_id))
     if not revoked:

@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.database.models import Employee, KnowledgeType
-from app.services.auth_service import require_permission
+from app.services.auth_service import get_current_user, require_permission
 
 router = APIRouter()
 
@@ -58,7 +58,10 @@ class KnowledgeTypeOut(BaseModel):
 # ---------------------------------------------------------------------------
 
 @router.get("/knowledge-types", response_model=list[KnowledgeTypeOut])
-async def list_knowledge_types(db: AsyncSession = Depends(get_db)):
+async def list_knowledge_types(
+    db: AsyncSession = Depends(get_db),
+    _user: Employee = Depends(get_current_user),
+):
     """List all knowledge types, ordered by sort_order."""
     from sqlalchemy import func
 

@@ -6,6 +6,7 @@ Permission model v2:
   - Upload creates source_departments M2M entries
 """
 
+import asyncio
 import uuid
 from typing import Optional
 
@@ -14,13 +15,22 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from loguru import logger
 from pydantic import BaseModel
 from sqlalchemy import delete as sql_delete
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import exists, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import settings
 from app.database import get_db
-from app.database.models import Employee, ScopeType, Source, SourceDepartment, WikiPage
+from app.database.models import (
+    Department,
+    Employee,
+    KnowledgeType,
+    ScopeType,
+    Source,
+    SourceDepartment,
+    WikiPage,
+)
 from app.database.repository import Repository
 from app.services.audit_service import log_audit
 from app.services.auth_service import (
@@ -185,6 +195,26 @@ def _source_load_options():
     ]
 
 
+async def _load_source(db: AsyncSession, source_id: uuid.UUID) -> Optional[Source]:
+    return (await db.execute(
+        select(Source).options(*_source_load_options()).where(Source.id == source_id)
+    )).scalar_one_or_none()
+
+
+_MISSING_REFERENCE = "The selected knowledge type or department no longer exists"
+
+
+async def _require_references(
+    db: AsyncSession, knowledge_type_id: Optional[uuid.UUID], department_ids: list[uuid.UUID],
+) -> None:
+    """Refuse unknown references before a file is stored for a document that cannot exist."""
+    if knowledge_type_id and not await db.get(KnowledgeType, knowledge_type_id):
+        raise HTTPException(400, _MISSING_REFERENCE)
+    for department_id in set(department_ids):
+        if not await db.get(Department, department_id):
+            raise HTTPException(400, _MISSING_REFERENCE)
+
+
 @router.get("/sources")
 async def list_sources(
     knowledge_type_id: Optional[uuid.UUID] = Query(None),
@@ -340,12 +370,10 @@ async def upload_source(
     scope_type: Optional[str] = Form(None),
     scope_id: Optional[str] = Form(None),
     preserve_verbatim: bool = Form(False),
+    upload_id: Optional[uuid.UUID] = Form(None),
     db: AsyncSession = Depends(get_db),
     user: Employee = require_permission("doc:create"),
 ):
-    file_data = await file.read()
-    file_name = file.filename or "unknown"
-
     # Parse department_ids
     dept_uuids: list[uuid.UUID] = []
     if department_ids:
@@ -360,61 +388,91 @@ async def upload_source(
     # Scope validation: own_dept users can only assign their own department
     _require_own_departments(user, dept_uuids)
 
-    repo = Repository(db)
-    source = Source(
-        title=title or file.filename,
-        source_type="file",
-        file_name=file_name,
-        file_size=len(file_data),
-        status="pending",
-        progress=0,
-        progress_message="Queued for ingestion...",
-        knowledge_type_id=uuid.UUID(knowledge_type_id) if knowledge_type_id else None,
-        contributed_by_employee_id=user.id,
-        scope_type=scope_type or ScopeType.GLOBAL.value,
-        scope_id=uuid.UUID(scope_id) if scope_id else None,
-        preserve_verbatim=preserve_verbatim,
-    )
-    source = await repo.create(source)
-    await db.flush()
-
-    # Create M2M department links
-    for did in dept_uuids:
-        db.add(SourceDepartment(source_id=source.id, department_id=did))
-    await db.flush()
-
-    await log_audit(db, user, "create", "source", str(source.id), reason=source.title)
-    await db.commit()
-    await db.refresh(source)
-
-    # Upload to MinIO before enqueuing so the worker downloads from storage
     from app.services.kb_service import _guess_content_type
     from app.services.storage_service import storage_service
-    minio_key = f"sources/{source.id}/original/{file_name}"
-    storage_service.upload_file(
-        object_name=minio_key,
-        data=file_data,
-        content_type=_guess_content_type(file_name),
-    )
-    source.minio_key = minio_key
-    source.file_name = file_name
-    await db.commit()
 
-    pool = await get_arq_pool()
-    job = await pool.enqueue_job(
-        "ingest_file_task", str(source.id),
-    )
-    if job:
-        source.job_id = job.job_id
-    await db.commit()
+    file_name = file.filename or "unknown"
+    # The browser names the upload, so a repeat finds the first attempt. Mixing in the
+    # user keeps one person from choosing the id of another person's document.
+    source_id = uuid.uuid5(user.id, str(upload_id)) if upload_id else uuid.uuid4()
+    # The suffix is new for every attempt to ingest: arq ignores an id it has already run.
+    job_prefix = f"ingest-{source_id}-"
+    job_id = job_prefix + uuid.uuid4().hex[:8]
+    details = {
+        "file_name": file_name,
+        "file_size": file.size or 0,
+        "knowledge_type_id": uuid.UUID(knowledge_type_id) if knowledge_type_id else None,
+        "contributed_by_employee_id": user.id,
+        "scope_type": scope_type or ScopeType.GLOBAL.value,
+        "scope_id": uuid.UUID(scope_id) if scope_id else None,
+        "preserve_verbatim": preserve_verbatim,
+    }
 
-    source = (await db.execute(
-        select(Source)
-        .options(*_source_load_options())
-        .where(Source.id == source.id)
-    )).scalar_one()
+    source = await _load_source(db, source_id) if upload_id else None
+    repeated = source is not None
+    if source is None:
+        await _require_references(db, details["knowledge_type_id"], dept_uuids)
+        # Store the file first: a storage failure must not leave a document without one.
+        minio_key = f"sources/{source_id}/original/{file_name}"
+        await storage_service.upload_stream_async(
+            minio_key, file.file, details["file_size"], _guess_content_type(file_name),
+        )
+        try:
+            async with db.begin_nested():
+                db.add(Source(
+                    id=source_id,
+                    title=title or file.filename,
+                    source_type="file",
+                    status="pending",
+                    progress=0,
+                    progress_message="Queued for ingestion...",
+                    minio_key=minio_key,
+                    job_id=job_id,
+                    **details,
+                ))
+                await db.flush()
+                for did in dept_uuids:
+                    db.add(SourceDepartment(source_id=source_id, department_id=did))
+                await log_audit(db, user, "create", "source", str(source_id), reason=title or file.filename)
+                await db.flush()
+            await db.commit()
+        except IntegrityError:
+            pass  # another attempt with this id was faster, or a reference has just gone
+        source = await _load_source(db, source_id)
+        if source is None:
+            await asyncio.to_thread(storage_service.delete_object, minio_key)
+            raise HTTPException(400, _MISSING_REFERENCE)
 
-    logger.info(f"Enqueued ingestion job {job.job_id if job else 'N/A'} for source {source.id}")
+    same = all(getattr(source, name) == value for name, value in details.items())
+    if not same or {d.department_id for d in source.departments} != set(dept_uuids):
+        raise HTTPException(409, "This file was already uploaded with different settings. Check the document list.")
+
+    # A retry from the document list replaces job_id; then there is nothing left to do here.
+    if repeated and (source.job_id or "").startswith(job_prefix):
+        # Each update names the state it expects, so parallel repeats agree on one job.
+        waiting = update(Source).where(Source.id == source_id, Source.job_id == source.job_id)
+        if source.status == "pending":
+            # Looks fresh again, so the sweep leaves it alone while the job is queued below.
+            await db.execute(waiting.where(Source.status == "pending").values(updated_at=func.now()))
+        elif (
+            source.status == "error"
+            and source.extracted_token_count is None
+            and (source.auto_recover_count or 0) < settings.max_auto_recover_attempts
+        ):
+            # The file was stored but never read, for example because its job was lost.
+            await db.execute(waiting.where(Source.status == "error").values(
+                status="pending", progress=0, progress_message="Queued for ingestion...",
+                error_message=None, job_id=job_id,
+            ))
+        await db.commit()
+        await db.refresh(source, [
+            "status", "progress", "progress_message", "error_message", "job_id", "updated_at",
+        ])
+
+    if source.status == "pending" and (source.job_id or "").startswith(job_prefix):
+        pool = await get_arq_pool()
+        await pool.enqueue_job("ingest_file_task", str(source_id), _job_id=source.job_id)
+        logger.info(f"Ingestion queued as {source.job_id}")
     return _to_response(source)
 
 

@@ -21,6 +21,7 @@ from sqlalchemy import delete as sql_delete
 from sqlalchemy import select
 
 from app.config import settings
+from app.utils.job_priority import queue_time
 
 
 def _get_redis_settings() -> RedisSettings:
@@ -66,7 +67,7 @@ async def enqueue_post_extraction_pipeline(source_id: str, has_images: bool) -> 
     """
     pool = await get_arq_pool()
     task_name = "caption_images_task" if has_images else "ingest_map_reduce_task"
-    job = await pool.enqueue_job(task_name, source_id)
+    job = await pool.enqueue_job(task_name, source_id, _defer_until=queue_time(task_name))
     return job.job_id if job else None
 
 
@@ -229,7 +230,7 @@ async def ingest_file_task(ctx: dict, source_id: str):
             source.status = "processing"
             source.progress = 55
             source.progress_message = (
-                f"Captioning {len(images)} images before extraction..." if images
+                f"Waiting to caption {len(images)} images..." if images
                 else "Extraction queued..."
             )
             if job_id:
@@ -1267,6 +1268,7 @@ async def caption_images_task(ctx: dict, source_id: str):
         return
 
     logger.info(f"caption_images_task: captioning {len(image_records)} images for {source_id}")
+    await ProgressTracker(sid).update(55, f"Captioning {len(image_records)} images...")
 
     MAX_CONCURRENCY = 4
     PER_IMAGE_TIMEOUT = 120
@@ -1331,7 +1333,8 @@ async def caption_images_task(ctx: dict, source_id: str):
 
     # Chain into MAP-REDUCE (only now that captions are baked in).
     pool = await get_arq_pool()
-    job = await pool.enqueue_job("ingest_map_reduce_task", source_id)
+    task_name = "ingest_map_reduce_task"
+    job = await pool.enqueue_job(task_name, source_id, _defer_until=queue_time(task_name))
     if job:
         async with async_session_factory() as session:
             source = await session.get(Source, sid)
@@ -1361,7 +1364,8 @@ class WorkerSettings:
     """arq worker configuration."""
 
     functions = [
-        ingest_file_task,
+        # Scanned files are read page by page with the vision model
+        arq_func(ingest_file_task, timeout=3600),
         ingest_url_task,
         arq_func(caption_images_task, timeout=3600),
         ingest_map_reduce_task,

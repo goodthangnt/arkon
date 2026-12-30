@@ -27,6 +27,9 @@ from app.services.image_service import ImageInfo, extract_images
 from app.services.source_outline import assemble_full_text, build_outline
 from app.services.storage_service import storage_service
 
+# Pages of a scanned file that are read at the same time
+_OCR_CONCURRENCY = 4
+
 # ---------------------------------------------------------------------------
 # Ingestion pipeline
 # ---------------------------------------------------------------------------
@@ -259,20 +262,24 @@ async def _extract_text_from_file(
                 "table, reproduce it as a markdown table. If there is no text "
                 "at all, respond with an empty string."
             )
-            for idx, page_num in empty_pages:
-                try:
-                    page = doc[idx]
-                    # Render at 2x for better OCR quality
-                    pix = page.get_pixmap(matrix=fitz.Matrix(2, 2))
-                    img_bytes = pix.tobytes("png")
-                    ocr_text = await vision_provider.analyze_image(
-                        img_bytes, mime_type="image/png", prompt=ocr_prompt,
-                    )
-                    if ocr_text and ocr_text.strip():
-                        pages_data[idx]["content"] = ocr_text.strip()
-                        logger.debug(f"OCR page {page_num}: {len(ocr_text)} chars")
-                except Exception as e:
-                    logger.warning(f"OCR failed for page {page_num} of '{file_name}': {e}")
+            semaphore = asyncio.Semaphore(_OCR_CONCURRENCY)
+
+            async def _read_page(idx: int, page_num: int) -> None:
+                async with semaphore:
+                    try:
+                        # Render at 2x for better OCR quality, and only when it is this
+                        # page's turn, so that few page images are in memory at once
+                        pix = doc[idx].get_pixmap(matrix=fitz.Matrix(2, 2))
+                        ocr_text = await vision_provider.analyze_image(
+                            pix.tobytes("png"), mime_type="image/png", prompt=ocr_prompt,
+                        )
+                        if ocr_text and ocr_text.strip():
+                            pages_data[idx]["content"] = ocr_text.strip()
+                            logger.debug(f"OCR page {page_num}: {len(ocr_text)} chars")
+                    except Exception as e:
+                        logger.warning(f"OCR failed for page {page_num} of '{file_name}': {e}")
+
+            await asyncio.gather(*(_read_page(idx, num) for idx, num in empty_pages))
 
         doc.close()
         return pages_data

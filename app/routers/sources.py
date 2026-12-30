@@ -42,6 +42,7 @@ from app.services.permission_engine import (
     can_access_document,
     get_scope_level,
 )
+from app.utils.job_priority import queue_time
 
 router = APIRouter()
 
@@ -619,9 +620,8 @@ async def update_source(
         # The map-reduce task would skip it and leave it in 'processing' forever.
         compiled = source.pipeline_phase in ("refine", "verify", "commit")
         pool = await get_arq_pool()
-        job = await pool.enqueue_job(
-            "ingest_refine_task" if compiled else "ingest_map_reduce_task", str(source_id),
-        )
+        task_name = "ingest_refine_task" if compiled else "ingest_map_reduce_task"
+        job = await pool.enqueue_job(task_name, str(source_id), _defer_until=queue_time(task_name))
         if job:
             source.job_id = job.job_id
 
@@ -693,7 +693,7 @@ async def retry_source(
         task_name = "ingest_map_reduce_task"
     else:
         task_name = "ingest_url_task" if source.source_type == "url" else "ingest_file_task"
-    job = await pool.enqueue_job(task_name, str(source_id))
+    job = await pool.enqueue_job(task_name, str(source_id), _defer_until=queue_time(task_name))
 
     if job:
         source.job_id = job.job_id
@@ -787,7 +787,7 @@ async def approve_extraction(
     source.status = "processing"
     source.progress = 56
     source.progress_message = (
-        "Captioning images before extraction..." if has_images
+        "Waiting to caption images..." if has_images
         else "Extraction queued..."
     )
     if job_id:
@@ -844,12 +844,13 @@ async def approve_compilation_plan(
     if source:
         source.status = "processing"
         source.progress = 78
-        source.progress_message = "Plan approved — compiling wiki pages..."
+        source.progress_message = "Plan approved — waiting to write wiki pages..."
 
     await db.flush()
 
     pool = await get_arq_pool()
-    job = await pool.enqueue_job("ingest_refine_task", str(source_id))
+    task_name = "ingest_refine_task"
+    job = await pool.enqueue_job(task_name, str(source_id), _defer_until=queue_time(task_name))
 
     if job and source:
         source.job_id = job.job_id
@@ -898,7 +899,10 @@ async def regenerate_compilation_plan(
     await db.commit()
 
     pool = await get_arq_pool()
-    job = await pool.enqueue_job("regenerate_plan_task", str(source_id), body.note)
+    task_name = "regenerate_plan_task"
+    job = await pool.enqueue_job(
+        task_name, str(source_id), body.note, _defer_until=queue_time(task_name),
+    )
 
     logger.info(f"Plan regenerate queued for source {source_id} by user {user.id}, job: {job.job_id if job else 'N/A'}")
     return {

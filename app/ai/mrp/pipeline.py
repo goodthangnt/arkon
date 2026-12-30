@@ -24,6 +24,7 @@ from app.ai.mrp.mapper import run_map_phase
 from app.ai.mrp.reducer import run_reduce_phase
 from app.ai.mrp.verifier import run_verify_phase
 from app.ai.mrp.writer import PageWriteResult, run_refine_phase
+from app.utils.job_priority import queue_time
 from app.utils.progress import ProgressTracker
 
 
@@ -388,13 +389,14 @@ async def _auto_trigger_refine(source_id: uuid.UUID, plan) -> dict:
             src = await sess.get(Source, source_id)
             if src:
                 src.status = "processing"
-                src.progress_message = "Plan approved — compiling wiki pages..."
+                src.progress_message = "Plan approved — waiting to write wiki pages..."
             await sess.commit()
     except Exception as exc:
         logger.warning(f"MRP auto-approve state update failed: {exc}")
 
     pool = await get_arq_pool()
-    job = await pool.enqueue_job("ingest_refine_task", str(source_id))
+    task_name = "ingest_refine_task"
+    job = await pool.enqueue_job(task_name, str(source_id), _defer_until=queue_time(task_name))
     return {"status": "plan_auto_approved", "job_id": job.job_id if job else None}
 
 

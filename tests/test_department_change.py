@@ -58,7 +58,7 @@ async def test_pages_are_written_again_after_the_change_is_saved(monkeypatch, ph
     async def count(*_):
         return 0
 
-    async def enqueue_job(name, source_id):
+    async def enqueue_job(name, source_id, **_):
         assert source_id == str(source.id)
         events.append(name)
         return SimpleNamespace(job_id="new-job")

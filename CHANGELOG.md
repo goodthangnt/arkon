@@ -41,6 +41,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Documents that are already in progress go before newly uploaded files, and
+  writing the wiki after an approved plan goes first. Scanned files are read four
+  pages at a time and may take up to one hour. The status says when a document
+  only waits for its turn.
 - Large documents that wait for size approval are deleted after 7 days
   instead of 24 hours (`EXTRACTION_APPROVAL_TTL_HOURS`).
 - **MCP `tools/list` now scopes by bearer-token identity.** Reviewer- and

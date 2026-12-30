@@ -219,9 +219,9 @@ Assign each employee to a department and a role.
 
 ### 4. Assign knowledge types to sources
 
-When uploading documents, assign them a knowledge type. A knowledge type organizes documents; it does not restrict who can see them. Access is decided by the departments and the visibility chosen in the same dialog.
+When uploading documents, assign them a knowledge type. A knowledge type organizes documents; it does not restrict who can see them. Access is decided by the departments chosen in the same dialog; without a department, all employees who may read documents can see it.
 
-Files uploaded together share one knowledge type, departments and visibility. The knowledge type is optional for a single file and required from two files.
+Files uploaded together share one knowledge type and the same departments. The knowledge type is optional for a single file and required from two files.
 
 ### 5. Create workspaces and add members
 

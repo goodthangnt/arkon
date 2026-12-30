@@ -1,7 +1,6 @@
 "use client";
 
 import { memo, useEffect, useEffectEvent, useRef, useState } from "react";
-import { api } from "@/lib/api";
 import { documentUploads, useDocumentUploads } from "@/lib/document-uploads";
 import {
   ACCEPTED_EXTENSIONS,
@@ -102,10 +101,7 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
   // A batch survives leaving this page, so start from the settings it was sent with
   const [typeId, setTypeId] = useState(saved?.typeId ?? "");
   const [selectedDepts, setSelectedDepts] = useState<string[]>(saved?.departmentIds ?? []);
-  const [scopeType, setScopeType] = useState(saved?.scopeType ?? "global");
-  const [scopeId, setScopeId] = useState(saved?.scopeId ?? "");
   const [keepVerbatim, setKeepVerbatim] = useState(saved?.keepVerbatim ?? false);
-  const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
   const [rejected, setRejected] = useState<string[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -130,13 +126,6 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
       prev.includes(deptId) ? prev.filter((d) => d !== deptId) : [...prev, deptId]
     );
   };
-
-  useEffect(() => {
-    if (!open) return;
-    api<{ id: string; name: string }[]>("/api/projects")
-      .then((data) => setProjects(Array.isArray(data) ? data : []))
-      .catch(() => setProjects([]));
-  }, [open]);
 
   const notifyUploaded = useEffectEvent(() => onUploaded());
   useEffect(() => {
@@ -177,14 +166,12 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
   const handleUpload = async () => {
     setRejected([]);
     const allDone = await documentUploads.start({
-      typeId, departmentIds: selectedDepts, scopeType, scopeId, keepVerbatim,
+      typeId, departmentIds: selectedDepts, keepVerbatim,
     });
     if (!allDone) return; // the list shows what failed
     onOpenChange(false);
     setTypeId("");
     setSelectedDepts([]);
-    setScopeType("global");
-    setScopeId("");
     setKeepVerbatim(false);
   };
 
@@ -378,64 +365,13 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
                   })}
                 </div>
               )}
-            </div>
-
-            {/* Visibility / Scope */}
-            <div className="flex flex-col gap-2">
-              <Label>Visibility</Label>
-              <Select value={scopeType} disabled={locked} onValueChange={(v) => {
-                const val = v ?? "global";
-                setScopeType(val);
-                if (val === "global") setScopeId("");
-              }}>
-                <SelectTrigger className="bg-background w-full">
-                  <div className="flex items-center gap-2">
-                    <span className="material-symbols-outlined" style={{ fontSize: 14 }}>
-                      {scopeType === "global" ? "public" : "folder_special"}
-                    </span>
-                    <span className="capitalize">{scopeType === "project" ? "Workspace" : scopeType}</span>
-                  </div>
-                </SelectTrigger>
-                <SelectContent className="min-w-[220px]">
-                  <SelectItem value="global">
-                    <div className="flex items-center gap-2">
-                      <span className="material-symbols-outlined" style={{ fontSize: 14 }}>public</span>
-                      Global
-                    </div>
-                  </SelectItem>
-                  <SelectItem value="project">
-                    <div className="flex items-center gap-2">
-                      <span className="material-symbols-outlined" style={{ fontSize: 14 }}>folder_special</span>
-                      Workspace
-                    </div>
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-              {scopeType === "global" && (
+              {selectedDepts.length === 0 && (
                 <p className="text-xs text-amber-600 dark:text-amber-400 flex items-start gap-1.5 mt-0.5">
                   <span className="material-symbols-outlined shrink-0" style={{ fontSize: 13, marginTop: 1 }}>warning</span>
-                  Document content will be compiled into the shared wiki and visible to all employees — including those without access to the original file. Only upload if the content is not sensitive.
+                  No department selected: all employees will be able to read this content. Select a department if it is sensitive.
                 </p>
               )}
             </div>
-
-            {scopeType === "project" && (
-              <div className="flex flex-col gap-1.5">
-                <Label>Target Workspace</Label>
-                <Select value={scopeId} disabled={locked} onValueChange={(v) => setScopeId(v ?? "")}>
-                  <SelectTrigger className="bg-background">
-                    <span>{scopeId ? (projects.find(p => p.id === scopeId)?.name ?? "Select...") : "Select workspace..."}</span>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {projects.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
-                        {p.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
           </fieldset>
 
           {running && (

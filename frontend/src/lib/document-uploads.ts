@@ -20,10 +20,6 @@ export const documentUploads = createUploadQueue(async (item, settings) => {
   if (settings.departmentIds.length > 0) {
     formData.append("department_ids", settings.departmentIds.join(","));
   }
-  formData.append("scope_type", settings.scopeType);
-  if (settings.scopeType !== "global" && settings.scopeId) {
-    formData.append("scope_id", settings.scopeId);
-  }
   if (settings.keepVerbatim) formData.append("preserve_verbatim", "true");
   let source: { status: string };
   try {

@@ -40,27 +40,17 @@ export function EditSourceDialog({
     setSelectedDepts(source.department_ids || []);
     originalDepts.current = source.department_ids || [];
   }, [source.id]);
-  const [scopeType, setScopeType] = React.useState(source.scope_type || "global");
-  const [scopeId, setScopeId] = React.useState(source.scope_id || "");
-  const [projects, setProjects] = React.useState<{ id: string; name: string }[]>([]);
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState("");
   const [pendingConfirm, setPendingConfirm] = React.useState(false);
 
-  // Scope and departments decide where wiki pages get committed; the worker
+  // Departments decide where wiki pages get committed; the worker
   // reads them at commit time. Allowing edits mid-pipeline could land pages
   // in the wrong scope (visibility leak). Backend enforces this too — UI just
   // makes it obvious so users don't get a 409 on save.
   const inFlight = ["pending", "processing", "awaiting_approval", "plan_ready"].includes(
     source.status,
   );
-
-  // Fetch projects for workspace scope picker
-  React.useEffect(() => {
-    api<{ id: string; name: string }[]>("/api/projects")
-      .then((data) => setProjects(Array.isArray(data) ? data : []))
-      .catch(() => setProjects([]));
-  }, []);
 
   const toggleDept = (deptId: string) => {
     setSelectedDepts((prev) =>
@@ -80,15 +70,13 @@ export function EditSourceDialog({
     setPendingConfirm(false);
     try {
       // While in-flight, only send cosmetic fields. Backend rejects any
-      // scope/dept payload in those statuses, even if the value is unchanged.
+      // department payload in those statuses, even if the value is unchanged.
       const body: Record<string, unknown> = {
         title: title || undefined,
         knowledge_type_id: typeId || null,
       };
       if (!inFlight) {
         body.department_ids = selectedDepts;
-        body.scope_type = scopeType;
-        body.scope_id = scopeType === "global" ? null : (scopeId || null);
       }
       await api(`/api/sources/${source.id}`, { method: "PATCH", body });
       onSaved();
@@ -153,7 +141,7 @@ export function EditSourceDialog({
             <div className="rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-1.5">
               <span className="material-symbols-outlined shrink-0" style={{ fontSize: 14, marginTop: 1 }}>info</span>
               <span>
-                Tài liệu đang được xử lý. Bạn có thể đổi <strong>tên</strong> và <strong>loại tri thức</strong>, nhưng <strong>phòng ban</strong> và <strong>phạm vi</strong> chỉ đổi được sau khi xử lý xong (hoặc thất bại) — để tránh wiki page bị ghi nhầm phạm vi.
+                Tài liệu đang được xử lý. Bạn có thể đổi <strong>tên</strong> và <strong>loại tri thức</strong>, nhưng <strong>phòng ban</strong> chỉ đổi được sau khi xử lý xong (hoặc thất bại) — để tránh wiki page bị ghi nhầm phạm vi.
               </span>
             </div>
           )}
@@ -207,69 +195,18 @@ export function EditSourceDialog({
                 })}
               </div>
             )}
-          </div>
-
-          {/* Visibility / Scope */}
-          <div className="flex flex-col gap-1.5">
-            <Label className={inFlight ? "text-muted-foreground" : ""}>Visibility</Label>
-            <Select value={scopeType} disabled={inFlight} onValueChange={(v) => {
-              const val = v ?? "global";
-              setScopeType(val);
-              if (val === "global") setScopeId("");
-            }}>
-              <SelectTrigger className="bg-background">
-                <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined" style={{ fontSize: 14 }}>
-                    {scopeType === "global" ? "public" : "folder_special"}
-                  </span>
-                  <span className="capitalize">{scopeType === "project" ? "Workspace" : scopeType}</span>
-                </div>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="global">
-                  <div className="flex items-center gap-2">
-                    <span className="material-symbols-outlined" style={{ fontSize: 14 }}>public</span>
-                    Global
-                  </div>
-                </SelectItem>
-                <SelectItem value="project">
-                  <div className="flex items-center gap-2">
-                    <span className="material-symbols-outlined" style={{ fontSize: 14 }}>folder_special</span>
-                    Workspace
-                  </div>
-                </SelectItem>
-              </SelectContent>
-            </Select>
-            {scopeType === "global" && (
+            {selectedDepts.length === 0 && (
               <p className="text-xs text-amber-600 dark:text-amber-400 flex items-start gap-1.5 mt-0.5">
                 <span className="material-symbols-outlined shrink-0" style={{ fontSize: 13, marginTop: 1 }}>warning</span>
-                Document content will be compiled into the shared wiki and visible to all employees — including those without access to the original file. Only use Global if the content is not sensitive.
+                No department selected: all employees will be able to read this content. Select a department if it is sensitive.
               </p>
             )}
           </div>
 
-          {scopeType === "project" && (
-            <div className="flex flex-col gap-1.5">
-              <Label className={inFlight ? "text-muted-foreground" : ""}>Target Workspace</Label>
-              <Select value={scopeId} disabled={inFlight} onValueChange={(v) => setScopeId(v ?? "")}>
-                <SelectTrigger className="bg-background">
-                  <span>{scopeId ? (projects.find(p => p.id === scopeId)?.name ?? "Select...") : "Select workspace..."}</span>
-                </SelectTrigger>
-                <SelectContent>
-                  {projects.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-
           {pendingConfirm && (
             <div className="rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/30 p-3 flex flex-col gap-3">
               <p className="text-sm text-amber-800 dark:text-amber-300">
-                Đổi phòng ban sẽ chạy lại quá trình phân tích AI. Wiki pages cũ sẽ được cập nhật sang phòng ban mới. Tiếp tục?
+                Đổi phòng ban sẽ chuyển các trang wiki của tài liệu sang phòng ban mới. Trong lúc chuyển, các trang này tạm thời không xem được. Tiếp tục?
               </p>
               <div className="flex justify-end gap-2">
                 <Button variant="outline" size="sm" onClick={() => setPendingConfirm(false)}>Huỷ</Button>

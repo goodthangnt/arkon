@@ -10,8 +10,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - **Upload several documents at once.** The Upload Document dialog accepts
-  any number of files that share one knowledge type, departments and
-  visibility. Files are sent one after another with a status for each file;
+  any number of files that share one knowledge type and the same
+  departments. Files are sent one after another with a status for each file;
   a failure does not stop the others, Retry sends only what is missing, and
   the batch continues while the dialog is closed or another portal page is
   open.
@@ -33,6 +33,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `processing` until it was marked as failed.
 - The first document of a department or workspace can be written to the wiki.
   Creating the index and log page of the new scope used to fail.
+
+### Removed
+
+- The Visibility field in the upload and edit dialogs. Its only other choice,
+  Workspace, no longer exists; departments decide who can read a document.
 
 ### Changed
 

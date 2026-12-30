@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createUploadQueue as createQueue, needsKnowledgeType, validateFile } from "./upload-queue.ts";
 
-const SETTINGS = { typeId: "t1", departmentIds: ["d1"], scopeType: "global", scopeId: "", keepVerbatim: true };
+const SETTINGS = { typeId: "t1", departmentIds: ["d1"], keepVerbatim: true };
 const createUploadQueue = (send, currentUser = () => "user-1") => createQueue(send, currentUser);
 const files = (n) => Array.from({ length: n }, (_, i) => new File(["x"], `f${i}.txt`, { lastModified: i }));
 const fail = (status) => Object.assign(new Error(`HTTP ${status}`), { status });

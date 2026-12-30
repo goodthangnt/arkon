@@ -6,8 +6,6 @@
 export type UploadSettings = {
   typeId: string;
   departmentIds: string[];
-  scopeType: string;
-  scopeId: string;
   keepVerbatim: boolean;
 };
 

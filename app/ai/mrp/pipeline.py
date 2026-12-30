@@ -194,9 +194,10 @@ async def run_commit_phase(
 
                 if embedding_provider is not None and embedding_spec is not None and page is not None:
                     try:
-                        embed_text = embedding_input_text(pr.title, pr.summary, pr.content_md)
+                        # The stored page, which may hold merged content, not just this source's draft
+                        embed_text = embedding_input_text(page.title, page.summary, page.content_md)
                         vector = await embedding_provider.embed(embed_text)
-                        content_hash = compute_content_hash(pr.title, pr.summary, pr.content_md)
+                        content_hash = compute_content_hash(page.title, page.summary, page.content_md)
                         await upsert_page_embedding(session, page.id, embedding_spec, vector, content_hash)
                     except Exception as embed_exc:
                         logger.warning(f"MRP COMMIT embed failed for '{pr.slug}' scope={scope_type}: {embed_exc}")

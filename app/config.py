@@ -98,7 +98,7 @@ class Settings(BaseSettings):
         description="Doc <= this many tokens after extraction auto-proceeds. Larger docs pause at status='awaiting_approval' for human review.",
     )
     extraction_approval_ttl_hours: int = Field(
-        default=24,
+        default=168,
         description="Orphan sources stuck in 'awaiting_approval' longer than this are auto-deleted by cleanup cron.",
     )
     max_auto_recover_attempts: int = Field(

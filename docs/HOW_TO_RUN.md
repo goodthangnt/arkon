@@ -201,7 +201,7 @@ Use the `access_token` as `Authorization: Bearer <token>` for all admin API call
 | CRUD | `/api/knowledge-types` | Manage knowledge types |
 | CRUD | `/api/scopes` | Manage knowledge scopes |
 | CRUD | `/api/sources` | Manage documents |
-| POST | `/api/sources/upload` | Upload a file |
+| POST | `/api/sources/upload` | Upload a file; an optional `upload_id` (UUID) makes a repeated request safe |
 | POST | `/api/sources/url` | Add a URL source |
 | POST | `/api/sources/:id/retry` | Retry ingestion for a failed source |
 | CRUD | `/api/contacts` | Manage contacts |

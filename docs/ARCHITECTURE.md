@@ -82,8 +82,11 @@ Two arq (Redis-based) worker pools:
 - `daily_stats_rollup_cron` (02:00 UTC) — recomputes admin Statistics rollups for the previous UTC day. Idempotent — re-running overwrites prior rows via the unique constraint on `(date, metric_key, dimensions_hash)`.
 - `sweep_stuck_ai_review_cron` (every 10 min) — flips any draft stuck in `ai_check_status='running'` for longer than `2 × worker_job_timeout` (min 30 min) back to `skipped`. Catches the SIGKILL / OOM / container-restart case where the in-worker try/except can't run.
 
+- `cleanup_orphan_awaiting_approval_cron` (hourly) — deletes documents, with their file, that waited for size approval longer than `EXTRACTION_APPROVAL_TTL_HOURS` (default 168, seven days).
+
 **Skill Worker** (`SkillWorkerSettings`):
 - `process_skill_task` — process uploaded skill packages
+- `sweep_stuck_processing_cron` (every 10 min) — turns a document into `error`, so that it can be retried, when it stayed `pending` or `processing` without progress for longer than `2 × worker_job_timeout` (min 30 min) and has no job in the document queue. Documents that only wait behind a long queue are left alone. It runs here because arq queues crons with ordinary jobs: on the document worker it would wait behind the batch it protects.
 
 ### MRP Pipeline (`app/ai/mrp/`)
 The core compilation pipeline — MAP-REDUCE-PLAN-REFINE-VERIFY:
@@ -162,9 +165,9 @@ This applies to: `sources`, `wiki_pages`, `skills`.
 ### Document upload → wiki compilation
 
 ```
-POST /api/sources/upload
+POST /api/sources/upload   [one file per request]
   → MinIO: store file
-  → DB: create Source(status=pending)
+  → DB: create Source(status=pending), departments and audit entry in one commit
   → Redis: enqueue ingest_file_task
 
 Worker: ingest_file_task
@@ -194,6 +197,8 @@ Worker: ingest_refine_task   [Phase 3-5]
       DB: Source(status=ready), SourceCompilationPlan(status=done)
       wiki_service.regenerate_index() + append_log()
 ```
+
+**Repeated uploads.** A client may send an `upload_id` (a UUID of its choice). The document id is derived from the user and this value, so sending the same upload again, for example after a timeout, returns the existing document and queues its job if that is still missing. The same `upload_id` with another file or other settings answers `409`. The portal uploads several files as one such request per file, one after another.
 
 ### Employee Claude query → MCP response
 

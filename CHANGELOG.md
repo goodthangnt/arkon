@@ -7,8 +7,30 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Upload several documents at once.** The Upload Document dialog accepts
+  any number of files that share one knowledge type, departments and
+  visibility. Files are sent one after another with a status for each file;
+  a failure does not stop the others, Retry sends only what is missing, and
+  the batch continues while the dialog is closed or another portal page is
+  open.
+- `POST /api/sources/upload` accepts an optional `upload_id`. Repeating a
+  request with the same value never creates a second document.
+
+### Fixed
+
+- Repeating an upload after a timeout or an error no longer creates a
+  duplicate document.
+- Documents no longer stay `pending` forever when their job was lost, and a
+  storage failure no longer leaves a document without a file.
+- Documents that wait behind a long queue are no longer marked as failed, and
+  their jobs no longer expire after one day.
+
 ### Changed
 
+- Large documents that wait for size approval are deleted after 7 days
+  instead of 24 hours (`EXTRACTION_APPROVAL_TTL_HOURS`).
 - **MCP `tools/list` now scopes by bearer-token identity.** Reviewer- and
   contributor-tier tools no longer appear in the catalog for callers who
   couldn't use them. Read-only employees see the read surface only;

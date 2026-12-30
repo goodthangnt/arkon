@@ -219,7 +219,9 @@ Assign each employee to a department and a role.
 
 ### 4. Assign knowledge types to sources
 
-When uploading documents, assign them a knowledge type. This determines which employees can see them via MCP (based on their MCP token's `allowed_knowledge_types`).
+When uploading documents, assign them a knowledge type. A knowledge type organizes documents; it does not restrict who can see them. Access is decided by the departments and the visibility chosen in the same dialog.
+
+Files uploaded together share one knowledge type, departments and visibility. The knowledge type is optional for a single file and required from two files.
 
 ### 5. Create workspaces and add members
 

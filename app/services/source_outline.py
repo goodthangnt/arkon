@@ -14,8 +14,17 @@ or section-range fetches by Claude.
 import re
 from typing import Optional
 
-# Markdown ATX-style heading: 1-6 # followed by space + title
-_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$", re.MULTILINE)
+# Markdown ATX-style heading: 1-6 # followed by space + title, on one line.
+# The spaces and the title must not be able to match the same characters:
+# scanned pages contain runs of thousands of spaces, and overlapping
+# quantifiers take hours on them while every other job of the worker waits.
+# Closing #s are therefore removed from the title by _heading_title().
+_HEADING_RE = re.compile(r"^(#{1,6})[^\S\n]+(\S.*)", re.MULTILINE)
+
+
+def _heading_title(raw: str) -> str:
+    return raw.rstrip().rstrip("#").rstrip()
+
 
 # Joiner used by the worker when concatenating per-page content.
 # MUST match worker.py to keep char offsets consistent.
@@ -117,7 +126,7 @@ def build_outline(pages: list[dict]) -> list[dict]:
         content = page.get("content") or ""
         page_num = page.get("page_number") or (idx + 1)
         for match in _HEADING_RE.finditer(content):
-            hashes, title = match.group(1), match.group(2).strip()
+            hashes, title = match.group(1), _heading_title(match.group(2))
             if not title:
                 continue
             flat.append({

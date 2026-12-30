@@ -26,6 +26,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   storage failure no longer leaves a document without a file.
 - Documents that wait behind a long queue are no longer marked as failed, and
   their jobs no longer expire after one day.
+- A scanned page with a long run of spaces in a heading no longer blocks the
+  worker, and with it every other document, while the outline is built.
 - Retry works again for documents with images whose captioning job was lost. It
   used to fail every time because the images were stored a second time.
 - Changing the departments of a finished document moves its wiki pages to the

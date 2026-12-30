@@ -714,6 +714,9 @@ class Employee(Base):
         back_populates="employee",
         cascade="all, delete-orphan",
         passive_deletes=True,
+        # `department_ids` is read where nothing was eager-loaded (MCP tools),
+        # and implicit lazy loading fails under asyncio
+        lazy="selectin",
     )
     departments: Mapped[list["Department"]] = relationship(
         secondary="employee_departments",

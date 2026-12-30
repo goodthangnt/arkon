@@ -100,17 +100,12 @@ async def _get_allowed_source_ids(identity, session: Optional[AsyncSession] = No
 # ---------------------------------------------------------------------------
 
 async def _can_review_page(session: AsyncSession, employee, page) -> bool:
-    """Editor+ in the page's workspace, or wiki:write:all globally, or admin."""
-    from app.services.permission_engine import (
-        _get_user_permissions,
-        get_workspace_role,
-        workspace_role_can,
-    )
+    """wiki:write:all, or admin. Leftover workspace pages are admin-only."""
+    from app.services.permission_engine import _get_user_permissions
     if employee.role == "admin":
         return True
-    if page.scope_type == "project" and page.scope_id:
-        role = await get_workspace_role(session, employee, page.scope_id)
-        return bool(role) and workspace_role_can(role, "editor")
+    if page.scope_type == "project":
+        return False
     perms = _get_user_permissions(employee)
     return "wiki:write:all" in perms
 
@@ -119,25 +114,17 @@ async def _can_contribute_to_page(session: AsyncSession, employee, page) -> bool
     """Permission to propose an edit on `page` via MCP.
 
     Mirrors REST `_can_propose`:
-    - Project pages: workspace contributor+.
+    - Leftover workspace pages: admin only.
     - Department pages: wiki:write:all, or wiki:write:own_dept restricted to
       the employee's own department.
     - Global pages: any wiki:write permission.
     """
-    from app.services.permission_engine import (
-        _get_user_permissions,
-        get_workspace_role,
-        has_any_permission,
-        workspace_role_can,
-    )
+    from app.services.permission_engine import _get_user_permissions, has_any_permission
     if employee.role == "admin":
         return True
     perms = _get_user_permissions(employee)
-    if page.scope_type == "project" and page.scope_id:
-        role = await get_workspace_role(session, employee, page.scope_id)
-        if not role:
-            return False
-        return workspace_role_can(role, "contributor")
+    if page.scope_type == "project":
+        return False
     if page.scope_type == "department" and page.scope_id:
         if "wiki:write:all" in perms:
             return True
@@ -244,8 +231,6 @@ def register_tools(mcp: FastMCP):
         Returns:
             A ranked list of wiki pages and source matches with similarity scores.
         """
-        import uuid as uuid_mod
-
         identity, err = await _get_identity()
         if err:
             return err
@@ -258,8 +243,6 @@ def register_tools(mcp: FastMCP):
         from app.database import async_session_factory
         from app.services import wiki_service
 
-        proj_uuids = [uuid_mod.UUID(p) for p in identity.project_ids] or None
-
         async with async_session_factory() as session:
             registry = ProviderRegistry(session)
             embedding_provider = await registry.get_embedding(task="search_query")
@@ -271,7 +254,6 @@ def register_tools(mcp: FastMCP):
                 top_k=top_k,
                 allowed_kt_slugs=identity.allowed_knowledge_types,
                 department_ids=identity.department_ids,
-                project_ids=proj_uuids,
                 all_scopes=identity.is_admin,
             )
 
@@ -295,7 +277,6 @@ def register_tools(mcp: FastMCP):
                     query_embedding=query_embedding,
                     top_k=5,
                     department_ids=identity.department_ids,
-                    project_ids=proj_uuids,
                     inverse_scope=True,
                 )
                 oos_hint = await _format_oos_hint(session, oos_hits)
@@ -507,8 +488,6 @@ def register_tools(mcp: FastMCP):
         Returns:
             Slug, title, summary, type, and KnowledgeType slugs for each page.
         """
-        import uuid as uuid_mod
-
         identity, err = await _get_identity()
         if err:
             return err
@@ -516,8 +495,6 @@ def register_tools(mcp: FastMCP):
 
         from app.database import async_session_factory
         from app.services import wiki_service
-
-        proj_uuids = [uuid_mod.UUID(p) for p in identity.project_ids] or None
 
         async with async_session_factory() as session:
             pages = await wiki_service.list_pages(
@@ -529,7 +506,6 @@ def register_tools(mcp: FastMCP):
                 limit=limit,
                 offset=offset,
                 department_ids=identity.department_ids,
-                project_ids=proj_uuids,
                 all_scopes=identity.is_admin,
             )
 
@@ -1086,8 +1062,6 @@ def register_tools(mcp: FastMCP):
                 return "Error: employee not found."
 
             if not await _can_contribute_to_page(session, employee, page):
-                if page.scope_type == "project" and page.scope_id:
-                    return f"Error: requires contributor role or above to propose edits to '{slug}'."
                 return "Error: insufficient permission to propose wiki edits."
 
             effective_base = base_version if base_version is not None else page.version
@@ -1201,8 +1175,6 @@ def register_tools(mcp: FastMCP):
                 return "Error: employee not found."
 
             if not await _can_review_page(session, employee, page):
-                if page.scope_type == "project" and page.scope_id:
-                    return f"Error: requires editor role or above to directly edit '{slug}'."
                 return "Error: requires wiki:write:all permission to directly edit global wiki pages. Use propose_wiki_edit() instead."
 
             await wiki_service.direct_edit_page(session, page, employee.id, content_md.strip(), change_note)
@@ -1243,16 +1215,14 @@ def register_tools(mcp: FastMCP):
             limit: Max drafts to return (default: 50).
             offset: Number of drafts to skip for pagination (default: 0).
         """
-        from sqlalchemy import and_, select
+        from sqlalchemy import select
         from sqlalchemy.orm import selectinload
 
         from app.database import async_session_factory
         from app.database.models import (
             Employee,
-            ProjectMember,
             WikiPage,
             WikiPageDraft,
-            WorkspaceRole,
         )
         from app.services.permission_engine import _get_user_permissions
 
@@ -1284,15 +1254,7 @@ def register_tools(mcp: FastMCP):
             )
 
             if not can_global:
-                editor_levels = [WorkspaceRole.EDITOR.value, WorkspaceRole.ADMIN.value]
-                workspace_pages = select(ProjectMember.project_id).where(
-                    ProjectMember.employee_id == employee.id,
-                    ProjectMember.role.in_(editor_levels),
-                )
-                stmt = stmt.where(and_(
-                    WikiPage.scope_type == "project",
-                    WikiPage.scope_id.in_(workspace_pages),
-                ))
+                return "Error: requires wiki:write:all permission to review drafts."
 
             if workspace_id:
                 stmt = stmt.where(WikiPage.scope_id == workspace_id)
@@ -1822,15 +1784,11 @@ def register_tools(mcp: FastMCP):
             if employee.role != "admin":
                 from app.services.permission_engine import (
                     _get_user_permissions,
-                    get_workspace_role,
                     has_any_permission,
-                    workspace_role_can,
                 )
                 perms = _get_user_permissions(employee)
-                if scope_type == "project" and sid:
-                    role = await get_workspace_role(session, employee, sid)
-                    if not role or not workspace_role_can(role, "contributor"):
-                        return "Error: requires contributor role or above in this workspace."
+                if scope_type == "project":
+                    return "Error: workspaces are not available."
                 elif scope_type == "department" and sid:
                     if "wiki:write:all" not in perms and not (
                         "wiki:write:own_dept" in perms and sid in employee.department_ids
@@ -1939,15 +1897,9 @@ def register_tools(mcp: FastMCP):
 
             # Permission: editor+ in workspace, wiki:write:all globally, or admin.
             if employee.role != "admin":
-                from app.services.permission_engine import (
-                    _get_user_permissions,
-                    get_workspace_role,
-                    workspace_role_can,
-                )
-                if scope_type == "project" and sid:
-                    role = await get_workspace_role(session, employee, sid)
-                    if not role or not workspace_role_can(role, "editor"):
-                        return f"Error: requires editor role or above in this workspace."
+                from app.services.permission_engine import _get_user_permissions
+                if scope_type == "project":
+                    return "Error: workspaces are not available."
                 else:
                     perms = _get_user_permissions(employee)
                     if "wiki:write:all" not in perms:

@@ -15,6 +15,11 @@ from app.services.storage_service import storage_service
 # not content. Tune via env later if needed.
 MIN_IMAGE_BYTES = 2048
 
+# A DOCX declares the type of its own parts, so only known raster types are kept.
+RASTER_TYPES = {
+    "image/png", "image/jpeg", "image/gif", "image/bmp", "image/tiff", "image/webp",
+}
+
 
 def _mime_from_ext(ext: str) -> str:
     """Map extension to MIME type."""
@@ -135,10 +140,10 @@ def extract_images_from_docx(
         if "image" in rel.reltype:
             try:
                 img_blob = rel.target_part.blob
-                content_type = rel.target_part.content_type or "image/png"
+                content_type = (rel.target_part.content_type or "image/png").lower()
+                if content_type not in RASTER_TYPES:
+                    continue
                 ext = content_type.split("/")[-1]
-                if ext == "svg+xml":
-                    ext = "svg"
 
                 if len(img_blob) < MIN_IMAGE_BYTES:
                     continue

@@ -13,6 +13,22 @@ from minio.error import S3Error
 from app.config import settings
 
 
+# Files are served from the portal's own origin, so a type the browser would
+# execute (HTML, SVG, XML...) must never be stored. Anything else is a download.
+_INLINE_SAFE_TYPES = {
+    "application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp",
+    "image/bmp", "image/tiff", "text/plain", "text/markdown", "text/csv",
+}
+
+
+def safe_content_type(content_type: Optional[str]) -> str:
+    """Return the type if browsers cannot execute it, else a generic binary type."""
+    base = (content_type or "").split(";")[0].strip().lower()
+    if base in _INLINE_SAFE_TYPES or base.startswith("application/vnd.openxmlformats-"):
+        return base
+    return "application/octet-stream"
+
+
 class StorageService:
     """S3-compatible object storage via MinIO."""
 
@@ -82,7 +98,7 @@ class StorageService:
             object_name=object_name,
             data=io.BytesIO(data),
             length=len(data),
-            content_type=content_type,
+            content_type=safe_content_type(content_type),
         )
         logger.debug(f"Uploaded {object_name} to MinIO ({len(data)} bytes)")
         return object_name
@@ -113,7 +129,7 @@ class StorageService:
             object_name=object_name,
             data=stream,  # type: ignore[arg-type]
             length=length,
-            content_type=content_type,
+            content_type=safe_content_type(content_type),
         )
         return object_name
 

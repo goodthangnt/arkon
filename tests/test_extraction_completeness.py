@@ -1,5 +1,6 @@
 """
-A document must not be compiled from only some of its parts. Runs without a DB or an LLM.
+A document must not be compiled from only some of its parts, and long documents must
+get the time that they need. Runs without a DB or an LLM.
 """
 
 import asyncio
@@ -9,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import worker
-from app.ai.mrp import mapper
+from app.ai.mrp import mapper, reducer
 
 CHUNKS = [mapper.DocumentChunk(i, i * 10, i * 10 + 10, "", f"part {i}") for i in range(4)]
 
@@ -78,7 +79,28 @@ async def test_a_missing_part_stops_the_document_and_retry_adds_only_that_part(r
     assert run.calls == [1]
 
 
-def test_the_job_outlasts_two_rounds_of_a_long_document():
-    job = next(f for f in worker.WorkerSettings.functions if getattr(f, "name", "") == "ingest_map_reduce_task")
-    rounds = 2 * -(-24 // mapper.MAX_MAP_CONCURRENCY)
-    assert job.timeout_s > rounds * mapper.EXTRACT_TIMEOUT
+def _job_timeout(name: str) -> float:
+    return next(f for f in worker.WorkerSettings.functions if getattr(f, "name", "") == name).timeout_s
+
+
+def test_the_job_outlasts_extraction_and_planning_of_a_long_document():
+    rounds = -(-24 // mapper.MAX_MAP_CONCURRENCY)
+    needed = rounds * mapper.EXTRACT_TIMEOUT + 2 * reducer.RESOLVE_TIMEOUT + reducer.PLANNING_TIMEOUT
+    assert _job_timeout("ingest_map_reduce_task") >= needed
+
+
+def test_writing_has_time_for_the_largest_plan():
+    # Measured: 35 pages in 480 seconds; a plan has up to 200 pages
+    assert _job_timeout("ingest_refine_task") > 200 * 480 / 35
+
+
+@pytest.mark.asyncio
+async def test_a_plan_that_takes_too_long_says_so(monkeypatch):
+    class SlowLLM:
+        async def generate(self, *_, **__):
+            await asyncio.sleep(5)
+
+    monkeypatch.setattr(reducer, "PLANNING_TIMEOUT", 0.01)
+    source = SimpleNamespace(title="Doc", file_name=None, id=1)
+    with pytest.raises(ValueError, match="did not finish the compilation plan"):
+        await reducer.run_planning_call(SlowLLM(), source, "standard", [], [], {}, None, None)

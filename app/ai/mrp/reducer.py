@@ -34,6 +34,8 @@ MERGE_THRESHOLD = 0.90      # cosine sim → auto-merge entities
 AMBIGUOUS_LOW = 0.75        # cosine sim → send to LLM for disambiguation
 KB_UPDATE_THRESHOLD = 0.85  # sim → UPDATE existing wiki page
 KB_MAYBE_THRESHOLD = 0.60   # sim → MAYBE update (LLM confirms)
+RESOLVE_TIMEOUT = 300       # seconds; without an answer, topics get duplicate pages
+PLANNING_TIMEOUT = 1200     # seconds; measured: 100 s for 36 pages, 416 s for 120, limit is 200
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -246,7 +248,7 @@ async def resolve_ambiguous_concepts(
     try:
         raw = await asyncio.wait_for(
             llm.generate(prompt, system="You are a concept resolution assistant. Return only JSON.", temperature=0.0),
-            timeout=60,
+            timeout=RESOLVE_TIMEOUT,
         )
         from app.utils.text import parse_json_loose
         decisions: list[bool] = parse_json_loose(raw)
@@ -259,7 +261,7 @@ async def resolve_ambiguous_concepts(
                     else:
                         merged_into[ri] = rj
     except Exception as exc:
-        logger.warning(f"MRP REDUCE ambiguous concept resolution failed: {exc}. Skipping.")
+        logger.warning(f"MRP REDUCE ambiguous concept resolution failed: {type(exc).__name__}: {exc}. Skipping.")
 
     return merged_into
 
@@ -407,7 +409,7 @@ async def _resolve_maybe_items(
                 system="You are a knowledge base assistant. Return only a JSON boolean array.",
                 temperature=0.0,
             ),
-            timeout=30,
+            timeout=RESOLVE_TIMEOUT,
         )
         from app.utils.text import parse_json_loose
         decisions: list[bool] = parse_json_loose(raw)
@@ -417,7 +419,7 @@ async def _resolve_maybe_items(
             else:
                 reconciliation[name]["action"] = "CREATE"
     except Exception as exc:
-        logger.warning(f"MRP REDUCE MAYBE LLM resolution failed: {exc}. Defaulting to CREATE.")
+        logger.warning(f"MRP REDUCE MAYBE LLM resolution failed: {type(exc).__name__}: {exc}. Defaulting to CREATE.")
         for name, _ in maybe_items:
             reconciliation[name]["action"] = "CREATE"
 
@@ -533,10 +535,16 @@ async def run_planning_call(
         target_page_count=target_pages,
     )
 
-    raw = await asyncio.wait_for(
-        llm.generate(prompt, system=PLANNING_SYSTEM, temperature=0.1),
-        timeout=120,
-    )
+    try:
+        raw = await asyncio.wait_for(
+            llm.generate(prompt, system=PLANNING_SYSTEM, temperature=0.1),
+            timeout=PLANNING_TIMEOUT,
+        )
+    except asyncio.TimeoutError as exc:
+        raise ValueError(
+            f"The AI did not finish the compilation plan within {PLANNING_TIMEOUT // 60} minutes. "
+            "Retry keeps the extracted content and only makes the plan again."
+        ) from exc
 
     from app.utils.text import parse_json_loose
     return parse_json_loose(raw)

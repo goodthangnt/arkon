@@ -1370,7 +1370,8 @@ class WorkerSettings:
         arq_func(caption_images_task, timeout=3600),
         # Long documents: several rounds of extraction calls of up to 5 minutes
         arq_func(ingest_map_reduce_task, timeout=3600),
-        ingest_refine_task,
+        # A long document has over 100 wiki pages to write and merge
+        arq_func(ingest_refine_task, timeout=7200),
         regenerate_plan_task,
         reembed_all_pages_task,
         ai_pre_review_draft_task,

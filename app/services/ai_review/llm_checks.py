@@ -12,6 +12,8 @@ from typing import Optional
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.connection_check import safe_error
+
 _SYSTEM = (
     "You are a wiki-quality reviewer. Inspect a draft page and return ONLY a "
     "JSON object with these fields:\n"
@@ -45,13 +47,13 @@ async def run(
         registry = ProviderRegistry(db)
         llm = await registry.get_llm()
     except Exception as e:
-        logger.warning(f"AI L4 provider load failed: {e}")
+        logger.warning(f"AI L4 provider load failed: {safe_error(e)}")
         return [{
             "id": "llm.judgment",
             "layer": "L4",
             "severity": "warn",
             "status": "skipped",
-            "message": f"LLM provider unavailable: {e}",
+            "message": f"LLM provider unavailable: {safe_error(e)}",
             "matches": [],
         }]
 
@@ -67,13 +69,13 @@ async def run(
             max_tokens=400, temperature=0.0,
         )
     except Exception as e:
-        logger.warning(f"AI L4 generate failed: {e}")
+        logger.warning(f"AI L4 generate failed: {safe_error(e)}")
         return [{
             "id": "llm.judgment",
             "layer": "L4",
             "severity": "warn",
             "status": "skipped",
-            "message": f"LLM call failed: {e}",
+            "message": f"LLM call failed: {safe_error(e)}",
             "matches": [],
         }]
 

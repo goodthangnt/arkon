@@ -20,6 +20,7 @@ import httpx
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.connection_check import safe_error
 from app.ai.registry import ProviderRegistry
 from app.ai.wiki_compiler import compile_source_into_wiki
 from app.database.models import KnowledgeType, Source, SourceImage
@@ -154,9 +155,9 @@ async def ingest_source(
         return source
 
     except Exception as e:
-        logger.error(f"Ingestion failed for source {source_id}: {e}")
+        logger.error(f"Ingestion failed for source {source_id}: {safe_error(e)}")
         source.status = "error"
-        source.error_message = str(e)[:500]
+        source.error_message = safe_error(e)[:500]
         await session.flush()
         raise
 

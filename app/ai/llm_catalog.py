@@ -32,6 +32,7 @@ class LLMModelSpec:
     cost_per_1m_input_tokens: Optional[float]   # USD per 1M input tokens
     cost_per_1m_output_tokens: Optional[float]  # USD per 1M output tokens
     notes: Optional[str] = None
+    via_router: bool = False  # reached through the OmniRoute connection, not directly
 
 
 # All entries here must be reachable via their provider's SDK. When adding a
@@ -188,7 +189,8 @@ LLM_CATALOG: dict[str, LLMModelSpec] = {
         label="Claude Sonnet 5 (router)",
         cost_per_1m_input_tokens=None,
         cost_per_1m_output_tokens=None,
-        notes="Set llm_base_url to the router first. Token limits are conservative.",
+        notes="Runs through OmniRoute. Token limits are conservative.",
+        via_router=True,
     ),
 }
 

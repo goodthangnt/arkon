@@ -19,6 +19,7 @@ class VisionModelSpec:
     cost_per_1m_input_tokens: Optional[float]
     cost_per_image: Optional[float]  # USD per image when provider charges flat
     notes: Optional[str] = None
+    via_router: bool = False  # reached through the OmniRoute connection, not directly
 
 
 VISION_CATALOG: dict[str, VisionModelSpec] = {
@@ -84,7 +85,8 @@ VISION_CATALOG: dict[str, VisionModelSpec] = {
         label="Claude Haiku 4.5 (router)",
         cost_per_1m_input_tokens=None,
         cost_per_image=None,
-        notes="Set vision_base_url to the router first.",
+        notes="Runs through OmniRoute.",
+        via_router=True,
     ),
 }
 

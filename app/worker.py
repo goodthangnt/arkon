@@ -23,6 +23,7 @@ from sqlalchemy import delete as sql_delete
 from sqlalchemy import select
 
 from app.ai import quota
+from app.ai.connection_check import is_provider_error, safe_error
 from app.config import settings
 from app.utils.job_priority import queue_time, resume_time
 
@@ -79,8 +80,11 @@ def waits_for_quota(task):
         with quota.job_scope() as scope:
             try:
                 return await task(ctx, source_id)
-            except Exception:
+            except Exception as e:
                 if scope.blocked is None:
+                    if is_provider_error(e):
+                        # arq writes the error to the log, and its text can contain the key
+                        raise RuntimeError(safe_error(e)) from None
                     raise
         return await _wait_for_quota(task.__name__, source_id, scope.blocked.reset_at)
 
@@ -308,9 +312,9 @@ async def ingest_file_task(ctx: dict, source_id: str):
             return {"status": "processing", "token_count": token_count, "images": len(images)}
 
         except BaseException as e:
-            logger.error(f"Pre-processing failed for {source_id}: {e}")
-            error_msg = str(e)[:500]
-            progress_msg = f"Error: {str(e)[:200]}"
+            logger.error(f"Pre-processing failed for {source_id}: {safe_error(e)}")
+            error_msg = safe_error(e)[:500]
+            progress_msg = f"Error: {safe_error(e)[:200]}"
 
             async def _mark_error_file() -> None:
                 from app.database import async_session_factory as _sf
@@ -405,8 +409,8 @@ async def ingest_url_task(ctx: dict, source_id: str):
             return {"status": "processing", "token_count": token_count}
 
         except BaseException as e:
-            logger.error(f"URL ingestion failed for {source_id}: {e}")
-            error_msg = str(e)[:500]
+            logger.error(f"URL ingestion failed for {source_id}: {safe_error(e)}")
+            error_msg = safe_error(e)[:500]
 
             async def _mark_error_url() -> None:
                 from app.database import async_session_factory as _sf
@@ -636,6 +640,19 @@ async def cleanup_temp_uploads_cron(ctx: dict):
 # Embedding migration: re-embed every wiki page with a new model
 # ---------------------------------------------------------------------------
 
+async def _fail_embedding_job(job_id: uuid.UUID, message: str) -> None:
+    from app.database import async_session_factory
+    from app.database.models import EmbeddingJob
+
+    async with async_session_factory() as session:
+        job = await session.get(EmbeddingJob, job_id)
+        if job is not None and job.status != "cancelled":
+            job.status = "failed"
+            job.error_message = message
+            job.finished_at = datetime.now(timezone.utc)
+            await session.commit()
+
+
 async def reembed_all_pages_task(ctx: dict, job_id: str) -> None:
     """
     Re-embed every wiki page using the model spec referenced by the job.
@@ -649,12 +666,16 @@ async def reembed_all_pages_task(ctx: dict, job_id: str) -> None:
     from sqlalchemy import select
 
     from app.ai.embedding_catalog import get_spec
-    from app.ai.registry import ProviderRegistry
+    from app.ai.registry import ProviderRegistry, pending_embedding_connection
     from app.database import async_session_factory
     from app.database.models import EmbeddingJob, Source, WikiPage
     from app.services.config_service import (
         ACTIVE_EMBEDDING_MODEL_KEY,
+        PENDING_EMBEDDING_KEY,
         ConfigService,
+        ai_connection_keys,
+        embedding_api_key_for,
+        lock_ai_connection,
     )
     from app.services.embedding_storage import (
         cleanup_stale_embeddings,
@@ -693,7 +714,7 @@ async def reembed_all_pages_task(ctx: dict, job_id: str) -> None:
             )
         except Exception as e:
             job.status = "failed"
-            job.error_message = f"Provider init failed: {e}"
+            job.error_message = f"Provider init failed: {safe_error(e)}"
             job.finished_at = datetime.now(timezone.utc)
             await session.commit()
             return
@@ -740,10 +761,10 @@ async def reembed_all_pages_task(ctx: dict, job_id: str) -> None:
                 vectors = await provider.embed_batch(inputs)
             except Exception as e:
                 job.status = "failed"
-                job.error_message = f"Embedding API failed: {e}"
+                job.error_message = f"Embedding API failed: {safe_error(e)}"
                 job.finished_at = datetime.now(timezone.utc)
                 await session.commit()
-                logger.exception(f"reembed: job {job_id} failed at offset={offset}")
+                logger.error(f"reembed: job {job_id} failed at offset={offset}: {safe_error(e)}")
                 return
 
             for page, vec in zip(pages, vectors):
@@ -774,19 +795,38 @@ async def reembed_all_pages_task(ctx: dict, job_id: str) -> None:
             )
         ).scalars().all()
         for vs in verbatim_sources:
+            job = await session.get(EmbeddingJob, job_uuid, populate_existing=True)
+            if job is None or job.status == "cancelled":
+                logger.info(f"reembed: job {job_id} cancelled")
+                return
+            source_id = vs.id
             try:
                 await index_verbatim_source(session, vs, spec_id=spec.id)
             except Exception as e:
-                logger.warning(f"reembed: verbatim source {vs.id} re-index failed: {e}")
+                # Switching now would make this document disappear from search
+                logger.error(f"reembed: verbatim source {source_id} re-index failed: {safe_error(e)}")
+                await session.rollback()
+                await _fail_embedding_job(
+                    job_uuid, f"A document kept word for word could not be indexed: {safe_error(e)}"
+                )
+                return
         if verbatim_sources:
             logger.info(f"reembed: re-indexed {len(verbatim_sources)} verbatim sources")
 
     # Atomic flip + cleanup of old model's vectors.
     async with async_session_factory() as session:
+        await lock_ai_connection(session)
         job = await session.get(EmbeddingJob, job_uuid)
         if job is None or job.status == "cancelled":
             return
         svc = ConfigService(session)
+        values = await svc.get_many(ai_connection_keys())
+        pending = pending_embedding_connection(values, spec.id)
+        if pending and values[ACTIVE_EMBEDDING_MODEL_KEY] != spec.id:
+            await svc.set(embedding_api_key_for(spec.provider), pending["api_key"])
+            if spec.provider == "openai":
+                await svc.set("embedding_base_url", pending["base_url"])
+        await svc.set(PENDING_EMBEDDING_KEY, "")
         await svc.set(ACTIVE_EMBEDDING_MODEL_KEY, spec.id)
         deleted = await cleanup_stale_embeddings(session, keep_spec_id=spec.id)
         deleted += await cleanup_stale_source_chunk_embeddings(session, keep_spec_id=spec.id)
@@ -837,9 +877,9 @@ async def ingest_map_reduce_task(ctx: dict, source_id: str):
             try:
                 return await finalize_verbatim_source(session, source, tracker)
             except BaseException as e:
-                logger.error(f"Verbatim indexing failed for {source_id}: {e}")
+                logger.error(f"Verbatim indexing failed for {source_id}: {safe_error(e)}")
                 source.status = "error"
-                source.error_message = str(e)[:500]
+                source.error_message = safe_error(e)[:500]
                 await session.commit()
                 raise
 
@@ -885,9 +925,9 @@ async def ingest_map_reduce_task(ctx: dict, source_id: str):
             return result
 
         except BaseException as e:
-            logger.error(f"MAP-REDUCE failed for {source_id}: {e}")
-            error_msg = str(e)[:500]
-            progress_msg = f"Error: {str(e)[:200]}"
+            logger.error(f"MAP-REDUCE failed for {source_id}: {safe_error(e)}")
+            error_msg = safe_error(e)[:500]
+            progress_msg = f"Error: {safe_error(e)[:200]}"
 
             async def _mark_error_mr() -> None:
                 from app.database import async_session_factory as _sf
@@ -966,9 +1006,9 @@ async def ingest_refine_task(ctx: dict, source_id: str):
             return result
 
         except BaseException as e:
-            logger.error(f"REFINE failed for {source_id}: {e}")
-            error_msg = str(e)[:500]
-            progress_msg = f"Error: {str(e)[:200]}"
+            logger.error(f"REFINE failed for {source_id}: {safe_error(e)}")
+            error_msg = safe_error(e)[:500]
+            progress_msg = f"Error: {safe_error(e)[:200]}"
 
             async def _mark_error_refine() -> None:
                 from app.database import async_session_factory as _sf
@@ -1041,7 +1081,7 @@ async def regenerate_plan_task(ctx: dict, source_id: str, user_note: str):
                         session, canonical_entities, canonical_concepts, embedding_provider, source, llm=llm,
                     )
                 except Exception as exc:
-                    logger.warning(f"regenerate_plan_task: KB reconcile failed: {exc}")
+                    logger.warning(f"regenerate_plan_task: KB reconcile failed: {safe_error(exc)}")
 
             kt_name = source.knowledge_type.name if source.knowledge_type else None
             kt_desc = source.knowledge_type.description if source.knowledge_type else None
@@ -1072,12 +1112,12 @@ async def regenerate_plan_task(ctx: dict, source_id: str, user_note: str):
             await session.commit()
             logger.success(f"regenerate_plan_task: plan refreshed for source {source_id}")
         except Exception as exc:
-            logger.exception(f"regenerate_plan_task failed for {source_id}: {exc}")
+            logger.error(f"regenerate_plan_task failed for {source_id}: {safe_error(exc)}")
             # Restore plan to pending_review so user isn't stuck on 'regenerating'
             plan2 = await session.get(SourceCompilationPlan, plan.id)
             if plan2 and plan2.status == "regenerating":
                 plan2.status = "pending_review"
-                plan2.review_note = f"Regeneration failed: {str(exc)[:200]}"
+                plan2.review_note = f"Regeneration failed: {safe_error(exc)[:200]}"
                 await session.commit()
 
 
@@ -1370,7 +1410,7 @@ async def caption_images_task(ctx: dict, source_id: str):
                     await upd_session.commit()
                 logger.info(f"caption_images_task: image {idx}/{total} done for {source_id}")
             except Exception as e:
-                logger.warning(f"caption_images_task: failed {minio_key}: {type(e).__name__}: {e}")
+                logger.warning(f"caption_images_task: failed {minio_key}: {type(e).__name__}: {safe_error(e)}")
 
     await asyncio.gather(*[
         _caption_one(img_id, mkey, ctype, idx)

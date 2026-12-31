@@ -9,22 +9,25 @@ Endpoints:
   POST /api/settings/embeddings/jobs/{id}/cancel
 """
 
+import json
 import uuid
 from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from loguru import logger
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai import connection_check as check
 from app.ai.embedding_catalog import (
+    EMBEDDING_CATALOG,
     EmbeddingModelSpec,
-    UnknownEmbeddingModel,
     get_spec,
     list_specs,
 )
+from app.ai.providers.base import ProviderConfig, ProviderType
 from app.database import get_db
 from app.database.models import (
     EmbeddingJob,
@@ -32,8 +35,15 @@ from app.database.models import (
     WikiPage,
     get_embedding_model_for_dim,
 )
+from app.services import omniroute_service as service
 from app.services.audit_service import log_audit
 from app.services.auth_service import require_permission
+from app.services.config_service import (
+    PENDING_EMBEDDING_KEY,
+    ConfigService,
+    embedding_api_key_for,
+    lock_ai_connection,
+)
 
 router = APIRouter()
 
@@ -50,7 +60,8 @@ class EmbeddingSpecOut(BaseModel):
     label: str
     cost_per_1m_tokens: Optional[float]
     notes: Optional[str]
-    api_key_configured: bool
+    api_key_configured: bool  # a switch to this entry needs no new key
+    via_router: bool
 
 
 class EmbeddingCatalogOut(BaseModel):
@@ -79,23 +90,29 @@ class EmbeddingStatusOut(BaseModel):
 
 class EmbeddingSwitchBody(BaseModel):
     model_spec_id: str
+    api_key: Optional[str] = Field(default=None, max_length=2000, repr=False)
+    base_url: Optional[str] = Field(default=None, max_length=2000)  # only through OmniRoute
+    reembed: bool = True  # False only replaces the key of the model in use
 
 
 class EmbeddingSwitchOut(BaseModel):
-    job_id: uuid.UUID
+    job_id: Optional[uuid.UUID]
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-async def _spec_to_out(
-    spec: EmbeddingModelSpec, db: AsyncSession
-) -> EmbeddingSpecOut:
-    from app.services.config_service import ConfigService, embedding_api_key_for
-
-    svc = ConfigService(db)
-    key = await svc.get(embedding_api_key_for(spec.provider))
+def _spec_to_out(spec: EmbeddingModelSpec, values: dict) -> EmbeddingSpecOut:
+    active = service.active_embedding_spec(values)
+    if spec.via_router:
+        saved = service.saved_connection(values)
+        configured = bool(saved and saved.api_key)
+    else:
+        same_service = active and active.provider == spec.provider and not active.via_router
+        configured = bool(
+            (same_service or spec.provider == "google") and values[embedding_api_key_for(spec.provider)]
+        )
     return EmbeddingSpecOut(
         id=spec.id,
         provider=spec.provider,
@@ -104,7 +121,8 @@ async def _spec_to_out(
         label=spec.label,
         cost_per_1m_tokens=spec.cost_per_1m_tokens,
         notes=spec.notes,
-        api_key_configured=bool(key),
+        api_key_configured=configured,
+        via_router=spec.via_router,
     )
 
 
@@ -122,16 +140,42 @@ def _job_to_out(job: EmbeddingJob) -> EmbeddingJobOut:
     )
 
 
-async def _get_current_job(db: AsyncSession) -> Optional[EmbeddingJob]:
-    row = (
-        await db.execute(
-            select(EmbeddingJob)
-            .where(EmbeddingJob.status.in_(["pending", "running"]))
-            .order_by(EmbeddingJob.created_at.desc())
-            .limit(1)
+def _connection_for(
+    values: dict, spec: EmbeddingModelSpec, base_url: Optional[str], api_key: Optional[str]
+) -> service.Connection:
+    """The address and key that the search model `spec` will use."""
+    active = service.active_embedding_spec(values)
+    key = service.clean_key(api_key)
+    saved_key = values[embedding_api_key_for(spec.provider)] or ""
+    if active == spec:
+        saved_key = saved_key or values["embedding_api_key"] or ""  # stored by an old release
+
+    if spec.via_router:
+        if active == spec:
+            if base_url or key:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Change the address and key of the search model in the OmniRoute section.",
+                )
+            return service.Connection(values["embedding_base_url"] or "", saved_key)
+        saved = service.saved_connection(values)
+        if not base_url and not saved:
+            raise HTTPException(status_code=400, detail="Enter the address and the API key of OmniRoute.")
+        return service.resolve(values, base_url or saved.base_url, api_key)
+
+    if base_url:
+        raise HTTPException(
+            status_code=400,
+            detail="Only a model that runs through OmniRoute can have an address.",
         )
-    ).scalar_one_or_none()
-    return row
+    # A stored OpenAI key can be the key of OmniRoute, which OpenAI must not receive
+    same_service = active and active.provider == spec.provider and not active.via_router
+    if not key and (same_service or spec.provider == "google"):
+        key = saved_key
+    if not key:
+        raise HTTPException(status_code=400, detail="Enter the API key of this provider.")
+    address = values["embedding_base_url"] if same_service and spec.provider == "openai" else ""
+    return service.Connection(address or "", key)
 
 
 # ---------------------------------------------------------------------------
@@ -143,12 +187,12 @@ async def get_catalog(
     db: AsyncSession = Depends(get_db),
     _user: Employee = require_permission("org:settings:manage"),
 ):
-    from app.ai.registry import ProviderRegistry
-
-    registry = ProviderRegistry(db)
-    active = await registry.get_active_embedding_spec_id()
-    specs = [await _spec_to_out(s, db) for s in list_specs()]
-    return EmbeddingCatalogOut(active_spec_id=active, specs=specs)
+    values = await service.load_values(db)
+    active = service.active_embedding_spec(values)
+    return EmbeddingCatalogOut(
+        active_spec_id=active.id if active else None,
+        specs=[_spec_to_out(s, values) for s in list_specs()],
+    )
 
 
 @router.get("/settings/embeddings/status", response_model=EmbeddingStatusOut)
@@ -181,7 +225,12 @@ async def get_status(
             )
         ).scalar_one()
 
-    job = await _get_current_job(db)
+    # A failed job stays visible until the next one, so that people see why it failed
+    job = (
+        await db.execute(select(EmbeddingJob).order_by(EmbeddingJob.created_at.desc()).limit(1))
+    ).scalar_one_or_none()
+    if job and job.status not in ("pending", "running", "failed"):
+        job = None
     return EmbeddingStatusOut(
         active_spec_id=active,
         total_pages=int(total_pages),
@@ -196,35 +245,53 @@ async def switch_embedding_model(
     db: AsyncSession = Depends(get_db),
     _user: Employee = require_permission("org:settings:manage"),
 ):
-    from app.services.config_service import ConfigService, embedding_api_key_for
+    spec = EMBEDDING_CATALOG.get(body.model_spec_id)
+    if spec is None:
+        raise HTTPException(status_code=400, detail=f"Arkon does not know the model '{body.model_spec_id}'.")
 
-    try:
-        spec = get_spec(body.model_spec_id)
-    except UnknownEmbeddingModel as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-    # Refuse if a job is already in flight — frontend should cancel first.
-    in_flight = await _get_current_job(db)
-    if in_flight is not None:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"Another embedding job is already {in_flight.status}. "
-                "Cancel it before starting a new switch."
-            ),
-        )
-
-    # Make sure the chosen provider has an API key configured.
-    svc = ConfigService(db)
-    api_key = await svc.get(embedding_api_key_for(spec.provider))
-    if not api_key:
+    await service.refuse_during_embedding_job(db)
+    values = await service.load_values(db)
+    await db.commit()  # give the connection back while waiting for the AI service
+    is_active = service.active_embedding_spec(values) == spec
+    if not body.reembed and (not is_active or spec.via_router or not body.api_key):
         raise HTTPException(
             status_code=400,
-            detail=(
-                f"No API key configured for provider '{spec.provider}'. "
-                f"Save the API key first, then switch."
-            ),
+            detail="Without a rebuild, only the API key of the search model in use can be replaced.",
         )
+
+    connection = _connection_for(values, spec, body.base_url, body.api_key)
+    result = await check.check_embedding(
+        ProviderConfig(
+            provider=ProviderType(spec.provider),
+            api_key=connection.api_key,
+            model_id=spec.model_id,
+            base_url=connection.base_url or None,
+            dimensions=spec.dimension if spec.supports_dimensions else None,
+            spec=spec,
+        ),
+        spec.dimension,
+    )
+    if not result.ok:
+        raise HTTPException(status_code=400, detail=result.message)
+
+    await service.lock_unchanged(db, values)
+    await service.refuse_during_embedding_job(db)
+    svc = ConfigService(db)
+    if is_active:
+        if body.api_key:
+            await svc.set(embedding_api_key_for(spec.provider), connection.api_key)
+    else:
+        # Search uses the normal keys until the job is finished
+        await svc.set(PENDING_EMBEDDING_KEY, json.dumps({
+            "spec_id": spec.id, "base_url": connection.base_url, "api_key": connection.api_key,
+        }))
+    if not body.reembed:
+        await log_audit(
+            db, _user, "update_embedding_key", "settings", "global",
+            reason=f"Replaced the API key of the search model {spec.id}",
+        )
+        await db.commit()
+        return EmbeddingSwitchOut(job_id=None)
 
     job = EmbeddingJob(model_spec_id=spec.id, status="pending")
     db.add(job)
@@ -284,6 +351,7 @@ async def cancel_job(
     db: AsyncSession = Depends(get_db),
     _user: Employee = require_permission("org:settings:manage"),
 ):
+    await lock_ai_connection(db)  # the job takes it too before it switches the model
     job = await db.get(EmbeddingJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
@@ -293,5 +361,6 @@ async def cancel_job(
         )
     job.status = "cancelled"
     job.finished_at = datetime.utcnow()
+    await ConfigService(db).set(PENDING_EMBEDDING_KEY, "")
     await db.commit()
     return _job_to_out(job)

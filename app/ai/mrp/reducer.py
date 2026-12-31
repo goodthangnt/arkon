@@ -20,6 +20,7 @@ from loguru import logger
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.connection_check import safe_error
 from app.ai.providers.base import EmbeddingProvider, LLMProvider
 from app.utils.progress import ProgressTracker
 
@@ -165,7 +166,7 @@ async def embedding_dedup_concepts(
     try:
         vectors = await embedding_provider.embed_batch(names)
     except Exception as exc:
-        logger.warning(f"MRP REDUCE embedding dedup failed: {exc}. Skipping.")
+        logger.warning(f"MRP REDUCE embedding dedup failed: {safe_error(exc)}. Skipping.")
         return concepts
 
     n = len(concepts)
@@ -262,7 +263,7 @@ async def resolve_ambiguous_concepts(
                     else:
                         merged_into[ri] = rj
     except Exception as exc:
-        logger.warning(f"MRP REDUCE ambiguous concept resolution failed: {type(exc).__name__}: {exc}. Skipping.")
+        logger.warning(f"MRP REDUCE ambiguous concept resolution failed: {type(exc).__name__}: {safe_error(exc)}. Skipping.")
 
     return merged_into
 
@@ -331,7 +332,7 @@ async def reconcile_with_kb(
     try:
         vectors = await embedding_provider.embed_batch(query_texts)
     except Exception as exc:
-        logger.warning(f"MRP REDUCE kb reconcile embed_batch failed: {exc}. All items → CREATE.")
+        logger.warning(f"MRP REDUCE kb reconcile embed_batch failed: {safe_error(exc)}. All items → CREATE.")
         return {name: {"action": "CREATE", "page_slug": None, "similarity": 0.0} for _, name, _ in all_items}
 
     for (_, name, _), vec in zip(all_items, vectors):
@@ -345,7 +346,7 @@ async def reconcile_with_kb(
                     session, vec, top_k=3, scope_type=scope_type, scope_id=scope_id,
                 )
             except Exception as exc:
-                logger.debug(f"MRP REDUCE kb reconcile failed for '{name}' scope={scope_type}: {exc}")
+                logger.debug(f"MRP REDUCE kb reconcile failed for '{name}' scope={scope_type}: {safe_error(exc)}")
                 continue
             if not hits:
                 continue
@@ -420,7 +421,7 @@ async def _resolve_maybe_items(
             else:
                 reconciliation[name]["action"] = "CREATE"
     except Exception as exc:
-        logger.warning(f"MRP REDUCE MAYBE LLM resolution failed: {type(exc).__name__}: {exc}. Defaulting to CREATE.")
+        logger.warning(f"MRP REDUCE MAYBE LLM resolution failed: {type(exc).__name__}: {safe_error(exc)}. Defaulting to CREATE.")
         for name, _ in maybe_items:
             reconciliation[name]["action"] = "CREATE"
 
@@ -615,7 +616,7 @@ async def run_reduce_phase(
                 canonical_concepts = _apply_merges_concepts(canonical_concepts, merged_into)
                 logger.info(f"MRP REDUCE after embedding-dedup: {len(canonical_concepts)} concepts")
         except Exception as exc:
-            logger.warning(f"MRP REDUCE embedding dedup error: {exc}. Continuing with exact-dedup result.")
+            logger.warning(f"MRP REDUCE embedding dedup error: {safe_error(exc)}. Continuing with exact-dedup result.")
 
     await tracker.update(72, "Reconciling with knowledge base...")
 
@@ -627,7 +628,7 @@ async def run_reduce_phase(
                 session, canonical_entities, canonical_concepts, embedding_provider, source, llm=llm,
             )
         except Exception as exc:
-            logger.warning(f"MRP REDUCE KB reconciliation failed: {exc}. All items will be CREATE.")
+            logger.warning(f"MRP REDUCE KB reconciliation failed: {safe_error(exc)}. All items will be CREATE.")
 
     await tracker.update(76, "Generating compilation plan...")
 

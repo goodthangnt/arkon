@@ -23,7 +23,8 @@ Usage:
         caption = await vision.analyze_image(image_bytes)
 """
 
-from typing import Optional
+import json
+from typing import TYPE_CHECKING, Optional
 
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,6 +36,11 @@ from app.ai.providers.base import (
     ProviderType,
     VisionProvider,
 )
+
+if TYPE_CHECKING:
+    from app.ai.connection_check import CheckResult
+    from app.ai.llm_catalog import LLMModelSpec
+    from app.ai.vision_catalog import VisionModelSpec
 
 # ---------------------------------------------------------------------------
 # Provider class mappings — add new providers here
@@ -71,6 +77,118 @@ def _get_vision_class(provider: ProviderType) -> type[VisionProvider]:
         from app.ai.providers.openai_provider import OpenAIVision
         return OpenAIVision
     raise ValueError(f"Unsupported vision provider: {provider}")
+
+
+# ---------------------------------------------------------------------------
+# Active models, from the values of `ai_connection_keys`
+# ---------------------------------------------------------------------------
+
+def _json_object(text: Optional[str], setting: str) -> dict:
+    if not text:
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        logger.warning(f"The setting {setting} is not readable and is ignored")
+        return {}
+    return data
+
+
+def _active_spec(values: dict, capability: str, catalog, derive_spec_id, router_spec):
+    """The model chosen from OmniRoute's list, or the catalog entry that is active."""
+    spec_id = values[f"active_{capability}_model_spec_id"]
+    if spec_id not in catalog:
+        # Backward-compat: derive from legacy provider+model_id pair.
+        provider, model_id = values[f"{capability}_provider"], values[f"{capability}_model_id"]
+        spec_id = derive_spec_id(provider, model_id) if provider and model_id else None
+    if spec_id is None:
+        return None
+
+    setting = f"router_{capability}_model"
+    chosen = _json_object(values[setting], setting)
+    # A switch made by a release that does not know the setting changes only the active ID
+    if chosen and chosen.get("stand_in") == spec_id:
+        try:
+            return router_spec(chosen)
+        except (KeyError, TypeError, ValueError):
+            logger.warning(f"The setting {setting} is not complete and is ignored")
+    return catalog[spec_id]
+
+
+def _model_id(chosen: dict) -> str:
+    if not isinstance(chosen["model_id"], str) or not chosen["model_id"]:
+        raise ValueError("model_id")
+    return chosen["model_id"]
+
+
+def router_llm_spec(chosen: dict) -> "LLMModelSpec":
+    from app.ai.llm_catalog import LLMModelSpec
+
+    model_id = _model_id(chosen)
+    return LLMModelSpec(
+        id=f"openai/{model_id}",
+        provider="openai",
+        model_id=model_id,
+        context_window_tokens=int(chosen["context_window_tokens"]),
+        max_output_tokens=int(chosen["max_output_tokens"]),
+        supports_tools=True,
+        supports_vision=False,
+        label=model_id,
+        cost_per_1m_input_tokens=None,
+        cost_per_1m_output_tokens=None,
+        via_router=True,
+    )
+
+
+def router_vision_spec(chosen: dict) -> "VisionModelSpec":
+    from app.ai.vision_catalog import VisionModelSpec
+
+    model_id = _model_id(chosen)
+    return VisionModelSpec(
+        id=f"openai/{model_id}",
+        provider="openai",
+        model_id=model_id,
+        max_image_size_mb=20,
+        label=model_id,
+        cost_per_1m_input_tokens=None,
+        cost_per_image=None,
+        via_router=True,
+    )
+
+
+def active_llm_spec(values: dict) -> Optional["LLMModelSpec"]:
+    from app.ai.llm_catalog import LLM_CATALOG, derive_spec_id
+
+    return _active_spec(values, "llm", LLM_CATALOG, derive_spec_id, router_llm_spec)
+
+
+def active_vision_spec(values: dict) -> Optional["VisionModelSpec"]:
+    from app.ai.vision_catalog import VISION_CATALOG, derive_spec_id
+
+    return _active_spec(values, "vision", VISION_CATALOG, derive_spec_id, router_vision_spec)
+
+
+def pending_embedding_connection(values: dict, spec_id: str) -> Optional[dict[str, str]]:
+    """The connection stored for the switch to `spec_id`, if there is one."""
+    from app.services.config_service import PENDING_EMBEDDING_KEY
+
+    pending = _json_object(values[PENDING_EMBEDDING_KEY], PENDING_EMBEDDING_KEY)
+    if pending.get("spec_id") != spec_id:
+        return None
+    return {"api_key": pending.get("api_key") or "", "base_url": pending.get("base_url") or ""}
+
+
+def _model_config(spec, api_key: Optional[str], base_url: Optional[str]) -> ProviderConfig:
+    return ProviderConfig(
+        provider=ProviderType(spec.provider),
+        api_key=api_key or "",
+        model_id=spec.model_id,
+        base_url=base_url or None,
+        extra={"spec_id": spec.id},
+        spec=spec,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -131,21 +249,18 @@ class ProviderRegistry:
         cls = _get_llm_class(config.provider)
         return cls(config)
 
-    async def get_active_llm_spec_id(self) -> Optional[str]:
-        """Return the spec_id currently active for LLM, or None if unset."""
-        from app.ai.llm_catalog import LLM_CATALOG, derive_spec_id
-        from app.services.config_service import ACTIVE_LLM_MODEL_KEY, ConfigService
+    async def _connection_values(self) -> dict[str, Optional[str]]:
+        from app.services.config_service import ConfigService, ai_connection_keys
 
-        svc = ConfigService(self.db)
-        spec_id = await svc.get(ACTIVE_LLM_MODEL_KEY)
-        if spec_id and spec_id in LLM_CATALOG:
-            return spec_id
-        # Backward-compat: derive from legacy provider+model_id pair.
-        legacy_provider = await svc.get("llm_provider")
-        legacy_model = await svc.get("llm_model_id")
-        if legacy_provider and legacy_model:
-            return derive_spec_id(legacy_provider, legacy_model)
-        return None
+        return await ConfigService(self.db).get_many(ai_connection_keys())
+
+    async def get_active_llm_spec(self) -> Optional["LLMModelSpec"]:
+        """Return the spec currently active for LLM, or None if unset."""
+        return active_llm_spec(await self._connection_values())
+
+    async def get_active_llm_spec_id(self) -> Optional[str]:
+        spec = await self.get_active_llm_spec()
+        return spec.id if spec else None
 
     async def get_vision(self) -> Optional[VisionProvider]:
         """Get the configured vision provider. Returns None if not configured."""
@@ -157,49 +272,31 @@ class ProviderRegistry:
         cls = _get_vision_class(config.provider)
         return cls(config)
 
+    async def get_active_vision_spec(self) -> Optional["VisionModelSpec"]:
+        """Return the spec currently active for vision, or None if unset."""
+        return active_vision_spec(await self._connection_values())
+
     async def get_active_vision_spec_id(self) -> Optional[str]:
-        """Return the spec_id currently active for vision, or None if unset."""
-        from app.ai.vision_catalog import VISION_CATALOG, derive_spec_id
-        from app.services.config_service import (
-            ACTIVE_VISION_MODEL_KEY,
-            ConfigService,
-        )
+        spec = await self.get_active_vision_spec()
+        return spec.id if spec else None
 
-        svc = ConfigService(self.db)
-        spec_id = await svc.get(ACTIVE_VISION_MODEL_KEY)
-        if spec_id and spec_id in VISION_CATALOG:
-            return spec_id
-        legacy_provider = await svc.get("vision_provider")
-        legacy_model = await svc.get("vision_model_id")
-        if legacy_provider and legacy_model:
-            return derive_spec_id(legacy_provider, legacy_model)
-        return None
+    async def test(self, capability: str) -> "CheckResult":
+        """Test "embedding", "llm" or "vision" as it is configured now."""
+        from app.ai import connection_check as check
 
-    async def test_all(self) -> dict[str, tuple[bool, str]]:
-        """
-        Test all configured providers.
-        Returns: {"embedding": (True, "OK"), "llm": (False, "error"), ...}
-        """
-        results: dict[str, tuple[bool, str]] = {}
-        loaders = {
-            "embedding": (self._load_embedding_config, _get_embedding_class),
-            "llm": (self._load_llm_config, _get_llm_class),
-            "vision": (self._load_vision_config, _get_vision_class),
-        }
+        try:
+            if capability == "embedding":
+                config = await self._load_embedding_config()
+                return await check.check_embedding(config, config.spec.dimension)  # type: ignore[union-attr]
+            if capability == "llm":
+                return await check.check_llm(await self._load_llm_config())
+            return await check.check_vision(await self._load_vision_config())
+        except (ValueError, KeyError):  # no model, or one that the catalog does not know
+            return check.CheckResult("failed", "No AI model is configured for this purpose.")
 
-        for capability, (loader, cls_fn) in loaders.items():
-            try:
-                config = await loader()
-            except ValueError as e:
-                results[capability] = (False, f"Not configured: {e}")
-                continue
-            try:
-                provider = cls_fn(config.provider)(config)
-                results[capability] = await provider.test_connection()
-            except Exception as e:
-                results[capability] = (False, str(e))
-
-        return results
+    async def test_all(self) -> dict[str, "CheckResult"]:
+        """Test all configured providers."""
+        return {c: await self.test(c) for c in ("embedding", "llm", "vision")}
 
     # --- Internal ---
 
@@ -213,6 +310,9 @@ class ProviderRegistry:
           1. Explicit spec_id argument (used by migration jobs).
           2. active_embedding_model_spec_id from app_config.
 
+        A model that a re-embedding job is switching to uses the pending connection of
+        that job, because the normal keys still belong to the active model.
+
         API key is loaded from the per-provider key
         (`embedding_api_key__<provider>`); falls back to the legacy single-key
         `embedding_api_key` for in-place upgrades.
@@ -220,14 +320,12 @@ class ProviderRegistry:
         from app.ai.embedding_catalog import get_spec
         from app.services.config_service import (
             ACTIVE_EMBEDDING_MODEL_KEY,
-            ConfigService,
             embedding_api_key_for,
         )
 
-        svc = ConfigService(self.db)
-
-        if spec_id is None:
-            spec_id = await svc.get(ACTIVE_EMBEDDING_MODEL_KEY)
+        values = await self._connection_values()
+        active_id = values[ACTIVE_EMBEDDING_MODEL_KEY]
+        spec_id = spec_id or active_id
         if not spec_id:
             raise ValueError(
                 "No active embedding model. Pick one in Settings → Embedding."
@@ -235,71 +333,43 @@ class ProviderRegistry:
 
         spec = get_spec(spec_id)  # raises UnknownEmbeddingModel if catalog miss
         api_key = (
-            await svc.get(embedding_api_key_for(spec.provider))
-            or await svc.get("embedding_api_key")  # legacy fallback
+            values[embedding_api_key_for(spec.provider)]
+            or values["embedding_api_key"]  # legacy fallback
             or ""
         )
-        base_url = await svc.get("embedding_base_url")
+        base_url = values["embedding_base_url"]
+        pending = pending_embedding_connection(values, spec_id)
+        if pending and spec_id != active_id:
+            api_key, base_url = pending["api_key"], pending["base_url"]
 
         return ProviderConfig(
             provider=ProviderType(spec.provider),
             api_key=api_key,
             model_id=spec.model_id,
-            base_url=base_url,
+            base_url=base_url or None,
             dimensions=spec.dimension if spec.supports_dimensions else None,
             extra={"spec_id": spec.id},
+            spec=spec,
         )
 
     async def _load_llm_config(self) -> ProviderConfig:
         """
-        Build a ProviderConfig for the active LLM from LLM_CATALOG.
-
-        Resolution: spec_id (new) → legacy provider+model_id derivation.
+        Build a ProviderConfig for the active LLM.
         Raises ValueError if no LLM is configured at all.
         """
-        from app.ai.llm_catalog import get_spec
-        from app.services.config_service import ConfigService
-
-        svc = ConfigService(self.db)
-        spec_id = await self.get_active_llm_spec_id()
-        if not spec_id:
+        values = await self._connection_values()
+        spec = active_llm_spec(values)
+        if not spec:
             raise ValueError("No active LLM. Pick one in Settings → LLM.")
-        spec = get_spec(spec_id)
-
-        api_key = await svc.get("llm_api_key") or ""
-        base_url = await svc.get("llm_base_url")
-
-        return ProviderConfig(
-            provider=ProviderType(spec.provider),
-            api_key=api_key,
-            model_id=spec.model_id,
-            base_url=base_url,
-            extra={"spec_id": spec.id},
-            spec=spec,
-        )
+        return _model_config(spec, values["llm_api_key"], values["llm_base_url"])
 
     async def _load_vision_config(self) -> ProviderConfig:
-        """Build a ProviderConfig for the active vision model from VISION_CATALOG."""
-        from app.ai.vision_catalog import get_spec
-        from app.services.config_service import ConfigService
-
-        svc = ConfigService(self.db)
-        spec_id = await self.get_active_vision_spec_id()
-        if not spec_id:
+        """Build a ProviderConfig for the active vision model."""
+        values = await self._connection_values()
+        spec = active_vision_spec(values)
+        if not spec:
             raise ValueError("No active vision model. Pick one in Settings → Vision.")
-        spec = get_spec(spec_id)
-
-        api_key = await svc.get("vision_api_key") or ""
-        base_url = await svc.get("vision_base_url")
-
-        return ProviderConfig(
-            provider=ProviderType(spec.provider),
-            api_key=api_key,
-            model_id=spec.model_id,
-            base_url=base_url,
-            extra={"spec_id": spec.id},
-            spec=spec,
-        )
+        return _model_config(spec, values["vision_api_key"], values["vision_base_url"])
 
 
 # ---------------------------------------------------------------------------

@@ -32,6 +32,7 @@ from typing import Any, Optional
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.connection_check import is_provider_error, safe_error
 from app.database.models import WikiPage, WikiPageDraft
 from app.services.ai_review import regex_checks, structural_checks
 
@@ -162,13 +163,13 @@ async def run_async_checks(draft_id: str, expected_round: Optional[int] = None) 
                 scope_type=scope_type, scope_id=scope_id,
             ))
         except Exception as e:
-            logger.exception(f"ai_pre_review_draft: L1/L2 failure: {e}")
+            logger.opt(exception=not is_provider_error(e)).error(f"ai_pre_review_draft: L1/L2 failure: {safe_error(e)}")
             new_checks.append({
                 "id": "runner.l12_error",
                 "layer": "L2",
                 "severity": "warn",
                 "status": "skipped",
-                "message": f"L1/L2 checks crashed: {e}",
+                "message": f"L1/L2 checks crashed: {safe_error(e)}",
                 "matches": [],
             })
 
@@ -183,13 +184,13 @@ async def run_async_checks(draft_id: str, expected_round: Optional[int] = None) 
                 db, content_md=draft.content_md, title=title, page_type=page_type,
             ))
         except Exception as e:
-            logger.exception(f"ai_pre_review_draft: unexpected failure: {e}")
+            logger.opt(exception=not is_provider_error(e)).error(f"ai_pre_review_draft: unexpected failure: {safe_error(e)}")
             new_checks.append({
                 "id": "runner.error",
                 "layer": "L4",
                 "severity": "warn",
                 "status": "skipped",
-                "message": f"AI review crashed: {e}",
+                "message": f"AI review crashed: {safe_error(e)}",
                 "matches": [],
             })
 

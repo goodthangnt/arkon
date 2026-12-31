@@ -15,6 +15,7 @@ from typing import Optional
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.connection_check import safe_error
 from app.ai.mrp.writer import PageWriteResult
 from app.ai.providers.base import EmbeddingProvider, LLMProvider
 from app.utils.progress import ProgressTracker
@@ -209,7 +210,7 @@ async def run_verify_phase(
         try:
             await check_conflicts(session, page_results, embedding_provider, llm, source)
         except Exception as exc:
-            logger.warning(f"MRP VERIFY conflict check failed: {exc}")
+            logger.warning(f"MRP VERIFY conflict check failed: {safe_error(exc)}")
 
     # 4.3 Lifecycle status assessment
     for pr in page_results:

@@ -18,6 +18,7 @@ from app.ai.agent_protocol import (
     assistant_message_from_turn,
     tool_results_message,
 )
+from app.ai.connection_check import safe_error
 from app.ai.registry import ProviderRegistry
 from app.ai.wiki_agent_tools import TOOL_SCHEMAS, AgentState, build_tool_handlers
 from app.ai.wiki_analyzer import analyze_source, format_analysis_section
@@ -344,7 +345,7 @@ async def compile_source_with_agent(
             )
             return state.summary()
         except Exception as e:
-            logger.error(f"WikiAgent: LLM call failed at step {step}: {e}")
+            logger.error(f"WikiAgent: LLM call failed at step {step}: {safe_error(e)}")
             raise
 
         messages.append(assistant_message_from_turn(turn))

@@ -29,7 +29,8 @@ class AnthropicLLM(LLMProvider):
             import anthropic
             self._client = anthropic.AsyncAnthropic(
                 api_key=self.config.api_key,
-                base_url=self.config.base_url,
+                base_url=self.config.base_url or None,
+                max_retries=self.config.extra.get("max_retries", anthropic.DEFAULT_MAX_RETRIES),
             )
         return self._client
 
@@ -94,10 +95,3 @@ class AnthropicLLM(LLMProvider):
             tool_calls=tool_calls,
             finish_reason=finish_reason,
         )
-
-    async def test_connection(self) -> tuple[bool, str]:
-        try:
-            result = await self.generate("Say 'OK'", max_tokens=10, temperature=0)
-            return True, f"OK — model={self.config.model_id}, response='{result[:50]}'"
-        except Exception as e:
-            return False, f"Anthropic error: {e}"

@@ -5,10 +5,15 @@ Every provider (Google, OpenAI, Anthropic, Ollama…) implements these
 interfaces so the rest of the codebase never imports a specific SDK.
 """
 
+import asyncio
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Optional
+
+from loguru import logger
+
+from app.ai import quota
 
 if TYPE_CHECKING:
     from app.ai.agent_protocol import AssistantTurn
@@ -43,7 +48,7 @@ class ProviderConfig:
     from `config.spec` rather than hard-coding per model_id.
     """
     provider: ProviderType
-    api_key: str = ""
+    api_key: str = field(default="", repr=False)
     model_id: str = ""
     base_url: Optional[str] = None      # For Ollama, Azure, proxies
     dimensions: Optional[int] = None    # Embedding output dimensions
@@ -71,14 +76,6 @@ class EmbeddingProvider(ABC):
         self, texts: list[str], concurrency: int = 5
     ) -> list[list[float]]:
         """Embed multiple texts with concurrency control."""
-        ...
-
-    @abstractmethod
-    async def test_connection(self) -> tuple[bool, str]:
-        """
-        Test if the provider is reachable and credentials are valid.
-        Returns (success, human-readable message).
-        """
         ...
 
     @property
@@ -126,14 +123,18 @@ class LLMProvider(ABC):
             "Configure a provider that supports function calling (Anthropic, OpenAI, Google)."
         )
 
-    @abstractmethod
-    async def test_connection(self) -> tuple[bool, str]:
-        ...
-
 
 # ---------------------------------------------------------------------------
 # Vision (image analysis)
 # ---------------------------------------------------------------------------
+
+
+DEFAULT_IMAGE_PROMPT = (
+    "Describe this image in detail. "
+    "If it's a diagram, flowchart, or table, explain the meaning and steps. "
+    "If it's a regular image, provide a concise description."
+)
+
 
 class VisionProvider(ABC):
     """Analyze images — used during document ingestion for image captioning."""
@@ -142,15 +143,28 @@ class VisionProvider(ABC):
         self.config = config
 
     @abstractmethod
+    async def describe_image(self, image_data: bytes, mime_type: str, prompt: str) -> str:
+        """One call to the provider. Raises when it fails."""
+        ...
+
     async def analyze_image(
         self,
         image_data: bytes,
         mime_type: str = "image/jpeg",
         prompt: Optional[str] = None,
     ) -> str:
-        """Analyze an image and return a text description."""
-        ...
-
-    @abstractmethod
-    async def test_connection(self) -> tuple[bool, str]:
-        ...
+        """Return a text description, or "" when three attempts failed."""
+        for attempt in range(3):
+            try:
+                return await self.describe_image(image_data, mime_type, prompt or DEFAULT_IMAGE_PROMPT)
+            except quota.QuotaExhausted:
+                raise
+            except Exception as e:
+                # The text of a provider error can contain the key
+                status = getattr(e, "status_code", None) or getattr(e, "code", None)
+                logger.warning(
+                    f"{type(self).__name__} attempt {attempt + 1} failed: {type(e).__name__}, status={status}"
+                )
+                if attempt < 2:
+                    await asyncio.sleep(2)
+        return ""

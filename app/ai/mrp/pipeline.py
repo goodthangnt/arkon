@@ -23,6 +23,7 @@ from sqlalchemy import ARRAY, Text, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import quota
+from app.ai.connection_check import safe_error
 from app.ai.mrp.mapper import run_map_phase
 from app.ai.mrp.reducer import run_reduce_phase
 from app.ai.mrp.verifier import run_verify_phase
@@ -150,7 +151,7 @@ async def run_commit_phase(
     try:
         merge_llm = await ProviderRegistry(session).get_llm()
     except Exception as exc:
-        logger.warning(f"MRP COMMIT: could not load LLM for merge: {exc}")
+        logger.warning(f"MRP COMMIT: could not load LLM for merge: {safe_error(exc)}")
 
     drafts: dict[str, PageWriteResult] = {}
     for pr in page_results:
@@ -181,7 +182,7 @@ async def run_commit_phase(
                 except quota.QuotaExhausted:
                     raise
                 except Exception as exc:
-                    logger.warning(f"MRP COMMIT embed failed for '{pr.slug}' scope={key[1]}: {exc}")
+                    logger.warning(f"MRP COMMIT embed failed for '{pr.slug}' scope={key[1]}: {safe_error(exc)}")
         prepared[key] = (existing, final, vector)
 
     for attempt in range(MERGE_ROUNDS + 1):
@@ -524,6 +525,10 @@ async def run_refine_pipeline(
     )
 
     quota.check()  # the checks above skip pages whose AI call failed
+
+    # Writing can take an hour. With a key that was replaced meanwhile, the pages would
+    # be saved without vectors and could not be found.
+    embedding_provider, embedding_spec = await _get_embedding_spec(registry)
 
     # Phase 5: COMMIT
     return await run_commit_phase(

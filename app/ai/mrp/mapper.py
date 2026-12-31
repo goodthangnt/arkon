@@ -20,6 +20,7 @@ from loguru import logger
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.connection_check import safe_error
 from app.ai.providers.base import LLMProvider
 from app.utils.progress import ProgressTracker
 
@@ -455,7 +456,7 @@ async def run_map_phase(
                 if isinstance(e, asyncio.TimeoutError):
                     too_long.add(chunk.index)
                 # str() of a timeout is empty
-                reason = f"{type(e).__name__}: {e}"
+                reason = f"{type(e).__name__}: {safe_error(e)}"
                 logger.warning(f"MRP MAP chunk {chunk.index} failed: {reason}")
                 async with commit_lock:
                     row.status = "error"
@@ -476,8 +477,10 @@ async def run_map_phase(
 
     missing = [existing_by_idx[c.index] for c in chunks if existing_by_idx[c.index].status != "done"]
     if missing:
+        # Short, so that the advice after it survives the limit of the stored message
+        reason = (missing[0].error_message or "")[:200]
         raise ValueError(
             f"{len(missing)} of {len(chunks)} parts of the document could not be extracted "
-            f"({missing[0].error_message}). Retry processes only the missing parts."
+            f"({reason}). Retry processes only the missing parts."
         )
     return strategy, done_rows

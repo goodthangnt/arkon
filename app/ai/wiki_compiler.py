@@ -27,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.connection_check import safe_error
 from app.ai.registry import ProviderRegistry
 from app.database.models import Source, SourceImage, WikiPage
 from app.services import wiki_service
@@ -339,7 +340,7 @@ async def compile_source_into_wiki(
     try:
         raw = await llm.generate(prompt=prompt, temperature=0.2)
     except Exception as e:
-        logger.warning(f"Wiki compile LLM call failed for source {source.id}: {e}")
+        logger.warning(f"Wiki compile LLM call failed for source {source.id}: {safe_error(e)}")
         return {"pages_created": 0, "pages_updated": 0, "log_entry": ""}
 
     operations = _parse_operations(raw)
@@ -592,7 +593,7 @@ async def _render_relevant_pages(
     try:
         query_emb = await embedding_provider.embed(sample)
     except Exception as e:
-        logger.debug(f"Wiki compile: failed to embed source for context lookup: {e}")
+        logger.debug(f"Wiki compile: failed to embed source for context lookup: {safe_error(e)}")
         return ""
 
     allowed = [knowledge_type_slug] if knowledge_type_slug else None
@@ -696,7 +697,7 @@ async def _reembed_pages(
     try:
         vectors = await embedding_provider.embed_batch(inputs)
     except Exception as e:
-        logger.warning(f"Wiki compile: re-embed failed for {len(rows)} pages: {e}")
+        logger.warning(f"Wiki compile: re-embed failed for {len(rows)} pages: {safe_error(e)}")
         return
 
     for page, vec in zip(rows, vectors):

@@ -28,6 +28,12 @@ from app.ai.providers.base import (
 )
 
 
+def _new_client(config: ProviderConfig):
+    from google import genai
+
+    return genai.Client(api_key=config.api_key)
+
+
 class GoogleEmbedding(EmbeddingProvider):
     """Google Gemini embedding provider."""
 
@@ -38,8 +44,7 @@ class GoogleEmbedding(EmbeddingProvider):
     @property
     def client(self):
         if self._client is None:
-            from google import genai
-            self._client = genai.Client(api_key=self.config.api_key)
+            self._client = _new_client(self.config)
         return self._client
 
     async def embed(self, text: str) -> list[float]:
@@ -47,7 +52,7 @@ class GoogleEmbedding(EmbeddingProvider):
 
         formatted = self._format_for_task(text)
         with quota.watch():
-            result = self.client.models.embed_content(
+            result = await self.client.aio.models.embed_content(
                 model=self.config.model_id,
                 contents=formatted,
                 config=types.EmbedContentConfig(
@@ -69,14 +74,6 @@ class GoogleEmbedding(EmbeddingProvider):
         results = await asyncio.gather(*tasks)
         logger.debug(f"Google: embedded {len(texts)} texts (concurrency={concurrency})")
         return list(results)
-
-    async def test_connection(self) -> tuple[bool, str]:
-        try:
-            result = await self.embed("test connection")
-            dim = len(result)
-            return True, f"OK — model={self.config.model_id}, dimensions={dim}"
-        except Exception as e:
-            return False, f"Google embedding error: {e}"
 
     def _format_for_task(self, text: str) -> str:
         """
@@ -123,8 +120,7 @@ class GoogleLLM(LLMProvider):
     @property
     def client(self):
         if self._client is None:
-            from google import genai
-            self._client = genai.Client(api_key=self.config.api_key)
+            self._client = _new_client(self.config)
         return self._client
 
     async def generate(
@@ -137,7 +133,7 @@ class GoogleLLM(LLMProvider):
         from google.genai import types
 
         with quota.watch():
-            response = self.client.models.generate_content(
+            response = await self.client.aio.models.generate_content(
                 model=self.config.model_id,
                 contents=prompt,
                 config=types.GenerateContentConfig(
@@ -209,13 +205,6 @@ class GoogleLLM(LLMProvider):
             raw_provider_content=raw_content,
         )
 
-    async def test_connection(self) -> tuple[bool, str]:
-        try:
-            result = await self.generate("Say 'OK'", max_tokens=10, temperature=0)
-            return True, f"OK — model={self.config.model_id}, response='{result[:50]}'"
-        except Exception as e:
-            return False, f"Google LLM error: {e}"
-
 
 class GoogleVision(VisionProvider):
     """Google Gemini Vision provider."""
@@ -227,58 +216,21 @@ class GoogleVision(VisionProvider):
     @property
     def client(self):
         if self._client is None:
-            from google import genai
-            self._client = genai.Client(api_key=self.config.api_key)
+            self._client = _new_client(self.config)
         return self._client
 
-    async def analyze_image(
-        self,
-        image_data: bytes,
-        mime_type: str = "image/jpeg",
-        prompt: Optional[str] = None,
-    ) -> str:
+    async def describe_image(self, image_data: bytes, mime_type: str, prompt: str) -> str:
         from google.genai import types
 
-        if not prompt:
-            prompt = (
-                "Describe this image in detail. "
-                "If it's a diagram, flowchart, or table, explain the meaning and steps. "
-                "If it's a regular image, provide a concise description."
+        with quota.watch():
+            response = await self.client.aio.models.generate_content(
+                model=self.config.model_id,
+                contents=[
+                    types.Part.from_bytes(data=image_data, mime_type=mime_type),
+                    prompt,
+                ],
+                config=types.GenerateContentConfig(
+                    temperature=0.2,
+                ),
             )
-
-        # Retry logic for transient network errors
-        for attempt in range(3):
-            try:
-                with quota.watch():
-                    response = await self.client.aio.models.generate_content(
-                        model=self.config.model_id,
-                        contents=[
-                            types.Part.from_bytes(data=image_data, mime_type=mime_type),
-                            prompt,
-                        ],
-                        config=types.GenerateContentConfig(
-                            temperature=0.2,
-                        ),
-                    )
-                return response.text.strip() if response.text else ""
-            except quota.QuotaExhausted:
-                raise
-            except Exception as e:
-                logger.warning(f"Google Vision attempt {attempt + 1} failed: {e}")
-                if attempt < 2:
-                    await asyncio.sleep(2)
-        return ""
-
-    async def test_connection(self) -> tuple[bool, str]:
-        try:
-            # Quick test with a tiny 1x1 PNG
-            tiny_png = (
-                b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"
-                b"\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00"
-                b"\x00\x00\x0cIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00"
-                b"\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82"
-            )
-            await self.analyze_image(tiny_png, "image/png", "What is this?")
-            return True, f"OK — model={self.config.model_id}"
-        except Exception as e:
-            return False, f"Google Vision error: {e}"
+        return response.text.strip() if response.text else ""

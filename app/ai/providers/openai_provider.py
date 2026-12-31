@@ -15,6 +15,7 @@ import base64
 import json
 from typing import Optional
 
+import openai
 from loguru import logger
 
 from app.ai import quota
@@ -31,6 +32,31 @@ from app.ai.providers.base import (
 )
 
 
+class _NoRedirectClient(openai.DefaultAsyncHttpxClient):
+    """A redirect would send the text of documents to another host."""
+
+    def __init__(self):
+        super().__init__(follow_redirects=False)
+
+    def __del__(self):
+        # Like the SDK's own client: providers are created per job and never closed
+        try:
+            if not self.is_closed:
+                asyncio.get_running_loop().create_task(self.aclose())
+        except Exception:
+            pass
+
+
+def _new_client(config: ProviderConfig) -> openai.AsyncOpenAI:
+    options: dict = {}
+    if config.base_url:
+        options["http_client"] = _NoRedirectClient()
+    if "max_retries" in config.extra:
+        options["max_retries"] = config.extra["max_retries"]
+    # An empty base_url means OpenAI itself
+    return openai.AsyncOpenAI(api_key=config.api_key, base_url=config.base_url or None, **options)
+
+
 class OpenAIEmbedding(EmbeddingProvider):
     """OpenAI embedding provider."""
 
@@ -41,11 +67,7 @@ class OpenAIEmbedding(EmbeddingProvider):
     @property
     def client(self):
         if self._client is None:
-            import openai
-            self._client = openai.AsyncOpenAI(
-                api_key=self.config.api_key,
-                base_url=self.config.base_url,  # None = default OpenAI
-            )
+            self._client = _new_client(self.config)
         return self._client
 
     async def embed(self, text: str) -> list[float]:
@@ -87,14 +109,6 @@ class OpenAIEmbedding(EmbeddingProvider):
         logger.debug(f"OpenAI: embedded {len(texts)} texts in batches of {batch_size}")
         return all_embeddings
 
-    async def test_connection(self) -> tuple[bool, str]:
-        try:
-            result = await self.embed("test connection")
-            dim = len(result)
-            return True, f"OK — model={self.config.model_id}, dimensions={dim}"
-        except Exception as e:
-            return False, f"OpenAI embedding error: {e}"
-
 
 class OpenAILLM(LLMProvider):
     """OpenAI LLM provider."""
@@ -111,11 +125,7 @@ class OpenAILLM(LLMProvider):
     @property
     def client(self):
         if self._client is None:
-            import openai
-            self._client = openai.AsyncOpenAI(
-                api_key=self.config.api_key,
-                base_url=self.config.base_url,
-            )
+            self._client = _new_client(self.config)
         return self._client
 
     async def generate(
@@ -190,13 +200,6 @@ class OpenAILLM(LLMProvider):
             finish_reason=finish_reason,
         )
 
-    async def test_connection(self) -> tuple[bool, str]:
-        try:
-            result = await self.generate("Say 'OK'", max_tokens=10, temperature=0)
-            return True, f"OK — model={self.config.model_id}, response='{result[:50]}'"
-        except Exception as e:
-            return False, f"OpenAI LLM error: {e}"
-
 
 class OpenAIVision(VisionProvider):
     """OpenAI Vision provider (GPT-4o multimodal)."""
@@ -208,67 +211,28 @@ class OpenAIVision(VisionProvider):
     @property
     def client(self):
         if self._client is None:
-            import openai
-            self._client = openai.AsyncOpenAI(
-                api_key=self.config.api_key,
-                base_url=self.config.base_url,
-            )
+            self._client = _new_client(self.config)
         return self._client
 
-    async def analyze_image(
-        self,
-        image_data: bytes,
-        mime_type: str = "image/jpeg",
-        prompt: Optional[str] = None,
-    ) -> str:
-        if not prompt:
-            prompt = (
-                "Describe this image in detail. "
-                "If it's a diagram, flowchart, or table, explain the meaning and steps. "
-                "If it's a regular image, provide a concise description."
-            )
-
+    async def describe_image(self, image_data: bytes, mime_type: str, prompt: str) -> str:
         b64_image = base64.b64encode(image_data).decode("utf-8")
         data_url = f"data:{mime_type};base64,{b64_image}"
 
-        for attempt in range(3):
-            try:
-                with quota.watch():
-                    response = await self.client.chat.completions.create(
-                        model=self.config.model_id,
-                        messages=[
+        with quota.watch():
+            response = await self.client.chat.completions.create(
+                model=self.config.model_id,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": prompt},
                             {
-                                "role": "user",
-                                "content": [
-                                    {"type": "text", "text": prompt},
-                                    {
-                                        "type": "image_url",
-                                        "image_url": {"url": data_url, "detail": "low"},
-                                    },
-                                ],
-                            }
+                                "type": "image_url",
+                                "image_url": {"url": data_url, "detail": "low"},
+                            },
                         ],
-                        temperature=0.2,
-                    )
-                return response.choices[0].message.content or ""
-            except quota.QuotaExhausted:
-                raise
-            except Exception as e:
-                logger.warning(f"OpenAI Vision attempt {attempt + 1} failed: {e}")
-                if attempt < 2:
-                    await asyncio.sleep(2)
-        return ""
-
-    async def test_connection(self) -> tuple[bool, str]:
-        try:
-            # Quick test with a tiny 1x1 PNG
-            tiny_png = (
-                b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"
-                b"\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00"
-                b"\x00\x00\x0cIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00"
-                b"\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82"
+                    }
+                ],
+                temperature=0.2,
             )
-            await self.analyze_image(tiny_png, "image/png", "What is this?")
-            return True, f"OK — model={self.config.model_id}"
-        except Exception as e:
-            return False, f"OpenAI Vision error: {e}"
+        return response.choices[0].message.content or ""

@@ -20,6 +20,7 @@ from typing import Optional
 
 from loguru import logger
 
+from app.ai.connection_check import safe_error
 from app.ai.providers.base import LLMProvider
 
 ANALYSIS_CHARS = 30_000
@@ -127,7 +128,7 @@ async def analyze_source(
         return result
 
     except Exception as e:
-        logger.warning(f"WikiAnalyzer: analysis failed for '{source_title}': {e}")
+        logger.warning(f"WikiAnalyzer: analysis failed for '{source_title}': {safe_error(e)}")
         return None
 
 

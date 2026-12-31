@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.connection_check import safe_error
 from app.ai.providers.base import EmbeddingProvider, LLMProvider
 from app.ai.quota import QuotaExhausted
 from app.config import settings
@@ -925,7 +926,7 @@ async def _write_page_complex(
                 timeout=WRITER_AGENT_TIMEOUT,
             )
         except Exception as e:
-            err_msg = f"{type(e).__name__}: {str(e)}"
+            err_msg = f"{type(e).__name__}: {safe_error(e)}"
             logger.error(f"MRP complex writer LLM call failed at step {step}: {err_msg}")
             raise
 
@@ -1211,7 +1212,7 @@ async def _write_page_multipass(
             except QuotaExhausted:
                 raise
             except Exception as exc:
-                logger.warning(f"MRP MULTIPASS extend pass {i} failed for '{own_slug}': {exc}")
+                logger.warning(f"MRP MULTIPASS extend pass {i} failed for '{own_slug}': {safe_error(exc)}")
                 break
             if len(new_draft) >= len(attempt_draft) * _EXTEND_SHRINK_THRESHOLD:
                 draft = new_draft
@@ -1244,7 +1245,7 @@ async def _write_page_multipass(
         except QuotaExhausted:
             raise
         except Exception as exc:
-            logger.warning(f"MRP MULTIPASS polish failed for '{own_slug}': {exc}")
+            logger.warning(f"MRP MULTIPASS polish failed for '{own_slug}': {safe_error(exc)}")
 
     summary = ""
     for line in draft.splitlines():
@@ -1389,7 +1390,7 @@ async def run_refine_phase(
                                 image_markers=image_markers,
                             )
                 except Exception as e:
-                    errors[index] = f"{type(e).__name__}: {e}"
+                    errors[index] = f"{type(e).__name__}: {safe_error(e)}"
                     logger.warning(f"MRP REFINE writer failed for '{slug}': {errors[index]}")
                     return
 

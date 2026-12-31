@@ -14,6 +14,7 @@ from loguru import logger
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.connection_check import safe_error
 from app.database.models import Source, SourceImage
 from app.services import wiki_service
 
@@ -303,7 +304,7 @@ def build_tool_handlers(
         try:
             return await embedding_provider.embed(text[:8000])
         except Exception as e:
-            logger.debug(f"WikiAgent: embed failed: {e}")
+            logger.debug(f"WikiAgent: embed failed: {safe_error(e)}")
             return None
 
     # --- read_wiki_index ---

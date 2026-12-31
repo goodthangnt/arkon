@@ -31,6 +31,7 @@ class EmbeddingModelSpec:
     # False when the server rejects the `dimensions` request field. Only valid for
     # OpenAI-compatible providers; the Google provider always sends a dimension.
     supports_dimensions: bool = True
+    via_router: bool = False  # reached through the OmniRoute connection, not directly
 
 
 # All entries here MUST have a `dimension` value that has a matching
@@ -92,8 +93,9 @@ EMBEDDING_CATALOG: dict[str, EmbeddingModelSpec] = {
         max_input_tokens=8192,
         label="BGE-M3 (1024d, self-hosted)",
         cost_per_1m_tokens=None,
-        notes="Self-hosted, OpenAI-compatible. Set embedding_base_url before switching.",
+        notes="Self-hosted, runs through OmniRoute.",
         supports_dimensions=False,
+        via_router=True,
     ),
 }
 

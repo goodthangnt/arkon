@@ -19,6 +19,7 @@ from typing import Optional
 
 from loguru import logger
 
+from app.ai.connection_check import safe_error
 from app.ai.providers.base import LLMProvider
 from app.ai.quota import QuotaExhausted
 
@@ -137,5 +138,5 @@ async def merge_page_content(
     except QuotaExhausted:
         raise
     except Exception as exc:
-        logger.warning(f"MRP MERGE failed for '{slug}': {type(exc).__name__}: {exc}. Keeping both versions.")
+        logger.warning(f"MRP MERGE failed for '{slug}': {type(exc).__name__}: {safe_error(exc)}. Keeping both versions.")
         return keep_both(existing_content, new_content)

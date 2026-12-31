@@ -34,6 +34,8 @@ USER appuser
 
 ENV PYTHONPATH=/app
 ENV PYTHONUNBUFFERED=1
+# Otherwise tracebacks in the log show the values of variables, such as keys
+ENV LOGURU_DIAGNOSE=NO
 
 ENTRYPOINT ["./entrypoint.sh"]
 CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "5055"]

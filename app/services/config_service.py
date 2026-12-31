@@ -6,11 +6,11 @@ Sensitive values (API keys, tokens) are encrypted at rest with Fernet.
 
 import base64
 import hashlib
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from cryptography.fernet import Fernet
 from loguru import logger
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import AppConfig
@@ -31,6 +31,7 @@ def _is_sensitive(key: str) -> bool:
         key in {
             "embedding_api_key", "llm_api_key", "vision_api_key",
             "smtp_password", "webhook_secret",
+            PENDING_EMBEDDING_KEY,
         }
         or key.startswith("embedding_api_key__")  # per-provider keys
     )
@@ -49,6 +50,17 @@ SENSITIVE_KEYS = frozenset({
 ACTIVE_EMBEDDING_MODEL_KEY = "active_embedding_model_spec_id"
 ACTIVE_LLM_MODEL_KEY = "active_llm_model_spec_id"
 ACTIVE_VISION_MODEL_KEY = "active_vision_model_spec_id"
+
+# A model that OmniRoute offers but the catalog does not know, as JSON. It counts only
+# while the active model is its `stand_in`, the catalog entry that takes its place in
+# releases without this setting.
+ROUTER_LLM_MODEL_KEY = "router_llm_model"
+ROUTER_VISION_MODEL_KEY = "router_vision_model"
+
+# Connection of the search model that a re-embedding job switches to, as JSON with
+# spec_id, base_url and api_key. The normal keys belong to the active model until the
+# job is finished.
+PENDING_EMBEDDING_KEY = "embedding_pending_connection"
 
 # Per-provider embedding API keys: `embedding_api_key__<provider>`. We store
 # one key per provider so admins can switch provider without losing the
@@ -131,24 +143,27 @@ class ConfigService:
         """
         Get a config value. Priority: DB > .env > default.
         """
-        # 1. Try DB first
-        stmt = select(AppConfig).where(AppConfig.key == key)
-        result = await self.db.execute(stmt)
-        row = result.scalar_one_or_none()
+        return (await self.get_many([key]))[key]
 
-        if row and row.value:
-            value = row.value
-            if _is_sensitive(key):
-                value = self._decrypt(value)
-            return value
-
-        # 2. Fallback to env/settings
+    async def get_many(self, keys: Iterable[str]) -> dict[str, Optional[str]]:
+        """Get several values with one query, so that a save in between cannot mix
+        an old key with a new address. Same priority as `get`."""
         from app.config import settings
-        env_value = getattr(settings, key, None)
-        if env_value is not None:
-            return str(env_value)
 
-        return None
+        keys = list(keys)
+        # Columns, not entities: entities loaded earlier in this session are not refreshed
+        rows = await self.db.execute(
+            select(AppConfig.key, AppConfig.value).where(AppConfig.key.in_(keys))
+        )
+        stored = {key: value for key, value in rows.all() if value}
+        result: dict[str, Optional[str]] = {}
+        for key in keys:
+            if key in stored:
+                result[key] = self._decrypt(stored[key]) if _is_sensitive(key) else stored[key]
+            else:
+                env_value = getattr(settings, key, None)
+                result[key] = None if env_value is None else str(env_value)
+        return result
 
     async def set(self, key: str, value: str) -> None:
         """Set a config value in DB."""
@@ -169,10 +184,7 @@ class ConfigService:
 
     async def get_all(self) -> dict[str, Optional[str]]:
         """Get all config values (decrypted)."""
-        result = {}
-        for key in ALL_CONFIG_KEYS:
-            result[key] = await self.get(key)
-        return result
+        return await self.get_many(ALL_CONFIG_KEYS)
 
     async def get_all_for_ui(self) -> dict[str, Any]:
         """Get all config values, masking sensitive ones for UI display."""
@@ -181,11 +193,7 @@ class ConfigService:
 
         for key, value in all_config.items():
             if _is_sensitive(key) and value:
-                # Mask: show only last 4 chars
-                if len(value) > 8:
-                    ui_config[key] = "•" * 8 + value[-4:]
-                else:
-                    ui_config[key] = "•" * len(value)
+                ui_config[key] = "•" * 8
                 ui_config[f"{key}_configured"] = True
             else:
                 ui_config[key] = value
@@ -208,6 +216,26 @@ class ConfigService:
             await self.set(key, value)
             results[key] = True
         return results
+
+
+def ai_connection_keys() -> list[str]:
+    """Every setting that decides which AI service, key and model is used."""
+    from app.ai.embedding_catalog import EMBEDDING_CATALOG
+
+    return [
+        ACTIVE_LLM_MODEL_KEY, ROUTER_LLM_MODEL_KEY, "llm_api_key", "llm_base_url",
+        "llm_provider", "llm_model_id",
+        ACTIVE_VISION_MODEL_KEY, ROUTER_VISION_MODEL_KEY, "vision_api_key", "vision_base_url",
+        "vision_provider", "vision_model_id",
+        ACTIVE_EMBEDDING_MODEL_KEY, PENDING_EMBEDDING_KEY, "embedding_base_url", "embedding_api_key",
+        *sorted({embedding_api_key_for(s.provider) for s in EMBEDDING_CATALOG.values()}),
+    ]
+
+
+async def lock_ai_connection(db: AsyncSession) -> None:
+    """Hold this while checking and writing `ai_connection_keys` or starting, cancelling
+    or finishing a re-embedding job. Released at the end of the transaction."""
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtext("arkon_ai_connection"))))
 
 
 async def get_effective_config(db: AsyncSession) -> dict[str, Optional[str]]:

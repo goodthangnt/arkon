@@ -11,6 +11,7 @@ from typing import Optional
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.connection_check import safe_error
 from app.services import wiki_service
 
 # Pages above this cosine similarity are flagged as potential duplicates.
@@ -51,13 +52,13 @@ async def run(
         embedder = await registry.get_embedding(task="document")
         embedding = await embedder.embed(content_md[:4000])
     except Exception as e:  # pragma: no cover — provider failure path
-        logger.warning(f"AI L3 embedding failed: {e}")
+        logger.warning(f"AI L3 embedding failed: {safe_error(e)}")
         return [{
             "id": "semantic.duplicate",
             "layer": "L3",
             "severity": "warn",
             "status": "skipped",
-            "message": f"Embedding lookup failed: {e}",
+            "message": f"Embedding lookup failed: {safe_error(e)}",
             "matches": [],
         }]
 

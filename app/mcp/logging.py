@@ -23,6 +23,8 @@ from typing import Any, Awaitable, Callable, Optional
 
 from loguru import logger
 
+from app.ai.connection_check import is_provider_error, safe_error
+
 
 # Set inside _get_identity() once the token resolves to an Employee.
 # None when auth failed or the call happened before resolution.
@@ -164,7 +166,10 @@ def logged_tool(
                 return result
             except Exception as exc:  # noqa: BLE001
                 status = "error"
-                error_message = f"{type(exc).__name__}: {exc}"
+                error_message = f"{type(exc).__name__}: {safe_error(exc)}"
+                if is_provider_error(exc):
+                    # The original text can contain the API key and would reach the client
+                    raise RuntimeError(safe_error(exc)) from None
                 raise
             finally:
                 latency_ms = int((time.monotonic() - start) * 1000)

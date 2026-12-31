@@ -3,7 +3,7 @@ Phase 3 (REFINE) of the MRP pipeline.
 
 Each page in the Compilation Plan gets a dedicated writer. The writer receives
 pre-assembled evidence (claims + excerpts) so it never needs to scan the full
-document — contrast with the old wiki_agent which did exploratory reading.
+document — it does no exploratory reading.
 
 Two writer modes:
   - Simple: 1 llm.generate() call for pages with few evidence items
@@ -169,7 +169,7 @@ def assemble_evidence(
 
 
 # ---------------------------------------------------------------------------
-# System prompt — ported from wiki_compiler.py with full quality rules
+# System prompt — the full quality rules
 # ---------------------------------------------------------------------------
 
 WRITER_SYSTEM = """\
@@ -870,8 +870,7 @@ async def _write_page_complex(
     from app.ai.agent_protocol import assistant_message_from_turn, tool_results_message
     from app.services import wiki_service
 
-    scope_type = source.scope_type or "global"
-    scope_id = source.scope_id
+    readable = await wiki_service.global_pages_for(session, source.id)
 
     evidence_blocks, citations_meta = _format_evidence_blocks(evidence)
     existing_section = (
@@ -944,7 +943,7 @@ async def _write_page_complex(
                 break
             elif call.name == "read_kb_page":
                 slug = call.arguments.get("slug", "")
-                page = await wiki_service.get_page_by_slug(session, slug, scope_type=scope_type, scope_id=scope_id)
+                page = await wiki_service.get_page_where(session, slug, readable)
                 if page:
                     result: Any = {"slug": page.slug, "title": page.title, "content_md": page.content_md}
                 else:
@@ -1293,8 +1292,7 @@ async def run_refine_phase(
     # Collect ALL slugs from the plan so writers can cross-link accurately
     all_plan_slugs = [p.get("slug", "") for p in pages_spec if p.get("slug")]
 
-    scope_type = source.scope_type or "global"
-    scope_id = source.scope_id
+    readable = await wiki_service.global_pages_for(session, source.id)
 
     # A plan may name a slug twice, so every draft is used for one page only
     drafts: dict[str, list[PageWriteResult]] = {}
@@ -1336,9 +1334,7 @@ async def run_refine_phase(
             async with async_session_factory() as worker_session:
                 existing_content: Optional[str] = None
                 if action == "UPDATE":
-                    existing_page = await wiki_service.get_page_by_slug(
-                        worker_session, slug, scope_type=scope_type, scope_id=scope_id,
-                    )
+                    existing_page = await wiki_service.get_page_where(worker_session, slug, readable)
                     if existing_page:
                         existing_content = existing_page.content_md
 

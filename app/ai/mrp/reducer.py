@@ -314,6 +314,9 @@ async def reconcile_with_kb(
     from app.ai.mrp.pipeline import _resolve_wiki_scopes
     from app.services import wiki_service
     wiki_scopes = await _resolve_wiki_scopes(session, source)
+    # Only pages of the same knowledge type: the plan is shown to people, and the
+    # document is never merged into a page of another type
+    type_slug = await wiki_service.type_slug_of(session, source.id)
 
     all_items = [("entity", e["name"], e) for e in entities] + \
                 [("concept", c["term"], c) for c in concepts]
@@ -343,7 +346,7 @@ async def reconcile_with_kb(
         for scope_type, scope_id in wiki_scopes:
             try:
                 hits = await wiki_service.search_pages_semantic(
-                    session, vec, top_k=3, scope_type=scope_type, scope_id=scope_id,
+                    session, vec, wiki_service.fitting(scope_type, scope_id, type_slug), top_k=3,
                 )
             except Exception as exc:
                 logger.debug(f"MRP REDUCE kb reconcile failed for '{name}' scope={scope_type}: {safe_error(exc)}")

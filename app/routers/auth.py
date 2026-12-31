@@ -1,21 +1,18 @@
 """
 Auth router — login, logout, profile, change password.
 
-Two system roles:
-  - admin: Full access (bypasses all permission checks)
-  - employee: Access governed by custom_role scoped permissions
+Roles: viewer, knowledge_manager and admin. See app/services/access.py.
 """
 
 
-from typing import Optional
-
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.database.models import Employee
+from app.routers.rbac import grants_out
+from app.services.access import MANAGER
 from app.services.auth_service import (
     authenticate_employee,
     create_access_token,
@@ -23,7 +20,6 @@ from app.services.auth_service import (
     hash_password,
     verify_password,
 )
-from app.services.permission_engine import get_effective_permissions
 
 router = APIRouter()
 
@@ -35,9 +31,6 @@ router = APIRouter()
 class LoginRequest(BaseModel):
     email: str
     password: str
-
-
-# Deprecated WorkspaceMembershipOut DTO
 
 
 class LoginResponse(BaseModel):
@@ -56,36 +49,32 @@ class ProfileResponse(BaseModel):
     name: str
     email: str
     role: str
+    grants: list[dict] = []
+    # Where the person works. Information only, it gives no access.
     department_ids: list[str] = []
     department_names: list[str] = []
     is_active: bool
     has_mcp_token: bool
-    permissions: list[str] = []
-    workspace_memberships: list[dict] = []
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-async def _get_workspace_memberships(db, employee_id) -> list:
-    """Workspace memberships have been deprecated and removed."""
-    return []
-
-
-def _build_user_dict(employee: Employee, permissions: list[str], workspace_memberships: Optional[list] = None) -> dict:
-    """Build user dict for login/me responses."""
+def _user_dict(employee: Employee) -> dict:
+    """The account with its effective rights: only a manager uploads."""
     return {
         "id": str(employee.id),
         "name": employee.name,
         "email": employee.email,
         "role": employee.role,
+        "grants": [
+            {**g, "can_upload": g["can_upload"] and employee.role == MANAGER} for g in grants_out(employee)
+        ],
         "department_ids": [str(ed.department_id) for ed in employee.employee_departments],
         "department_names": [
             ed.department.name for ed in employee.employee_departments if ed.department
         ],
-        "permissions": permissions,
-        "workspace_memberships": workspace_memberships or [],
     }
 
 
@@ -97,7 +86,6 @@ def _build_user_dict(employee: Employee, permissions: list[str], workspace_membe
 async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
     """
     Authenticate with email + password. Returns JWT token.
-    Works for both admin and employee roles.
     """
     employee = await authenticate_employee(db, req.email, req.password)
     if not employee:
@@ -109,37 +97,16 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
         name=employee.name,
     )
 
-    permissions = get_effective_permissions(employee)
-    workspace_memberships = await _get_workspace_memberships(db, employee.id)
-
-    return LoginResponse(
-        access_token=token,
-        user=_build_user_dict(employee, permissions, []),
-    )
+    return LoginResponse(access_token=token, user=_user_dict(employee))
 
 
 @router.get("/auth/me", response_model=ProfileResponse)
-async def get_profile(
-    current_user: Employee = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
+async def get_profile(current_user: Employee = Depends(get_current_user)):
     """Get current user profile. Validates the JWT is still valid."""
-    permissions = get_effective_permissions(current_user)
-    workspace_memberships = await _get_workspace_memberships(db, current_user.id)
-
     return ProfileResponse(
-        id=str(current_user.id),
-        name=current_user.name,
-        email=current_user.email,
-        role=current_user.role,
-        department_ids=[str(ed.department_id) for ed in current_user.employee_departments],
-        department_names=[
-            ed.department.name for ed in current_user.employee_departments if ed.department
-        ],
+        **_user_dict(current_user),
         is_active=current_user.is_active,
         has_mcp_token=bool(current_user.mcp_token_hash),
-        permissions=permissions,
-        workspace_memberships=workspace_memberships,
     )
 
 

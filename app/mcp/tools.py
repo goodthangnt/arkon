@@ -5,13 +5,13 @@ The wiki layer is the primary surface: Claude searches and reads markdown
 pages compiled from sources. Raw-source tools (PageIndex-style) act as a
 fallback for precise citations or text the wiki has paraphrased away.
 
-All tools verify the employee's MCP token and enforce knowledge_type scope:
-  - search_wiki / read_wiki_page / list_wiki_pages: filter by
-    `knowledge_type_slugs && allowed_knowledge_types` (Postgres ARRAY overlap).
-  - get_source / get_source_outline / get_source_pages / list_sources /
-    get_knowledge_type_docs: enforce per-source scope via apply_scope_filter.
+All tools verify the employee's MCP token and use the same rules as the web API
+(app/services/access.py). An object that the user may not see gets the same
+answer as one that does not exist.
 """
 
+import uuid
+from types import SimpleNamespace
 from typing import Optional
 
 from fastmcp import FastMCP
@@ -20,9 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.mcp.logging import current_identity, logged_tool
 from app.mcp.permissions import (
     ANY_AUTHENTICATED,
-    CAN_CONTRIBUTE_WIKI,
-    CAN_CREATE_WIKI_DIRECT,
-    CAN_REVIEW_WIKI,
+    CAN_CHANGE_WIKI,
     kb_tool,
 )
 from app.mcp.search_content import render_page_contents
@@ -67,131 +65,135 @@ async def _get_identity():
     return identity, None
 
 
-async def _get_allowed_source_ids(identity, session: Optional[AsyncSession] = None) -> Optional[set[str]]:
-    """Allowed source UUID strings, or None when access is unrestricted.
+# ---------------------------------------------------------------------------
+# Loading objects with the rights of the caller
+# ---------------------------------------------------------------------------
 
-    Pass an existing session to avoid opening a second DB connection.
-    """
-    if identity.is_admin:
-        return None
-    if identity.allowed_source_ids is None and identity.allowed_knowledge_types is None:
-        return None
+async def _find_source(session: AsyncSession, identity, source_id: str, *options):
+    """Return (source, None) or (None, message)."""
+    from app.services.access import find_document
 
+    try:
+        sid = uuid.UUID(source_id)
+    except ValueError:
+        return None, f"Invalid source ID: {source_id}"
+    source = await find_document(session, identity.access, sid, *options)
+    return source, None if source else f"Source not found: {source_id}"
+
+
+async def _find_draft_to_change(session: AsyncSession, identity, draft_id: str):
+    """Return (draft, employee, None) or (None, None, message). The page of the draft is loaded."""
+    from app.database.models import Employee
+    from app.services.access import covers_draft_change, find_draft
+
+    try:
+        did = uuid.UUID(draft_id)
+    except ValueError:
+        return None, None, "Error: invalid draft ID format."
+    draft = await find_draft(session, identity.access, did)
+    if not draft:
+        return None, None, f"Draft `{draft_id}` not found."
+    if not covers_draft_change(identity.access, draft):
+        return None, None, "Error: you do not have the right to change this page."
+    return draft, await session.get(Employee, identity.employee_id), None
+
+
+async def _find_page_to_change(
+    session: AsyncSession, identity, slug: str, scope_type: Optional[str], scope_id: Optional[str],
+):
+    """Return (page, None) or (None, message)."""
     from sqlalchemy import select
 
-    from app.database import async_session_factory
-    from app.database.models import Source
-    from app.services.mcp_auth_service import apply_scope_filter
+    from app.database.models import WikiPage
+    from app.services.access import RESERVED_SLUGS, page_clause
 
-    async def _query(s: AsyncSession) -> set[str]:
-        stmt = select(Source.id).where(Source.status == "ready")
-        stmt = apply_scope_filter(stmt, identity)
-        result = await s.execute(stmt)
-        return {str(r[0]) for r in result.all()}
-
-    if session is not None:
-        return await _query(session)
-
-    async with async_session_factory() as session:
-        return await _query(session)
-
-
-# ---------------------------------------------------------------------------
-# Permission helpers (shared across review/contribute tools)
-# ---------------------------------------------------------------------------
-
-async def _can_review_page(session: AsyncSession, employee, page) -> bool:
-    """wiki:write:all, or admin. Leftover workspace pages are admin-only."""
-    from app.services.permission_engine import _get_user_permissions
-    if employee.role == "admin":
-        return True
-    if page.scope_type == "project":
-        return False
-    perms = _get_user_permissions(employee)
-    return "wiki:write:all" in perms
-
-
-async def _can_contribute_to_page(session: AsyncSession, employee, page) -> bool:
-    """Permission to propose an edit on `page` via MCP.
-
-    Mirrors REST `_can_propose`:
-    - Leftover workspace pages: admin only.
-    - Department pages: wiki:write:all, or wiki:write:own_dept restricted to
-      the employee's own department.
-    - Global pages: any wiki:write permission.
-    """
-    from app.services.permission_engine import _get_user_permissions, has_any_permission
-    if employee.role == "admin":
-        return True
-    perms = _get_user_permissions(employee)
-    if page.scope_type == "project":
-        return False
-    if page.scope_type == "department" and page.scope_id:
-        if "wiki:write:all" in perms:
-            return True
-        return (
-            "wiki:write:own_dept" in perms
-            and page.scope_id in employee.department_ids
+    if slug in RESERVED_SLUGS:
+        return None, "Error: reserved pages cannot be changed."
+    sid, error = _parse_scope(scope_type, scope_id)
+    if error:
+        return None, error
+    stmt = select(WikiPage).where(WikiPage.slug == slug, page_clause(identity.access, "view"))
+    if scope_type or sid:
+        stmt = stmt.where(
+            WikiPage.scope_type == (scope_type or "department"), WikiPage.scope_id.is_not_distinct_from(sid),
         )
-    return has_any_permission(list(perms), "wiki", "write")
+    matches = (await session.execute(stmt.order_by(WikiPage.scope_id))).scalars().all()
+    if not matches:
+        return None, f"Page '{slug}' not found. Use read_wiki_index() to browse available pages."
+    if len(matches) > 1:
+        scopes = ", ".join(f"{m.scope_type}:{m.scope_id or 'global'}" for m in matches)
+        return None, (
+            f"Error: slug '{slug}' exists in multiple scopes ({scopes}). "
+            "Re-call with scope_type and scope_id."
+        )
+    page = matches[0]
+    if not identity.access.covers_page("upload", page.scope_type, page.scope_id, page.knowledge_type_slugs):
+        return None, "Error: you do not have the right to change this page."
+    return page, None
 
 
-# ---------------------------------------------------------------------------
-# Out-of-scope hint (Tier 1 — count + scope name, no titles/content leaked)
-# ---------------------------------------------------------------------------
+def _parse_scope(scope_type: Optional[str], scope_id: Optional[str]):
+    """Return (scope id, None) or (None, message)."""
+    if scope_type and scope_type not in ("global", "department"):
+        return None, "Error: scope_type must be global or department."
+    if not scope_id:
+        return None, None
+    try:
+        return uuid.UUID(scope_id), None
+    except ValueError:
+        return None, "Error: scope_id must be a valid UUID."
 
-async def _format_oos_hint(session: AsyncSession, oos_hits: list) -> str:
-    """Aggregate out-of-scope search hits into a short "ask for access" hint.
 
-    Intentionally leaks ONLY (count, scope_type, scope_name) — never titles
-    or summaries — to avoid information disclosure across department or
-    workspace boundaries. A page title can itself be sensitive
-    (e.g. "Q1 layoffs — Engineering").
-    """
-    if not oos_hits:
-        return ""
+async def _check_new_page(session, employee, slug, title, content_md, page_type, types, scope_type, scope_id):
+    """Return (scope id, None) when the caller may create this page, or (None, message)."""
+    from fastapi import HTTPException
 
-    from collections import Counter
+    from app.services import wiki_service
+    from app.services.access import require_new_page
+    from app.services.wiki_links import UnknownLinkError, restore_links
+
+    if not slug or not title or not content_md.strip():
+        return None, "Error: slug, title, and content_md are required."
+    if len(content_md) > 50_000:
+        return None, "Error: content_md exceeds 50,000 character limit."
+    if page_type not in wiki_service.PAGE_TYPES:
+        return None, f"Error: page_type must be one of {sorted(wiki_service.PAGE_TYPES)}."
+    sid, error = _parse_scope(scope_type, scope_id)
+    if error:
+        return None, error
+    try:
+        wiki_service.check_new_slug(slug)
+        restore_links(employee.id, content_md)  # a new page has no stored links
+        await require_new_page(session, employee, scope_type, sid, types, slug)
+    except (ValueError, UnknownLinkError) as e:
+        return None, f"Error: {e}"
+    except HTTPException as e:
+        return None, f"Error: {e.detail}"
+    return sid, None
+
+
+async def _visible_index(session: AsyncSession, access) -> str:
+    """The catalog of all pages that the caller may see, one part per department."""
+    from sqlalchemy import select
 
     from app.database.models import Department
+    from app.services.wiki_links import render_visible
+    from app.services.wiki_service import render_index
 
-    # Group by (scope_type, scope_id) → count.
-    buckets: Counter[tuple[str, str | None]] = Counter()
-    for page, _sim in oos_hits:
-        scope_type = page.scope_type or "global"
-        if scope_type == "global":
-            continue  # global pages should already be visible; defensive skip
-        scope_id = str(page.scope_id) if page.scope_id else None
-        buckets[(scope_type, scope_id)] += 1
+    departments = select(Department.id, Department.name).order_by(Department.name)
+    if not access.is_admin:
+        departments = departments.where(Department.id.in_(access.departments("view")))
+    parts = [await render_visible(session, access, render_index, "global", None)] if access.is_admin else []
+    for department_id, name in (await session.execute(departments)).all():
+        text = await render_visible(session, access, render_index, "department", department_id)
+        parts.append(f"# {name}\n\n{text}")
+    return "\n".join(parts) or "_(no wiki pages yet)_"
 
-    if not buckets:
-        return ""
 
-    # Resolve human-readable scope labels.
-    labels: dict[tuple[str, str | None], str] = {}
-    for (scope_type, scope_id) in buckets.keys():
-        label: str | None = None
-        if scope_id:
-            import uuid as _uuid
-            try:
-                sid = _uuid.UUID(scope_id)
-            except (ValueError, TypeError):
-                sid = None
-            if sid is not None:
-                if scope_type == "department":
-                    d = await session.get(Department, sid)
-                    label = d.name if d else None
-        labels[(scope_type, scope_id)] = label or "(unknown)"
-
-    lines = ["**Out-of-scope matches** — matching page(s) exist outside your access:"]
-    for (scope_type, scope_id), count in buckets.most_common():
-        label = labels[(scope_type, scope_id)]
-        if scope_type == "department":
-            lines.append(
-                f"- {count} page(s) in department **{label}** — "
-                f"contact the {label} department admin to request access."
-            )
-    return "\n".join(lines)
+def _type_label(page) -> str:
+    # Slugs with "_" are internal marks, not knowledge types
+    slugs = [t for t in page.knowledge_type_slugs or [] if not t.startswith("_")]
+    return f" [{', '.join(slugs)}]" if slugs else ""
 
 
 # ---------------------------------------------------------------------------
@@ -229,9 +231,8 @@ def register_tools(mcp: FastMCP):
         or another listed page fits better, call `read_wiki_page(slug)` before
         answering.
 
-        If the response includes an "Out-of-scope matches" section, pages matching
-        the query exist but live in a department or workspace the caller is not a
-        member of — tell the user to request access instead of assuming it's missing.
+        Only knowledge that the user has a right to see is searched. When nothing
+        fits, say that you found nothing in the knowledge available to the user.
 
         Args:
             query: Natural language search query. Keep the user's full question and
@@ -249,10 +250,12 @@ def register_tools(mcp: FastMCP):
 
         top_k = min(max(1, top_k), 50)
 
-        from app.config import settings
         from app.ai.registry import ProviderRegistry
+        from app.config import settings
         from app.database import async_session_factory
         from app.services import wiki_service
+        from app.services.access import document_clause, page_clause
+        from app.services.wiki_links import LinkMask
 
         async with async_session_factory() as session:
             registry = ProviderRegistry(session)
@@ -260,37 +263,15 @@ def register_tools(mcp: FastMCP):
             query_embedding = await embedding_provider.embed(query)
 
             hits = await wiki_service.search_pages_semantic(
-                session,
-                query_embedding=query_embedding,
-                top_k=top_k,
-                allowed_kt_slugs=identity.allowed_knowledge_types,
-                department_ids=identity.department_ids,
-                all_scopes=identity.is_admin,
+                session, query_embedding, page_clause(identity.access, "view"), top_k=top_k,
             )
-
-            # Verbatim source chunks — same semantic pool, RBAC-scoped to the
-            # caller's allowed source set (mirrors the source drill-down tools).
-            allowed_source_ids = await _get_allowed_source_ids(identity, session)
+            # Verbatim source chunks — same semantic pool
             chunk_hits = await wiki_service.search_source_chunks_semantic(
-                session,
-                query_embedding=query_embedding,
-                top_k=top_k,
-                allowed_source_ids=allowed_source_ids,
+                session, query_embedding, document_clause(identity.access, "view"), top_k=top_k,
             )
-
-            # Out-of-scope peek — admins already see everything, so the hint
-            # only fires for non-admins. Limit to a small fixed sample so an
-            # adversary can't enumerate the entire org's page list via search.
-            oos_hint = ""
-            if not identity.is_admin:
-                oos_hits = await wiki_service.search_pages_semantic(
-                    session,
-                    query_embedding=query_embedding,
-                    top_k=5,
-                    department_ids=identity.department_ids,
-                    inverse_scope=True,
-                )
-                oos_hint = await _format_oos_hint(session, oos_hits)
+            mask = await LinkMask.load(
+                session, identity.access, [t for page, _ in hits for t in (page.summary, page.content_md)],
+            )
 
         # Collapse multiple chunk hits from the same source into one entry
         # (best similarity + the matching page numbers).
@@ -313,10 +294,7 @@ def register_tools(mcp: FastMCP):
         ranked = ranked[:top_k]
 
         if not ranked:
-            base = f"No knowledge base matches found for: \"{query}\""
-            if oos_hint:
-                return f"{base}\n\n{oos_hint}"
-            return base
+            return f"No knowledge base matches found for: \"{query}\""
 
         def _portal_link(source_id) -> str:
             base = (settings.portal_base_url or "").rstrip("/")
@@ -327,16 +305,12 @@ def register_tools(mcp: FastMCP):
             similarity_pct = f"{sim:.0%}"
             if kind == "wiki":
                 page = obj
-                kt_label = (
-                    f" [{', '.join(page.knowledge_type_slugs)}]"
-                    if page.knowledge_type_slugs else ""
-                )
                 entry = (
-                    f"- 📘 `{page.slug}` ({page.page_type}){kt_label} — {similarity_pct}\n"
+                    f"- 📘 `{page.slug}` ({page.page_type}){_type_label(page)} — {similarity_pct}\n"
                     f"  **{page.title}**"
                 )
                 if page.summary:
-                    entry += f" — {page.summary}"
+                    entry += f" — {mask.show(page.id, page.scope_id, page.summary)}"
                 entry += "\n  _Read: `read_wiki_page(\"%s\")`_" % page.slug
             else:
                 source = obj["source"]
@@ -351,20 +325,20 @@ def register_tools(mcp: FastMCP):
                 )
             lines.append(entry)
 
-        if oos_hint:
-            lines.append("")
-            lines.append(oos_hint)
-        matched_pages = [obj for kind, _, obj in ranked if kind == "wiki"]
+        matched_pages = [
+            SimpleNamespace(slug=obj.slug, content_md=mask.show(obj.id, obj.scope_id, obj.content_md))
+            for kind, _, obj in ranked if kind == "wiki"
+        ]
         return "\n".join(lines) + render_page_contents(matched_pages)
 
     @kb_tool(mcp, requires=ANY_AUTHENTICATED)
     @logged_tool("read_wiki_index")
     async def read_wiki_index() -> str:
         """
-        Read the wiki catalog (`_index` page).
+        Read the wiki catalog.
 
-        The index lists every wiki page grouped by type, with one-line
-        summaries. Use this to discover the shape of the wiki before drilling
+        The index lists every wiki page that the user may see, grouped by
+        department and type, with one-line summaries. Use this to discover the shape of the wiki before drilling
         into specific pages.
         """
         identity, err = await _get_identity()
@@ -373,14 +347,9 @@ def register_tools(mcp: FastMCP):
         assert identity is not None
 
         from app.database import async_session_factory
-        from app.services import wiki_service
 
         async with async_session_factory() as session:
-            page = await wiki_service.get_page_by_slug(session, wiki_service.INDEX_SLUG)
-
-        if not page:
-            return "_(wiki index not initialized yet)_"
-        return page.content_md
+            return await _visible_index(session, identity.access)
 
     @kb_tool(mcp, requires=ANY_AUTHENTICATED)
     @logged_tool("read_wiki_page", query_arg="slug")
@@ -397,7 +366,8 @@ def register_tools(mcp: FastMCP):
             pages this one links out to, and a "Backlinks" section listing pages
             that link back to it. Both lists (and any inline `[[slug]]` wikilinks)
             can be followed with another `read_wiki_page` call to traverse the
-            knowledge graph.
+            knowledge graph. `[[restricted/…]]` stands for a link that cannot be
+            followed. Keep it unchanged when you edit the page.
         """
         identity, err = await _get_identity()
         if err:
@@ -406,67 +376,21 @@ def register_tools(mcp: FastMCP):
 
         from app.database import async_session_factory
         from app.services import wiki_service
-
-        import uuid as uuid_mod
-        from sqlalchemy import select as sa_select
-
-        from app.database.models import Department, WikiPage
+        from app.services.access import RESERVED_SLUGS, find_page
+        from app.services.wiki_links import LinkMask
 
         async with async_session_factory() as session:
-            # Try global → department.
-            page = await wiki_service.get_page_by_slug(
-                session, slug, allowed_kt_slugs=identity.allowed_knowledge_types,
-            )
-            if not page and identity.department_ids:
-                # Walk the user's departments until we hit a matching slug.
-                for did in identity.department_ids:
-                    page = await wiki_service.get_page_by_slug(
-                        session, slug,
-                        allowed_kt_slugs=identity.allowed_knowledge_types,
-                        scope_type="department",
-                        scope_id=did,
-                    )
-                    if page:
-                        break
-
+            if slug in RESERVED_SLUGS and identity.access.is_admin:
+                page = await wiki_service.get_page_by_slug(session, slug)
+            else:
+                page = await find_page(session, identity.access, slug)
             if not page:
-                # Out-of-scope hint: does the slug exist in a scope the caller
-                # CAN'T access? If so, leak only the scope label (no content).
-                if not identity.is_admin:
-                    stmt = sa_select(WikiPage).where(WikiPage.slug == slug)
-                    others = (await session.execute(stmt)).scalars().all()
-                    inaccessible = [
-                        p for p in others
-                        if p.scope_type == "department" and p.scope_id not in identity.department_ids
-                    ]
-                    if inaccessible:
-                        labels: list[str] = []
-                        for p in inaccessible:
-                            if p.scope_type == "department" and p.scope_id:
-                                d = await session.get(Department, p.scope_id)
-                                labels.append(
-                                    f"department **{d.name if d else '(unknown)'}**"
-                                )
-                        # Dedup while preserving order.
-                        seen: set[str] = set()
-                        unique_labels = [
-                            x for x in labels if not (x in seen or seen.add(x))
-                        ]
-                        joined = ", ".join(unique_labels)
-                        return (
-                            f"Wiki page `{slug}` exists in {joined} but you don't "
-                            f"have access. Contact the scope's admin to request access."
-                        )
-                return f"Wiki page not found or out of scope: `{slug}`"
+                return f"Wiki page not found: `{slug}`"
+            backlinks = await wiki_service.get_backlinks(session, identity.access, page)
+            outlinks = await wiki_service.get_outlinks(session, identity.access, page)
+            mask = await LinkMask.load(session, identity.access, [page.content_md])
 
-            backlinks = await wiki_service.get_backlinks(
-                session, slug, page.scope_type, page.scope_id,
-            )
-            outlinks = await wiki_service.get_outlinks(
-                session, slug, page.scope_type, page.scope_id,
-            )
-
-        body = page.content_md or ""
+        body = mask.show(page.id, page.scope_id, page.content_md)
         outlinks = sorted({s for s in outlinks if s != slug})
         if outlinks:
             body = body.rstrip() + "\n\n## Outlinks\n" + "\n".join(
@@ -493,7 +417,7 @@ def register_tools(mcp: FastMCP):
         Args:
             page_type: Filter by type — "entity", "concept", "topic", "source".
             knowledge_type: Filter by KnowledgeType slug.
-            query: Optional substring search query (case-insensitive) matched against title, slug, and content.
+            query: Optional substring search query (case-insensitive) matched against title and slug.
             limit: Max pages to return (default: 50).
             offset: Number of pages to skip for pagination (default: 0).
 
@@ -507,29 +431,28 @@ def register_tools(mcp: FastMCP):
 
         from app.database import async_session_factory
         from app.services import wiki_service
+        from app.services.wiki_links import LinkMask
 
         async with async_session_factory() as session:
             pages = await wiki_service.list_pages(
                 session,
+                identity.access,
                 page_type=page_type,
                 knowledge_type_slug=knowledge_type,
-                allowed_kt_slugs=identity.allowed_knowledge_types,
                 query=query,
                 limit=limit,
                 offset=offset,
-                department_ids=identity.department_ids,
-                all_scopes=identity.is_admin,
             )
+            mask = await LinkMask.load(session, identity.access, [p.summary for p in pages])
 
         if not pages:
             return "No wiki pages match the filters."
 
         lines = [f"**Wiki pages — {len(pages)} result(s)**\n"]
         for p in pages:
-            kt_label = f" [{', '.join(p.knowledge_type_slugs)}]" if p.knowledge_type_slugs else ""
-            line = f"- `{p.slug}` ({p.page_type}){kt_label} — **{p.title}**"
+            line = f"- `{p.slug}` ({p.page_type}){_type_label(p)} — **{p.title}**"
             if p.summary:
-                line += f" — {p.summary}"
+                line += f" — {mask.show(p.id, p.scope_id, p.summary)}"
             lines.append(line)
         return "\n".join(lines)
 
@@ -547,9 +470,6 @@ def register_tools(mcp: FastMCP):
         Args:
             source_id: The source UUID.
         """
-        import uuid as uuid_mod
-
-        from sqlalchemy import select
         from sqlalchemy.orm import selectinload
 
         from app.database import async_session_factory
@@ -559,23 +479,14 @@ def register_tools(mcp: FastMCP):
         if err:
             return err
         assert identity is not None
-        try:
-            sid = uuid_mod.UUID(source_id)
-        except ValueError:
-            return f"Invalid source ID: {source_id}"
 
         async with async_session_factory() as session:
-            stmt = (
-                select(Source).where(Source.id == sid)
-                .options(selectinload(Source.knowledge_type), selectinload(Source.contributor))
+            source, error = await _find_source(
+                session, identity, source_id,
+                selectinload(Source.knowledge_type), selectinload(Source.contributor),
             )
-            source = (await session.execute(stmt)).scalar_one_or_none()
-            if not source:
-                return f"Source not found: {source_id}"
-
-            allowed_ids = await _get_allowed_source_ids(identity, session)
-            if allowed_ids is not None and str(sid) not in allowed_ids:
-                return "Access denied: this source is outside your knowledge scope."
+        if error:
+            return error
 
         page_count = len(source.page_offsets or [])
         kt_label = source.knowledge_type.name if source.knowledge_type else "Uncategorized"
@@ -612,27 +523,17 @@ def register_tools(mcp: FastMCP):
         Args:
             source_id: The source UUID.
         """
-        import uuid as uuid_mod
-
         from app.database import async_session_factory
-        from app.database.models import Source
 
         identity, err = await _get_identity()
         if err:
             return err
         assert identity is not None
-        try:
-            sid = uuid_mod.UUID(source_id)
-        except ValueError:
-            return f"Invalid source ID: {source_id}"
 
         async with async_session_factory() as session:
-            source = await session.get(Source, sid)
-            if not source:
-                return f"Source not found: {source_id}"
-            allowed_ids = await _get_allowed_source_ids(identity, session)
-            if allowed_ids is not None and str(sid) not in allowed_ids:
-                return "Access denied: this source is outside your knowledge scope."
+            source, error = await _find_source(session, identity, source_id)
+        if error:
+            return error
 
         outline = source.outline_json or []
         if not outline:
@@ -665,32 +566,22 @@ def register_tools(mcp: FastMCP):
             for precise citations when the wiki summary has paraphrased away
             details you need.
         """
-        import uuid as uuid_mod
-
         from app.database import async_session_factory
-        from app.database.models import Source
         from app.services.source_outline import parse_page_range, slice_pages_by_range
 
         identity, err = await _get_identity()
         if err:
             return err
         assert identity is not None
-        try:
-            sid = uuid_mod.UUID(source_id)
-        except ValueError:
-            return f"Invalid source ID: {source_id}"
 
         page_nums = parse_page_range(pages)
         if not page_nums:
             return f"Invalid page range: {pages!r}. Use formats like '5-7', '3,8', '12'."
 
         async with async_session_factory() as session:
-            source = await session.get(Source, sid)
-            if not source:
-                return f"Source not found: {source_id}"
-            allowed_ids = await _get_allowed_source_ids(identity, session)
-            if allowed_ids is not None and str(sid) not in allowed_ids:
-                return "Access denied: this source is outside your knowledge scope."
+            source, error = await _find_source(session, identity, source_id)
+        if error:
+            return error
 
         full_text = source.full_text or ""
         offsets = source.page_offsets or []
@@ -729,11 +620,12 @@ def register_tools(mcp: FastMCP):
             Matched source documents, their matching page numbers, and highlighted context snippets.
         """
         import re
+
         from sqlalchemy import select
 
         from app.database import async_session_factory
         from app.database.models import Source
-        from app.services.mcp_auth_service import apply_scope_filter
+        from app.services.access import document_clause
 
         identity, err = await _get_identity()
         if err:
@@ -747,9 +639,9 @@ def register_tools(mcp: FastMCP):
         async with async_session_factory() as session:
             stmt = select(Source).where(
                 Source.status == "ready",
-                Source.full_text.ilike(f"%{query}%")
-            )
-            stmt = apply_scope_filter(stmt, identity).offset(offset).limit(limit)
+                Source.full_text.ilike(f"%{query}%"),
+                document_clause(identity.access, "view"),
+            ).order_by(Source.created_at.desc()).offset(offset).limit(limit)
             sources = (await session.execute(stmt)).scalars().all()
 
         if not sources:
@@ -836,7 +728,7 @@ def register_tools(mcp: FastMCP):
 
         from app.database import async_session_factory
         from app.database.models import KnowledgeType, Source
-        from app.services.mcp_auth_service import apply_scope_filter
+        from app.services.access import document_clause
 
         identity, err = await _get_identity()
         if err:
@@ -852,18 +744,16 @@ def register_tools(mcp: FastMCP):
             if status != "all":
                 stmt = stmt.where(Source.status == status)
             if knowledge_type:
-                kt_id = (await session.execute(
+                stmt = stmt.where(Source.knowledge_type_id.in_(
                     select(KnowledgeType.id).where(KnowledgeType.slug == knowledge_type)
-                )).scalar()
-                if kt_id:
-                    stmt = stmt.where(Source.knowledge_type_id == kt_id)
+                ))
             if query:
                 stmt = stmt.where(
                     Source.title.ilike(f"%{query}%") |
                     Source.file_name.ilike(f"%{query}%") |
                     Source.url.ilike(f"%{query}%")
                 )
-            stmt = apply_scope_filter(stmt, identity).offset(offset).limit(limit)
+            stmt = stmt.where(document_clause(identity.access, "view")).offset(offset).limit(limit)
             sources = (await session.execute(stmt)).scalars().all()
 
         if not sources:
@@ -894,10 +784,11 @@ def register_tools(mcp: FastMCP):
         """
         List knowledge types (admin-defined classifications) accessible to the caller.
         """
-        from sqlalchemy import func, select
+        from sqlalchemy import and_, func, select
 
         from app.database import async_session_factory
         from app.database.models import KnowledgeType, Source
+        from app.services.access import document_clause
 
         identity, err = await _get_identity()
         if err:
@@ -909,29 +800,28 @@ def register_tools(mcp: FastMCP):
                 select(KnowledgeType, func.count(Source.id).label("doc_count"))
                 .outerjoin(
                     Source,
-                    (Source.knowledge_type_id == KnowledgeType.id) & (Source.status == "ready"),
+                    and_(
+                        Source.knowledge_type_id == KnowledgeType.id, Source.status == "ready",
+                        document_clause(identity.access, "view"),
+                    ),
                 )
                 .group_by(KnowledgeType.id)
                 .order_by(KnowledgeType.sort_order, KnowledgeType.name)
             )
+            if not identity.access.is_admin:
+                stmt = stmt.where(KnowledgeType.id.in_({p.type_id for p in identity.access.view}))
             rows = (await session.execute(stmt)).all()
 
         if not rows:
-            return "No knowledge types have been defined yet."
-
-        allowed_types = identity.allowed_knowledge_types
+            return "No knowledge types found."
 
         lines = ["**Knowledge Types**\n"]
         for kt, doc_count in rows:
-            if allowed_types is not None and kt.slug not in allowed_types:
-                continue
             line = f"- **{kt.name}** (slug: `{kt.slug}`, {doc_count} doc(s))"
             if kt.description:
                 line += f" — {kt.description}"
             lines.append(line)
 
-        if len(lines) == 1:
-            return "No accessible knowledge types found for your scope."
         return "\n".join(lines)
 
     @kb_tool(mcp, requires=ANY_AUTHENTICATED)
@@ -948,25 +838,20 @@ def register_tools(mcp: FastMCP):
 
         from app.database import async_session_factory
         from app.database.models import KnowledgeType, Source
-        from app.services.mcp_auth_service import apply_scope_filter
+        from app.services.access import document_clause
 
         identity, err = await _get_identity()
         if err:
             return err
         assert identity is not None
 
-        if (identity.allowed_knowledge_types is not None
-                and knowledge_type_slug not in identity.allowed_knowledge_types):
-            return (
-                f"Access denied: knowledge type '{knowledge_type_slug}' is outside your scope. "
-                f"Use `list_knowledge_types` to see what types you can access."
-            )
-
         async with async_session_factory() as session:
             kt = (await session.execute(
                 select(KnowledgeType).where(KnowledgeType.slug == knowledge_type_slug)
             )).scalar_one_or_none()
-            if not kt:
+            if not kt or not (
+                identity.access.is_admin or kt.id in {p.type_id for p in identity.access.view}
+            ):
                 return f"Knowledge type '{knowledge_type_slug}' not found."
 
             stmt = (
@@ -974,7 +859,7 @@ def register_tools(mcp: FastMCP):
                 .where(Source.knowledge_type_id == kt.id, Source.status == "ready")
                 .order_by(Source.created_at.desc())
             )
-            stmt = apply_scope_filter(stmt, identity).limit(limit)
+            stmt = stmt.where(document_clause(identity.access, "view")).limit(limit)
             sources = (await session.execute(stmt)).scalars().all()
 
         if not sources:
@@ -990,7 +875,7 @@ def register_tools(mcp: FastMCP):
     # Tier 2 — Contribute (member-level, requires review)
     # =========================================================================
 
-    @kb_tool(mcp, requires=CAN_CONTRIBUTE_WIKI)
+    @kb_tool(mcp, requires=CAN_CHANGE_WIKI)
     @logged_tool("propose_wiki_edit", query_arg="slug")
     async def propose_wiki_edit(
         slug: str,
@@ -1010,21 +895,18 @@ def register_tools(mcp: FastMCP):
             slug: Target page slug (e.g. "concept/fire-safety").
             content_md: The full proposed content in Markdown (max 50,000 chars).
             note: Optional one-line explanation of what you changed and why.
-            scope_type: Optional — "global", "department", or "project". If the
+            scope_type: Optional — "global" or "department". If the
                 same slug exists in multiple scopes you MUST pass this to avoid
                 ambiguity. Defaults to "global".
-            scope_id: Required UUID when scope_type is "department" or "project".
+            scope_id: Required UUID when scope_type is "department".
             base_version: Version of the page this edit is based on. Captured
                 automatically from read_wiki_page; passing the wrong value will
                 cause the reviewer to see a conflict warning.
         """
-        import uuid as _uuid
-
-        from sqlalchemy import select
-
         from app.database import async_session_factory
-        from app.database.models import Employee, WikiPage
+        from app.database.models import Employee
         from app.services import wiki_service
+        from app.services.wiki_links import UnknownLinkError, restore_links
 
         identity, err = await _get_identity()
         if err:
@@ -1033,48 +915,18 @@ def register_tools(mcp: FastMCP):
 
         if not slug or not content_md.strip():
             return "Error: slug and content_md are required."
-        if slug in ("_index", "_log"):
-            return "Error: cannot propose drafts for reserved pages."
         if len(content_md) > 50_000:
             return "Error: content_md exceeds 50,000 character limit."
 
-        sid: Optional[_uuid.UUID] = None
-        if scope_id:
-            try:
-                sid = _uuid.UUID(scope_id)
-            except ValueError:
-                return "Error: scope_id must be a valid UUID."
-        if scope_type and scope_type not in ("global", "department", "project"):
-            return "Error: scope_type must be one of global, department, project."
-
         async with async_session_factory() as session:
-            if scope_type:
-                page = await wiki_service.get_page_by_slug(
-                    session, slug, scope_type=scope_type, scope_id=sid,
-                )
-            else:
-                # No explicit scope: require the slug to be unambiguous.
-                matches = (await session.execute(
-                    select(WikiPage).where(WikiPage.slug == slug)
-                )).scalars().all()
-                if len(matches) > 1:
-                    scopes = ", ".join(
-                        f"{m.scope_type}:{m.scope_id or 'global'}" for m in matches
-                    )
-                    return (
-                        f"Error: slug '{slug}' exists in multiple scopes ({scopes}). "
-                        "Re-call with scope_type and scope_id."
-                    )
-                page = matches[0] if matches else None
-            if not page:
-                return f"Page '{slug}' not found. Use read_wiki_index() to browse available pages."
-
+            page, error = await _find_page_to_change(session, identity, slug, scope_type, scope_id)
+            if error:
+                return error
+            try:
+                content = restore_links(page.id, content_md.strip(), page.content_md)
+            except UnknownLinkError as e:
+                return f"Error: {e}"
             employee = await session.get(Employee, identity.employee_id)
-            if not employee:
-                return "Error: employee not found."
-
-            if not await _can_contribute_to_page(session, employee, page):
-                return "Error: insufficient permission to propose wiki edits."
 
             effective_base = base_version if base_version is not None else page.version
             if (
@@ -1088,7 +940,7 @@ def register_tools(mcp: FastMCP):
                 session,
                 page_id=page.id,
                 author_id=employee.id,
-                content_md=content_md.strip(),
+                content_md=content,
                 note=note,
                 source="mcp_claude_desktop",
                 base_version=effective_base,
@@ -1110,7 +962,7 @@ def register_tools(mcp: FastMCP):
     # Tier 3 — Direct Edit (editor/admin only, no review)
     # =========================================================================
 
-    @kb_tool(mcp, requires=CAN_CREATE_WIKI_DIRECT)
+    @kb_tool(mcp, requires=CAN_CHANGE_WIKI)
     @logged_tool("edit_wiki_page", query_arg="slug")
     async def edit_wiki_page(
         slug: str,
@@ -1120,27 +972,24 @@ def register_tools(mcp: FastMCP):
         scope_id: Optional[str] = None,
     ) -> str:
         """
-        Directly edit a wiki page. Requires editor or admin role.
+        Directly edit a wiki page. Needs the right to upload for the page.
         Creates a revision in history immediately — no review step.
 
-        Use propose_wiki_edit() instead if you only have contributor access.
+        Use propose_wiki_edit() instead when another person should check the change.
 
         Args:
             slug: Target page slug.
             content_md: Full new content in Markdown.
             change_note: Optional one-line description of the change.
-            scope_type: Optional — "global", "department", or "project". If the
+            scope_type: Optional — "global" or "department". If the
                 same slug exists in multiple scopes you MUST pass this. Defaults
                 to "global" when only one match exists.
-            scope_id: Required UUID when scope_type is "department" or "project".
+            scope_id: Required UUID when scope_type is "department".
         """
-        import uuid as _uuid
-
-        from sqlalchemy import select
-
         from app.database import async_session_factory
-        from app.database.models import Employee, WikiPage
+        from app.database.models import Employee
         from app.services import wiki_service
+        from app.services.wiki_links import UnknownLinkError, restore_links
 
         identity, err = await _get_identity()
         if err:
@@ -1149,47 +998,18 @@ def register_tools(mcp: FastMCP):
 
         if not slug or not content_md.strip():
             return "Error: slug and content_md are required."
-        if slug in ("_index", "_log"):
-            return "Error: cannot directly edit reserved pages."
-
-        sid: Optional[_uuid.UUID] = None
-        if scope_id:
-            try:
-                sid = _uuid.UUID(scope_id)
-            except ValueError:
-                return "Error: scope_id must be a valid UUID."
-        if scope_type and scope_type not in ("global", "department", "project"):
-            return "Error: scope_type must be one of global, department, project."
 
         async with async_session_factory() as session:
-            if scope_type:
-                page = await wiki_service.get_page_by_slug(
-                    session, slug, scope_type=scope_type, scope_id=sid,
-                )
-            else:
-                matches = (await session.execute(
-                    select(WikiPage).where(WikiPage.slug == slug)
-                )).scalars().all()
-                if len(matches) > 1:
-                    scopes = ", ".join(
-                        f"{m.scope_type}:{m.scope_id or 'global'}" for m in matches
-                    )
-                    return (
-                        f"Error: slug '{slug}' exists in multiple scopes ({scopes}). "
-                        "Re-call with scope_type and scope_id."
-                    )
-                page = matches[0] if matches else None
-            if not page:
-                return f"Page '{slug}' not found."
-
+            page, error = await _find_page_to_change(session, identity, slug, scope_type, scope_id)
+            if error:
+                return error
+            try:
+                content = restore_links(page.id, content_md.strip(), page.content_md)
+            except UnknownLinkError as e:
+                return f"Error: {e}"
             employee = await session.get(Employee, identity.employee_id)
-            if not employee:
-                return "Error: employee not found."
 
-            if not await _can_review_page(session, employee, page):
-                return "Error: requires wiki:write:all permission to directly edit global wiki pages. Use propose_wiki_edit() instead."
-
-            await wiki_service.direct_edit_page(session, page, employee.id, content_md.strip(), change_note)
+            await wiki_service.direct_edit_page(session, page, employee.id, content, change_note)
             edited_scope_type = page.scope_type or "global"
             edited_scope_id = page.scope_id
             await wiki_service.regenerate_index(
@@ -1210,7 +1030,7 @@ def register_tools(mcp: FastMCP):
     # Tier 4 — Review (editor/admin only)
     # =========================================================================
 
-    @kb_tool(mcp, requires=CAN_REVIEW_WIKI)
+    @kb_tool(mcp, requires=CAN_CHANGE_WIKI)
     @logged_tool("list_pending_drafts")
     async def list_pending_drafts(
         workspace_id: Optional[str] = None,
@@ -1222,7 +1042,7 @@ def register_tools(mcp: FastMCP):
         is enforced at the SQL level so pagination is correct.
 
         Args:
-            workspace_id: Optional. Filter to a specific workspace UUID.
+            workspace_id: Optional. Filter to one department UUID.
                           Omit to see all accessible pending drafts.
             limit: Max drafts to return (default: 50).
             offset: Number of drafts to skip for pagination (default: 0).
@@ -1231,12 +1051,8 @@ def register_tools(mcp: FastMCP):
         from sqlalchemy.orm import selectinload
 
         from app.database import async_session_factory
-        from app.database.models import (
-            Employee,
-            WikiPage,
-            WikiPageDraft,
-        )
-        from app.services.permission_engine import _get_user_permissions
+        from app.database.models import WikiPage, WikiPageDraft
+        from app.services.access import reviewable_clause
 
         identity, err = await _get_identity()
         if err:
@@ -1244,18 +1060,10 @@ def register_tools(mcp: FastMCP):
         assert identity is not None
 
         async with async_session_factory() as session:
-            employee = await session.get(Employee, identity.employee_id)
-            if not employee:
-                return "Error: employee not found."
-
-            perms = _get_user_permissions(employee)
-            is_admin = employee.role == "admin"
-            can_global = is_admin or "wiki:write:all" in perms
-
             stmt = (
                 select(WikiPageDraft)
                 .join(WikiPage, WikiPage.id == WikiPageDraft.page_id)
-                .where(WikiPageDraft.status == "pending")
+                .where(WikiPageDraft.status == "pending", reviewable_clause(identity.access))
                 .options(
                     selectinload(WikiPageDraft.page),
                     selectinload(WikiPageDraft.author),
@@ -1264,12 +1072,11 @@ def register_tools(mcp: FastMCP):
                 .offset(offset)
                 .limit(limit)
             )
-
-            if not can_global:
-                return "Error: requires wiki:write:all permission to review drafts."
-
             if workspace_id:
-                stmt = stmt.where(WikiPage.scope_id == workspace_id)
+                scope, error = _parse_scope(None, workspace_id)
+                if error:
+                    return "Error: workspace_id must be a valid UUID."
+                stmt = stmt.where(WikiPage.scope_id == scope)
 
             drafts = (await session.execute(stmt)).scalars().all()
 
@@ -1290,7 +1097,7 @@ def register_tools(mcp: FastMCP):
             return "No pending drafts found."
         return f"**{len(lines)} pending draft(s):**\n\n" + "\n".join(lines)
 
-    @kb_tool(mcp, requires=CAN_REVIEW_WIKI)
+    @kb_tool(mcp, requires=CAN_CHANGE_WIKI)
     @logged_tool("review_draft", query_arg="draft_id")
     async def review_draft(draft_id: str) -> str:
         """
@@ -1300,48 +1107,24 @@ def register_tools(mcp: FastMCP):
         Args:
             draft_id: UUID of the draft (from list_pending_drafts).
         """
-        import uuid as _uuid
-
-        from sqlalchemy import select
-        from sqlalchemy.orm import selectinload
-
         from app.database import async_session_factory
-        from app.database.models import Employee, WikiPageDraft
+        from app.database.models import Employee
+        from app.services.wiki_links import LinkMask, show_draft
 
         identity, err = await _get_identity()
         if err:
             return err
         assert identity is not None
 
-        try:
-            did = _uuid.UUID(draft_id)
-        except ValueError:
-            return "Error: invalid draft ID format."
-
         async with async_session_factory() as session:
-            draft = (await session.execute(
-                select(WikiPageDraft)
-                .where(WikiPageDraft.id == did)
-                .options(
-                    selectinload(WikiPageDraft.page),
-                    selectinload(WikiPageDraft.author),
-                )
-            )).scalar_one_or_none()
-            if not draft:
-                return f"Draft `{draft_id}` not found."
-
-            employee = await session.get(Employee, identity.employee_id)
-            if not employee:
-                return "Error: employee not found."
-
+            draft, _, error = await _find_draft_to_change(session, identity, draft_id)
+            if error:
+                return error
             page = draft.page
             if not page:
                 return "Error: parent wiki page not found."
-
-            if not await _can_review_page(session, employee, page):
-                return "Error: insufficient permission to review drafts for this page."
-
-            author = draft.author
+            mask = await LinkMask.load(session, identity.access, [draft.content_md, page.content_md])
+            author = await session.get(Employee, draft.author_id) if draft.author_id else None
 
         return (
             f"## Draft `{draft_id}`\n"
@@ -1350,12 +1133,12 @@ def register_tools(mcp: FastMCP):
             f"**Status:** {draft.status}\n"
             f"**Note:** {draft.note or '(none)'}\n\n"
             f"---\n\n"
-            f"### Proposed content\n\n{draft.content_md}\n\n"
+            f"### Proposed content\n\n{show_draft(mask, draft, draft.content_md)}\n\n"
             f"---\n\n"
-            f"### Current page content (v{page.version})\n\n{page.content_md or '_(empty)_'}"
+            f"### Current page content (v{page.version})\n\n{mask.show(page.id, page.scope_id, page.content_md) or '_(empty)_'}"
         )
 
-    @kb_tool(mcp, requires=CAN_REVIEW_WIKI)
+    @kb_tool(mcp, requires=CAN_CHANGE_WIKI)
     @logged_tool("approve_draft", query_arg="draft_id")
     async def approve_draft(
         draft_id: str,
@@ -1364,7 +1147,7 @@ def register_tools(mcp: FastMCP):
         allow_conflict: bool = False,
     ) -> str:
         """
-        Approve a pending wiki draft. Requires editor or admin role.
+        Approve a pending wiki draft of another person. Needs the right to upload for the page.
 
         The draft content (or your edited version) is written directly to the wiki page.
         A revision is created in history.
@@ -1378,58 +1161,40 @@ def register_tools(mcp: FastMCP):
                             the draft's base_version. Defaults to false (returns
                             a conflict error so the reviewer can re-base instead).
         """
-        import uuid as _uuid
-
-        from sqlalchemy import select
-        from sqlalchemy.orm import selectinload
-
         from app.database import async_session_factory
-        from app.database.models import Employee, WikiPageDraft
         from app.services import wiki_service
+        from app.services.wiki_links import UnknownLinkError, restore_draft_links
 
         identity, err = await _get_identity()
         if err:
             return err
         assert identity is not None
 
-        try:
-            did = _uuid.UUID(draft_id)
-        except ValueError:
-            return "Error: invalid draft ID format."
-
         async with async_session_factory() as session:
-            draft = (await session.execute(
-                select(WikiPageDraft)
-                .where(WikiPageDraft.id == did)
-                .options(selectinload(WikiPageDraft.page))
-            )).scalar_one_or_none()
-            if not draft:
-                return f"Draft `{draft_id}` not found."
+            draft, employee, error = await _find_draft_to_change(session, identity, draft_id)
+            if error:
+                return error
             if draft.status != "pending":
                 return f"Error: draft is already {draft.status}."
-
-            employee = await session.get(Employee, identity.employee_id)
-            if not employee:
-                return "Error: employee not found."
-
             page = draft.page
             if not page:
                 return "Error: parent wiki page not found."
-
-            if not await _can_review_page(session, employee, page):
-                return "Error: insufficient permission to approve drafts for this page."
 
             # Authors cannot approve their own drafts (admins exempt).
             if employee.role != "admin" and draft.author_id == employee.id:
                 return "Error: you cannot approve your own draft. Ask another editor to review it."
 
             try:
+                if edited_content_md:
+                    edited_content_md = restore_draft_links(draft, edited_content_md)
                 await wiki_service.approve_draft(
                     session, draft, employee.id,
                     reviewer_note=reviewer_note,
                     edited_content_md=edited_content_md,
                     allow_conflict=allow_conflict,
                 )
+            except UnknownLinkError as e:
+                return f"Error: {e}"
             except wiki_service.DraftConflictError as e:
                 return (
                     f"Conflict: {e}. Re-call with allow_conflict=true to overwrite "
@@ -1456,7 +1221,7 @@ def register_tools(mcp: FastMCP):
 
         return f"Draft `{draft_id}` approved. Page `{page.slug}` updated to v{page.version}."
 
-    @kb_tool(mcp, requires=CAN_REVIEW_WIKI)
+    @kb_tool(mcp, requires=CAN_CHANGE_WIKI)
     @logged_tool("reject_draft", query_arg="draft_id")
     async def reject_draft(draft_id: str, reviewer_note: str) -> str:
         """
@@ -1467,13 +1232,7 @@ def register_tools(mcp: FastMCP):
             draft_id: UUID of the draft to reject.
             reviewer_note: Required explanation for the author.
         """
-        import uuid as _uuid
-
-        from sqlalchemy import select
-        from sqlalchemy.orm import selectinload
-
         from app.database import async_session_factory
-        from app.database.models import Employee, WikiPageDraft
         from app.services import wiki_service
 
         identity, err = await _get_identity()
@@ -1484,32 +1243,15 @@ def register_tools(mcp: FastMCP):
         if not reviewer_note or not reviewer_note.strip():
             return "Error: reviewer_note is required when rejecting a draft."
 
-        try:
-            did = _uuid.UUID(draft_id)
-        except ValueError:
-            return "Error: invalid draft ID format."
-
         async with async_session_factory() as session:
-            draft = (await session.execute(
-                select(WikiPageDraft)
-                .where(WikiPageDraft.id == did)
-                .options(selectinload(WikiPageDraft.page))
-            )).scalar_one_or_none()
-            if not draft:
-                return f"Draft `{draft_id}` not found."
+            draft, employee, error = await _find_draft_to_change(session, identity, draft_id)
+            if error:
+                return error
             if draft.status != "pending":
                 return f"Error: draft is already {draft.status}."
-
-            employee = await session.get(Employee, identity.employee_id)
-            if not employee:
-                return "Error: employee not found."
-
             page = draft.page
             if not page:
                 return "Error: parent wiki page not found."
-
-            if not await _can_review_page(session, employee, page):
-                return "Error: insufficient permission to reject drafts for this page."
 
             await wiki_service.reject_draft(session, draft, employee.id, reviewer_note.strip())
             from app.services import contribution_service
@@ -1525,7 +1267,7 @@ def register_tools(mcp: FastMCP):
     # Tier 5 — needs_revision flow (request changes / resubmit / withdraw)
     # =========================================================================
 
-    @kb_tool(mcp, requires=CAN_REVIEW_WIKI)
+    @kb_tool(mcp, requires=CAN_CHANGE_WIKI)
     @logged_tool("request_changes_on_draft", query_arg="draft_id")
     async def request_changes_on_draft(draft_id: str, reviewer_note: str) -> str:
         """
@@ -1539,13 +1281,7 @@ def register_tools(mcp: FastMCP):
             draft_id: UUID of the pending draft.
             reviewer_note: Required — explain what needs to change.
         """
-        import uuid as _uuid
-
-        from sqlalchemy import select
-        from sqlalchemy.orm import selectinload
-
         from app.database import async_session_factory
-        from app.database.models import Employee, WikiPageDraft
         from app.services import contribution_service
         from app.services.contribution_service import (
             InvalidTransition,
@@ -1560,29 +1296,13 @@ def register_tools(mcp: FastMCP):
         if not reviewer_note or not reviewer_note.strip():
             return "Error: reviewer_note is required when requesting changes."
 
-        try:
-            did = _uuid.UUID(draft_id)
-        except ValueError:
-            return "Error: invalid draft ID format."
-
         async with async_session_factory() as session:
-            draft = (await session.execute(
-                select(WikiPageDraft)
-                .where(WikiPageDraft.id == did)
-                .options(selectinload(WikiPageDraft.page))
-            )).scalar_one_or_none()
-            if not draft:
-                return f"Draft `{draft_id}` not found."
-
-            employee = await session.get(Employee, identity.employee_id)
-            if not employee:
-                return "Error: employee not found."
-
+            draft, employee, error = await _find_draft_to_change(session, identity, draft_id)
+            if error:
+                return error
             page = draft.page
             if not page:
                 return "Error: parent wiki page not found."
-            if not await _can_review_page(session, employee, page):
-                return "Error: insufficient permission to review drafts for this page."
 
             try:
                 await contribution_service.request_changes(
@@ -1597,7 +1317,7 @@ def register_tools(mcp: FastMCP):
             f"The author can resubmit when ready."
         )
 
-    @kb_tool(mcp, requires=CAN_CONTRIBUTE_WIKI)
+    @kb_tool(mcp, requires=CAN_CHANGE_WIKI)
     @logged_tool("resubmit_draft", query_arg="draft_id")
     async def resubmit_draft(
         draft_id: str,
@@ -1614,15 +1334,10 @@ def register_tools(mcp: FastMCP):
             content_md: New full content (max 50,000 chars).
             note: Optional one-line author note about this round.
         """
-        import uuid as _uuid
-
-        from sqlalchemy import select
-        from sqlalchemy.orm import selectinload
-
         from app.database import async_session_factory
-        from app.database.models import Employee, WikiPageDraft
         from app.services import contribution_service
         from app.services.contribution_service import InvalidTransition
+        from app.services.wiki_links import UnknownLinkError, restore_draft_links
 
         identity, err = await _get_identity()
         if err:
@@ -1634,29 +1349,16 @@ def register_tools(mcp: FastMCP):
         if len(content_md) > 50_000:
             return "Error: content_md exceeds 50,000 character limit."
 
-        try:
-            did = _uuid.UUID(draft_id)
-        except ValueError:
-            return "Error: invalid draft ID format."
-
         async with async_session_factory() as session:
-            draft = (await session.execute(
-                select(WikiPageDraft)
-                .where(WikiPageDraft.id == did)
-                .options(selectinload(WikiPageDraft.page))
-            )).scalar_one_or_none()
-            if not draft:
-                return f"Draft `{draft_id}` not found."
-
-            employee = await session.get(Employee, identity.employee_id)
-            if not employee:
-                return "Error: employee not found."
+            draft, employee, error = await _find_draft_to_change(session, identity, draft_id)
+            if error:
+                return error
 
             try:
                 await contribution_service.resubmit_wiki_draft(
-                    session, draft, employee, content_md.strip(), author_note=note,
+                    session, draft, employee, restore_draft_links(draft, content_md.strip()), author_note=note,
                 )
-            except InvalidTransition as e:
+            except (InvalidTransition, UnknownLinkError) as e:
                 return f"Error: {e}"
             await session.commit()
 
@@ -1665,7 +1367,7 @@ def register_tools(mcp: FastMCP):
             "Reviewers have been notified."
         )
 
-    @kb_tool(mcp, requires=CAN_CONTRIBUTE_WIKI)
+    @kb_tool(mcp, requires=CAN_CHANGE_WIKI)
     @logged_tool("withdraw_draft", query_arg="draft_id")
     async def withdraw_draft(draft_id: str) -> str:
         """
@@ -1675,13 +1377,7 @@ def register_tools(mcp: FastMCP):
         Args:
             draft_id: UUID of the draft to withdraw.
         """
-        import uuid as _uuid
-
-        from sqlalchemy import select
-        from sqlalchemy.orm import selectinload
-
         from app.database import async_session_factory
-        from app.database.models import Employee, WikiPageDraft
         from app.services import contribution_service
         from app.services.contribution_service import (
             InvalidTransition,
@@ -1693,23 +1389,10 @@ def register_tools(mcp: FastMCP):
             return err
         assert identity is not None
 
-        try:
-            did = _uuid.UUID(draft_id)
-        except ValueError:
-            return "Error: invalid draft ID format."
-
         async with async_session_factory() as session:
-            draft = (await session.execute(
-                select(WikiPageDraft)
-                .where(WikiPageDraft.id == did)
-                .options(selectinload(WikiPageDraft.page))
-            )).scalar_one_or_none()
-            if not draft:
-                return f"Draft `{draft_id}` not found."
-
-            employee = await session.get(Employee, identity.employee_id)
-            if not employee:
-                return "Error: employee not found."
+            draft, employee, error = await _find_draft_to_change(session, identity, draft_id)
+            if error:
+                return error
 
             try:
                 await contribution_service.withdraw(
@@ -1725,7 +1408,7 @@ def register_tools(mcp: FastMCP):
     # Tier 6 — Create new pages (propose for contributors, direct for editors)
     # =========================================================================
 
-    @kb_tool(mcp, requires=CAN_CONTRIBUTE_WIKI)
+    @kb_tool(mcp, requires=CAN_CHANGE_WIKI)
     @logged_tool("propose_wiki_create", query_arg="slug")
     async def propose_wiki_create(
         slug: str,
@@ -1738,8 +1421,9 @@ def register_tools(mcp: FastMCP):
         note: Optional[str] = None,
     ) -> str:
         """
-        Propose a brand new wiki page for review. Contributor+ may file.
-        The page is materialised when an editor approves the draft.
+        Propose a brand new wiki page for review. Needs the right to upload in the
+        department for every given knowledge type. The page is created when another
+        person approves the draft.
 
         Use search_wiki() first to check whether a similar page already
         exists — proposing duplicates wastes reviewer time.
@@ -1749,13 +1433,11 @@ def register_tools(mcp: FastMCP):
             title: Display title.
             content_md: Full Markdown content (max 50,000 chars).
             page_type: One of entity | concept | source | topic.
-            knowledge_type_slugs: KB taxonomy tags (controls RBAC visibility).
-            scope_type: "global" | "department" | "project".
-            scope_id: Required UUID when scope_type is department or project.
+            knowledge_type_slugs: Knowledge types of the page. Only people with a right for all of them can see it. At least one, except for admins.
+            scope_type: "global" (admins only) | "department".
+            scope_id: Required UUID when scope_type is department.
             note: One-line description of why this page should exist.
         """
-        import uuid as _uuid
-
         from app.database import async_session_factory
         from app.database.models import Employee
         from app.services import contribution_service, wiki_service
@@ -1766,62 +1448,19 @@ def register_tools(mcp: FastMCP):
             return err
         assert identity is not None
 
-        if not slug or not title or not content_md.strip():
-            return "Error: slug, title, and content_md are required."
-        slug = slug.strip()
-        if slug in ("_index", "_log"):
-            return "Error: '_index' and '_log' are reserved slugs."
-        if len(content_md) > 50_000:
-            return "Error: content_md exceeds 50,000 character limit."
-        if any(c.isspace() for c in slug):
-            return "Error: slug must not contain whitespace."
-        if page_type not in wiki_service.PAGE_TYPES:
-            return f"Error: page_type must be one of {sorted(wiki_service.PAGE_TYPES)}."
-        if scope_type not in ("global", "department", "project"):
-            return "Error: scope_type must be global, department, or project."
-
-        sid: Optional[_uuid.UUID] = None
-        if scope_id:
-            try:
-                sid = _uuid.UUID(scope_id)
-            except ValueError:
-                return "Error: scope_id must be a valid UUID."
-
         async with async_session_factory() as session:
             employee = await session.get(Employee, identity.employee_id)
-            if not employee:
-                return "Error: employee not found."
-
-            # Permission gate matching REST propose_create_page.
-            if employee.role != "admin":
-                from app.services.permission_engine import (
-                    _get_user_permissions,
-                    has_any_permission,
-                )
-                perms = _get_user_permissions(employee)
-                if scope_type == "project":
-                    return "Error: workspaces are not available."
-                elif scope_type == "department" and sid:
-                    if "wiki:write:all" not in perms and not (
-                        "wiki:write:own_dept" in perms and sid in employee.department_ids
-                    ):
-                        return "Error: insufficient permission to propose pages in this department."
-                else:
-                    if not has_any_permission(list(perms), "wiki", "write"):
-                        return "Error: insufficient permission to propose new pages."
-
-            existing = await wiki_service.get_page_by_slug(
-                session, slug, scope_type=scope_type, scope_id=sid,
+            slug = slug.strip()
+            types = list(knowledge_type_slugs or [])
+            sid, error = await _check_new_page(
+                session, employee, slug, title, content_md, page_type, types, scope_type, scope_id,
             )
-            if existing is not None:
-                return (
-                    f"Error: page '{slug}' already exists in {scope_type}. "
-                    "Use propose_wiki_edit() to suggest changes instead."
-                )
+            if error:
+                return error
 
             suggested_metadata = {
                 "slug": slug, "title": title, "page_type": page_type,
-                "knowledge_type_slugs": list(knowledge_type_slugs or []),
+                "knowledge_type_slugs": types,
                 "scope_type": scope_type,
                 "scope_id": str(sid) if sid else None,
             }
@@ -1847,7 +1486,7 @@ def register_tools(mcp: FastMCP):
             f"Note: {note or '(none)'}"
         )
 
-    @kb_tool(mcp, requires=CAN_CREATE_WIKI_DIRECT)
+    @kb_tool(mcp, requires=CAN_CHANGE_WIKI)
     @logged_tool("create_wiki_page", query_arg="slug")
     async def create_wiki_page(
         slug: str,
@@ -1859,21 +1498,20 @@ def register_tools(mcp: FastMCP):
         scope_id: Optional[str] = None,
     ) -> str:
         """
-        Directly create a new wiki page. Editor/admin only — no review step.
+        Directly create a new wiki page without a review step. Needs the right to
+        upload in the department for every given knowledge type.
 
-        Use propose_wiki_create() instead if you only have contributor access.
+        Use propose_wiki_create() instead when another person should check the page.
 
         Args:
             slug: Unique URL slug.
             title: Display title.
             content_md: Full Markdown content.
             page_type: entity | concept | source | topic.
-            knowledge_type_slugs: KB taxonomy tags.
-            scope_type: "global" | "department" | "project".
-            scope_id: UUID when scope_type is department or project.
+            knowledge_type_slugs: Knowledge types of the page, at least one except for admins.
+            scope_type: "global" (admins only) | "department".
+            scope_id: UUID when scope_type is department.
         """
-        import uuid as _uuid
-
         from app.database import async_session_factory
         from app.database.models import Employee
         from app.services import wiki_service
@@ -1883,53 +1521,24 @@ def register_tools(mcp: FastMCP):
             return err
         assert identity is not None
 
-        if not slug or not title or not content_md.strip():
-            return "Error: slug, title, and content_md are required."
-        slug = slug.strip()
-        if slug in ("_index", "_log"):
-            return "Error: '_index' and '_log' are reserved slugs."
-        if any(c.isspace() for c in slug):
-            return "Error: slug must not contain whitespace."
-        if page_type not in wiki_service.PAGE_TYPES:
-            return f"Error: page_type must be one of {sorted(wiki_service.PAGE_TYPES)}."
-        if scope_type not in ("global", "department", "project"):
-            return "Error: scope_type must be global, department, or project."
-
-        sid: Optional[_uuid.UUID] = None
-        if scope_id:
-            try:
-                sid = _uuid.UUID(scope_id)
-            except ValueError:
-                return "Error: scope_id must be a valid UUID."
-
         async with async_session_factory() as session:
             employee = await session.get(Employee, identity.employee_id)
-            if not employee:
-                return "Error: employee not found."
-
-            # Permission: editor+ in workspace, wiki:write:all globally, or admin.
-            if employee.role != "admin":
-                from app.services.permission_engine import _get_user_permissions
-                if scope_type == "project":
-                    return "Error: workspaces are not available."
-                else:
-                    perms = _get_user_permissions(employee)
-                    if "wiki:write:all" not in perms:
-                        return "Error: requires wiki:write:all permission. Use propose_wiki_create() instead."
-
-            existing = await wiki_service.get_page_by_slug(
-                session, slug, scope_type=scope_type, scope_id=sid,
+            slug = slug.strip()
+            types = list(knowledge_type_slugs or [])
+            sid, error = await _check_new_page(
+                session, employee, slug, title, content_md, page_type, types, scope_type, scope_id,
             )
-            if existing is not None:
-                return f"Error: page '{slug}' already exists in {scope_type}."
+            if error:
+                return error
 
             page = await wiki_service.apply_create(
                 session,
                 slug=slug, title=title, page_type=page_type,
                 content_md=content_md.strip(), summary="",
-                knowledge_type_slugs=list(knowledge_type_slugs or []),
+                knowledge_type_slugs=types,
                 source_ids=[],
                 scope_type=scope_type, scope_id=sid,
+                change_type="editor_create", changed_by_id=employee.id,
             )
             await wiki_service.regenerate_index(
                 session, scope_type=scope_type, scope_id=sid,

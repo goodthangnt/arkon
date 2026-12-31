@@ -1,6 +1,6 @@
 """
-Department & Employee router — RBAC management for admin portal.
-Permission model v2: uses scoped permission format.
+Accounts, departments and rights. Only admins may use this, apart from the
+department list and everybody's own MCP key.
 """
 
 import uuid
@@ -8,17 +8,30 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import delete as sql_delete
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.database import get_db
-from app.database.models import Department, Employee, EmployeeDepartment
+from app.database.models import (
+    AccessGrant,
+    Department,
+    Employee,
+    EmployeeDepartment,
+    KnowledgeType,
+    SkillContribution,
+    SkillDepartment,
+    SourceDepartment,
+    WikiBranch,
+    WikiPage,
+)
+from app.services.access import ADMIN, RESERVED_SLUGS, ROLES, VIEWER, access_of
 from app.services.audit_service import log_audit
 from app.services.auth_service import (
     get_current_user,
     hash_password,
-    require_permission,
+    require_admin,
 )
 from app.services.mcp_auth_service import MCPAuthService
 
@@ -38,21 +51,29 @@ class DepartmentOut(BaseModel):
     id: str
     name: str
     description: Optional[str]
-    employee_count: int = 0
+    # How many people belong to it and how many may see something in it. Admins only.
+    employee_count: Optional[int] = None
+    access_count: Optional[int] = None
 
     class Config:
         from_attributes = True
+
+
+class GrantIn(BaseModel):
+    department_id: uuid.UUID
+    knowledge_type_id: uuid.UUID
+    can_upload: bool = False
 
 
 class EmployeeCreate(BaseModel):
     name: str
     email: str
     password: Optional[str] = None  # Optional on update
-    role: str = "employee"  # "admin" or "employee"
-    global_role: str = "viewer"  # "viewer", "contributor", "knowledge_manager", "admin"
-    # All departments the employee belongs to. Empty list is allowed — such a
-    # user can only see resources scoped to 'global'.
-    department_ids: list[str] = []
+    role: str = VIEWER
+    # Where the person works. Information only, it gives no access. None = unchanged.
+    department_ids: Optional[list[uuid.UUID]] = None
+    # What the person may see and change. None = unchanged.
+    grants: Optional[list[GrantIn]] = None
 
 
 class EmployeeOut(BaseModel):
@@ -60,7 +81,7 @@ class EmployeeOut(BaseModel):
     name: str
     email: str
     role: str
-    global_role: str
+    grants: list[dict] = []
     department_ids: list[str] = []
     department_names: list[str] = []
     is_active: bool
@@ -84,21 +105,28 @@ class TokenResponse(BaseModel):
 @router.get("/departments")
 async def list_departments(
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:departments:read"),
+    user: Employee = Depends(get_current_user),
 ):
-    """List all departments with employee counts."""
-    stmt = select(Department).options(selectinload(Department.employees))
-    result = await db.execute(stmt)
-    departments = result.scalars().all()
+    """All departments with numbers for admins; for others only those they may see something in."""
+    stmt = select(Department).order_by(Department.name)
+    if user.role != ADMIN:
+        visible = access_of(user).departments("view")
+        departments = (await db.execute(stmt.where(Department.id.in_(visible)))).scalars().all()
+        return [DepartmentOut(id=str(d.id), name=d.name, description=d.description) for d in departments]
 
+    members = select(func.count()).where(EmployeeDepartment.department_id == Department.id)
+    people = select(func.count(AccessGrant.employee_id.distinct())).where(
+        AccessGrant.department_id == Department.id
+    )
+    rows = await db.execute(stmt.add_columns(
+        members.correlate(Department).scalar_subquery(), people.correlate(Department).scalar_subquery(),
+    ))
     return [
         DepartmentOut(
-            id=str(d.id),
-            name=d.name,
-            description=d.description,
-            employee_count=len(d.employees),
+            id=str(d.id), name=d.name, description=d.description,
+            employee_count=member_count, access_count=access_count,
         )
-        for d in departments
+        for d, member_count, access_count in rows
     ]
 
 
@@ -106,7 +134,7 @@ async def list_departments(
 async def create_department(
     body: DepartmentCreate,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:departments:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     """Create a new department."""
     dept = Department(name=body.name, description=body.description)
@@ -121,7 +149,7 @@ async def update_department(
     dept_id: str,
     body: DepartmentCreate,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:departments:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     dept = await db.get(Department, uuid.UUID(dept_id))
     if not dept:
@@ -137,11 +165,24 @@ async def update_department(
 async def delete_department(
     dept_id: str,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:departments:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     dept = await db.get(Department, uuid.UUID(dept_id))
     if not dept:
         raise HTTPException(404, "Department not found")
+    in_scope = (WikiPage.scope_type == "department") & (WikiPage.scope_id == dept.id)
+    in_use = (await db.execute(select(or_(
+        exists().where(SourceDepartment.department_id == dept.id),
+        exists().where(in_scope, WikiPage.slug.not_in(RESERVED_SLUGS)),
+        exists().where(SkillDepartment.department_id == dept.id),
+        exists().where(WikiBranch.scope_type == "department", WikiBranch.scope_id == dept.id),
+        exists().where(SkillContribution.scope_ids.contains([str(dept.id)])),
+    )))).scalar()
+    if in_use:
+        raise HTTPException(
+            409, "This department still has documents, wiki pages or skills. Move or delete them first.",
+        )
+    await db.execute(sql_delete(WikiPage).where(in_scope))  # its index and log
     await log_audit(db, _user, "delete", "department", str(dept.id), reason=dept.name)
     await db.delete(dept)
     return {"deleted": True}
@@ -158,24 +199,20 @@ async def list_employees(
     page: int = 1,
     page_size: int = 20,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:employees:read"),
+    _user: Employee = Depends(require_admin),
 ):
-    """List employees with pagination, optionally filtered by department or search."""
-    from sqlalchemy import func as sa_func
-
+    """List employees, optionally by search or by a department in which they have rights."""
     base = select(Employee).options(
         selectinload(Employee.employee_departments).selectinload(
             EmployeeDepartment.department
         ),
     )
-    count_base = select(sa_func.count(Employee.id))
+    count_base = select(func.count(Employee.id))
 
     if department_id:
         dept_uuid = uuid.UUID(department_id)
         dept_filter = Employee.id.in_(
-            select(EmployeeDepartment.employee_id).where(
-                EmployeeDepartment.department_id == dept_uuid
-            )
+            select(AccessGrant.employee_id).where(AccessGrant.department_id == dept_uuid)
         )
         base = base.where(dept_filter)
         count_base = count_base.where(dept_filter)
@@ -200,7 +237,7 @@ async def list_employees(
                 name=e.name,
                 email=e.email,
                 role=e.role,
-                global_role=e.global_role,
+                grants=grants_out(e),
                 department_ids=[str(ed.department_id) for ed in e.employee_departments],
                 department_names=[
                     ed.department.name for ed in e.employee_departments if ed.department
@@ -218,56 +255,122 @@ async def list_employees(
     }
 
 
-def _require_admin_for_admin(actor, target=None, body=None) -> None:
-    """Non-admins with org:employees:manage must not touch or create admins."""
-    def is_admin(x) -> bool:
-        return x is not None and "admin" in (x.role, x.global_role)
+def grants_out(employee: Employee) -> list[dict]:
+    """The rights of one employee with names, in reading order. A viewer never uploads."""
+    return [
+        {
+            "department_id": str(g.department_id),
+            "department_name": g.department.name,
+            "knowledge_type_id": str(g.knowledge_type_id),
+            "knowledge_type_slug": g.knowledge_type.slug,
+            "knowledge_type_name": g.knowledge_type.name,
+            "can_upload": g.can_upload,
+        }
+        for g in sorted(employee.grants, key=lambda g: (g.department.name, g.knowledge_type.name))
+    ]
 
-    if not is_admin(actor) and (is_admin(target) or is_admin(body)):
-        raise HTTPException(403, "Only an admin can manage admin accounts")
+
+async def _lock_employee(db: AsyncSession, emp_id: str) -> tuple[Employee, bool]:
+    """Lock an account, and say whether another active admin exists.
+
+    All active admins are locked with it, always in the same order: two requests
+    can then neither remove the last two admins at once nor wait for each other.
+    """
+    target = uuid.UUID(emp_id)
+    people = (await db.execute(
+        select(Employee)
+        .where(or_(Employee.id == target, (Employee.role == ADMIN) & Employee.is_active.is_(True)))
+        .order_by(Employee.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )).scalars().all()
+    employee = next((e for e in people if e.id == target), None)
+    if employee is None:
+        raise HTTPException(404, "Employee not found")
+    return employee, any(e.id != target and e.role == ADMIN and e.is_active for e in people)
+
+
+def _keep_one_admin(employee: Employee, another_admin: bool, stays_admin: bool) -> None:
+    if employee.role == ADMIN and employee.is_active and not stays_admin and not another_admin:
+        raise HTTPException(409, "This is the last active admin. Make another account an admin first.")
+
+
+async def _save_departments(db: AsyncSession, emp: Employee, department_ids: list[uuid.UUID]) -> None:
+    wanted = set(department_ids)
+    known = set((await db.execute(select(Department.id).where(Department.id.in_(wanted)))).scalars())
+    if known != wanted:
+        raise HTTPException(400, "One or more departments not found")
+    current = set((await db.execute(
+        select(EmployeeDepartment.department_id).where(EmployeeDepartment.employee_id == emp.id)
+    )).scalars())
+    await db.execute(sql_delete(EmployeeDepartment).where(
+        EmployeeDepartment.employee_id == emp.id, EmployeeDepartment.department_id.in_(current - wanted),
+    ))
+    db.add_all(EmployeeDepartment(employee_id=emp.id, department_id=d) for d in wanted - current)
+
+
+async def _save_grants(db: AsyncSession, actor: Employee, emp: Employee, grants: list[GrantIn]) -> None:
+    """Write only what differs, with one audit entry for each changed pair."""
+    wanted = {(g.department_id, g.knowledge_type_id): g.can_upload for g in grants}
+    if len(wanted) != len(grants):
+        raise HTTPException(400, "The same department and knowledge type was given twice")
+    departments = dict((await db.execute(select(Department.id, Department.name))).tuples().all())
+    types = dict((await db.execute(select(KnowledgeType.id, KnowledgeType.name))).tuples().all())
+    if any(d not in departments or t not in types for d, t in wanted):
+        raise HTTPException(400, "One or more departments or knowledge types not found")
+
+    current = {
+        (g.department_id, g.knowledge_type_id): g
+        for g in (await db.execute(select(AccessGrant).where(AccessGrant.employee_id == emp.id))).scalars()
+    }
+    for pair in sorted(wanted.keys() | current.keys(), key=lambda p: (departments[p[0]], types[p[1]])):
+        department, knowledge_type = departments[pair[0]], types[pair[1]]
+        old = current.get(pair)
+        if pair not in wanted:
+            await db.delete(old)
+            await log_audit(db, actor, "update", "access_grant", str(emp.id),
+                            reason=f"Access removed: {department} / {knowledge_type}")
+            continue
+        can_upload = wanted[pair]
+        if old is not None and old.can_upload == can_upload:
+            continue
+        if old is None:
+            db.add(AccessGrant(
+                employee_id=emp.id, department_id=pair[0], knowledge_type_id=pair[1], can_upload=can_upload,
+            ))
+        else:
+            old.can_upload = can_upload
+        if can_upload:
+            await log_audit(db, actor, "update", "access_grant", str(emp.id),
+                            reason=f"View and upload allowed: {department} / {knowledge_type}")
+        else:
+            await log_audit(db, actor, "update", "access_grant", str(emp.id),
+                            reason=f"View allowed: {department} / {knowledge_type}")
 
 
 @router.post("/employees", status_code=201)
 async def create_employee(
     body: EmployeeCreate,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:employees:manage"),
+    _user: Employee = Depends(require_admin),
 ):
-    """Create a new employee."""
-    _require_admin_for_admin(_user, None, body)
+    """Create an account with its role and rights."""
     if not body.password:
         raise HTTPException(400, "Password is required")
     if len(body.password) < 8:
         raise HTTPException(400, "Password must be at least 8 characters")
-    if body.role not in ("admin", "employee"):
-        raise HTTPException(400, "Role must be 'admin' or 'employee'")
-    if body.global_role not in ("viewer", "contributor", "knowledge_manager", "admin"):
-        raise HTTPException(400, "Global role must be one of: viewer, contributor, knowledge_manager, admin")
-
-    dept_uuids = [uuid.UUID(d) for d in body.department_ids]
-    if dept_uuids:
-        existing = (await db.execute(
-            select(Department.id).where(Department.id.in_(dept_uuids))
-        )).scalars().all()
-        if len(existing) != len(set(dept_uuids)):
-            raise HTTPException(400, "One or more departments not found")
+    if body.role not in ROLES:
+        raise HTTPException(400, "Role must be one of: viewer, knowledge_manager, admin")
 
     emp = Employee(
-        name=body.name,
-        email=body.email,
-        password_hash=hash_password(body.password),
-        role=body.role,
-        global_role=body.global_role,
+        name=body.name, email=body.email, password_hash=hash_password(body.password), role=body.role,
     )
     db.add(emp)
     await db.flush()  # need emp.id before adding join rows
-
-    for d_id in set(dept_uuids):
-        db.add(EmployeeDepartment(employee_id=emp.id, department_id=d_id))
-
+    await _save_departments(db, emp, body.department_ids or [])
     await log_audit(db, _user, "create", "employee", str(emp.id), reason=emp.email)
+    await _save_grants(db, _user, emp, body.grants or [])
     await db.flush()
-
     return {"id": str(emp.id), "name": emp.name, "email": emp.email}
 
 
@@ -276,44 +379,23 @@ async def update_employee(
     emp_id: str,
     body: EmployeeCreate,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:employees:manage"),
+    _user: Employee = Depends(require_admin),
 ):
-    emp = await db.get(Employee, uuid.UUID(emp_id))
-    if not emp:
-        raise HTTPException(404, "Employee not found")
-    _require_admin_for_admin(_user, emp, body)
-    if body.role not in ("admin", "employee"):
-        raise HTTPException(400, "Role must be 'admin' or 'employee'")
-    if body.global_role not in ("viewer", "contributor", "knowledge_manager", "admin"):
-        raise HTTPException(400, "Global role must be one of: viewer, contributor, knowledge_manager, admin")
+    """Save account, role and rights together."""
+    if body.role not in ROLES:
+        raise HTTPException(400, "Role must be one of: viewer, knowledge_manager, admin")
+    emp, another_admin = await _lock_employee(db, emp_id)
+    _keep_one_admin(emp, another_admin, stays_admin=body.role == ADMIN)
     emp.name = body.name
     emp.email = body.email
     emp.role = body.role
-    emp.global_role = body.global_role
     if body.password:
         emp.password_hash = hash_password(body.password)
-
-    # Reconcile department memberships against the incoming set.
-    new_dept_uuids = {uuid.UUID(d) for d in body.department_ids}
-    if new_dept_uuids:
-        existing = (await db.execute(
-            select(Department.id).where(Department.id.in_(new_dept_uuids))
-        )).scalars().all()
-        if len(existing) != len(new_dept_uuids):
-            raise HTTPException(400, "One or more departments not found")
-
-    current = (await db.execute(
-        select(EmployeeDepartment).where(EmployeeDepartment.employee_id == emp.id)
-    )).scalars().all()
-    current_set = {ed.department_id for ed in current}
-
-    for ed in current:
-        if ed.department_id not in new_dept_uuids:
-            await db.delete(ed)
-    for d_id in new_dept_uuids - current_set:
-        db.add(EmployeeDepartment(employee_id=emp.id, department_id=d_id))
-
+    if body.department_ids is not None:
+        await _save_departments(db, emp, body.department_ids)
     await log_audit(db, _user, "update", "employee", str(emp.id), reason=emp.email)
+    if body.grants is not None:
+        await _save_grants(db, _user, emp, body.grants)
     await db.flush()
     return {"id": str(emp.id), "name": emp.name}
 
@@ -322,13 +404,12 @@ async def update_employee(
 async def delete_employee(
     emp_id: str,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:employees:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     emp = await db.get(Employee, uuid.UUID(emp_id))
     if not emp:
         raise HTTPException(404, "Employee not found")
-    _require_admin_for_admin(_user, emp)
-    if emp.role == "admin":
+    if emp.role == ADMIN:
         raise HTTPException(400, "Cannot delete an admin account")
     await log_audit(db, _user, "delete", "employee", str(emp.id), reason=emp.email)
     await db.delete(emp)
@@ -344,13 +425,12 @@ async def add_employee_department(
     emp_id: str,
     body: DepartmentMembership,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:employees:manage"),
+    _user: Employee = Depends(require_admin),
 ):
-    """Add an employee to an additional department."""
+    """Add an employee to a department. Information only, it gives no access."""
     emp = await db.get(Employee, uuid.UUID(emp_id))
     if not emp:
         raise HTTPException(404, "Employee not found")
-    _require_admin_for_admin(_user, emp)
     dept = await db.get(Department, uuid.UUID(body.department_id))
     if not dept:
         raise HTTPException(404, "Department not found")
@@ -378,10 +458,9 @@ async def remove_employee_department(
     emp_id: str,
     dept_id: str,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:employees:manage"),
+    _user: Employee = Depends(require_admin),
 ):
-    """Remove an employee from a department."""
-    _require_admin_for_admin(_user, await db.get(Employee, uuid.UUID(emp_id)))
+    """Remove an employee from a department. The rights stay as they are."""
     ed = (await db.execute(
         select(EmployeeDepartment).where(
             EmployeeDepartment.employee_id == uuid.UUID(emp_id),
@@ -403,13 +482,11 @@ async def remove_employee_department(
 async def toggle_employee(
     emp_id: str,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:employees:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     """Activate or deactivate an employee."""
-    emp = await db.get(Employee, uuid.UUID(emp_id))
-    if not emp:
-        raise HTTPException(404, "Employee not found")
-    _require_admin_for_admin(_user, emp)
+    emp, another_admin = await _lock_employee(db, emp_id)
+    _keep_one_admin(emp, another_admin, stays_admin=not emp.is_active)
     emp.is_active = not emp.is_active
     await log_audit(db, _user, "update", "employee", str(emp.id), reason=f"toggle active={emp.is_active}")
     await db.flush()
@@ -424,13 +501,12 @@ async def toggle_employee(
 async def generate_mcp_token(
     emp_id: str,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:employees:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     """Generate (or regenerate) an MCP token for an employee."""
     emp = await db.get(Employee, uuid.UUID(emp_id))
     if not emp:
         raise HTTPException(404, "Employee not found")
-    _require_admin_for_admin(_user, emp)
 
     auth_svc = MCPAuthService(db)
     token = await auth_svc.generate_token(emp.id)
@@ -450,10 +526,9 @@ async def generate_mcp_token(
 async def revoke_mcp_token(
     emp_id: str,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:employees:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     """Revoke an employee's MCP token."""
-    _require_admin_for_admin(_user, await db.get(Employee, uuid.UUID(emp_id)))
     auth_svc = MCPAuthService(db)
     revoked = await auth_svc.revoke_token(uuid.UUID(emp_id))
     if not revoked:

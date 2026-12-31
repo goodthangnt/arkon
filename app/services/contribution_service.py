@@ -31,10 +31,12 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional, Protocol
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import (
     Employee,
+    Skill,
     SkillContribution,
     SkillContributionStatus,
     WikiDraftRound,
@@ -42,6 +44,15 @@ from app.database.models import (
     WikiPageDraft,
 )
 from app.services import notification_service
+from app.services.access import (
+    access_of,
+    contribution_departments,
+    covers_contribution,
+    covers_draft,
+    draft_target,
+    reviewers_of,
+    skill_reviewers_of,
+)
 from app.services.audit_service import log_audit
 from app.services.notification_service import NotificationType
 
@@ -88,6 +99,12 @@ async def _enqueue_ai_review(db, draft: WikiPageDraft) -> None:
         draft.ai_check_status = "skipped"
 
 
+async def _active(db: AsyncSession, ids) -> list[Employee]:
+    return list((await db.execute(
+        select(Employee).where(Employee.id.in_(set(ids)), Employee.is_active.is_(True))
+    )).scalars())
+
+
 class InvalidTransition(Exception):
     """Raised when an attempted state transition is not allowed."""
 
@@ -107,6 +124,8 @@ class ContributionAdapter(Protocol):
     def bump_revision_round(self, obj) -> None: ...
     def set_returned_note(self, obj, note: Optional[str]) -> None: ...
     async def reviewers(self, db: AsyncSession, obj) -> list[uuid.UUID]: ...
+    async def audience(self, db: AsyncSession, obj, ids) -> list[uuid.UUID]:
+        """Those of `ids` who may see the artifact now. Others get no notification."""
     # Notification type strings for the artifact type
     types: "_TypeBundle"
 
@@ -152,7 +171,8 @@ class WikiDraftAdapter:
     def display_name(self, obj: WikiPageDraft) -> str:
         page = obj.page
         if page is None:
-            return f"draft {obj.id}"
+            meta = obj.suggested_metadata or {}
+            return f"{meta['title']} ({meta['slug']})" if meta.get("slug") and meta.get("title") else f"draft {obj.id}"
         return f"{page.title} ({page.slug})"
 
     def revision_round(self, obj: WikiPageDraft) -> int:
@@ -165,12 +185,12 @@ class WikiDraftAdapter:
         obj.last_returned_note = note
 
     async def reviewers(self, db: AsyncSession, obj: WikiPageDraft) -> list[uuid.UUID]:
-        page: Optional[WikiPage] = obj.page
-        if page is None:
-            return await notification_service.get_global_reviewers(db)
-        return await notification_service.get_reviewers_for_scope(
-            db, page.scope_type or "global", page.scope_id,
-        )
+        page = await db.get(WikiPage, obj.page_id) if obj.page_id else None
+        return await reviewers_of(db, *draft_target(obj, page))
+
+    async def audience(self, db: AsyncSession, obj: WikiPageDraft, ids) -> list[uuid.UUID]:
+        page = await db.get(WikiPage, obj.page_id) if obj.page_id else None
+        return [e.id for e in await _active(db, ids) if covers_draft(access_of(e), obj, page)]
 
 
 # ---------------------------------------------------------------------------
@@ -209,9 +229,17 @@ class SkillContributionAdapter:
     def set_returned_note(self, obj: SkillContribution, note: Optional[str]) -> None:
         obj.last_returned_note = note
 
+    async def _skill(self, db: AsyncSession, obj: SkillContribution) -> Optional[Skill]:
+        """The skill with its departments as stored now; approving may just have made or changed them."""
+        return await db.get(Skill, obj.skill_id, populate_existing=True) if obj.skill_id else None
+
     async def reviewers(self, db: AsyncSession, obj: SkillContribution) -> list[uuid.UUID]:
-        # Skill reviewers = admins for now (skill approval is admin-only path).
-        return await notification_service.get_global_reviewers(db)
+        skill = await self._skill(db, obj)
+        return await skill_reviewers_of(db, contribution_departments(obj, skill))
+
+    async def audience(self, db: AsyncSession, obj: SkillContribution, ids) -> list[uuid.UUID]:
+        skill = await self._skill(db, obj)
+        return [e.id for e in await _active(db, ids) if covers_contribution(access_of(e), obj, skill)]
 
 
 # Singleton instances — adapters are stateless.
@@ -275,7 +303,7 @@ async def request_changes(
         reason=note.strip(),
     )
     author_id = adapter.author_id(obj)
-    if author_id:
+    if author_id and await adapter.audience(db, obj, [author_id]):
         await notification_service.notify(
             db, recipient_id=author_id,
             type=adapter.types.changes_requested,
@@ -428,30 +456,28 @@ async def notify_approved(
     their drafts will now flag as having a version conflict on next approve.
     """
     author_id = adapter.author_id(obj)
-    if not author_id:
-        return
     suffix = f" ({version_label})" if version_label else ""
-    await notification_service.notify(
-        db, recipient_id=author_id,
-        type=adapter.types.approved,
-        subject=f"Your contribution was approved: {adapter.display_name(obj)}{suffix}",
-        body=f"Approved by {reviewer.name or reviewer.email}",
-        target_type=adapter.artifact_type,
-        target_id=str(obj.id),
-        actor_id=reviewer.id,
-    )
+    if author_id and await adapter.audience(db, obj, [author_id]):
+        await notification_service.notify(
+            db, recipient_id=author_id,
+            type=adapter.types.approved,
+            subject=f"Your contribution was approved: {adapter.display_name(obj)}{suffix}",
+            body=f"Approved by {reviewer.name or reviewer.email}",
+            target_type=adapter.artifact_type,
+            target_id=str(obj.id),
+            actor_id=reviewer.id,
+        )
 
     # Cross-author awareness for wiki drafts only.
     if isinstance(obj, WikiPageDraft) and obj.page_id is not None:
-        from sqlalchemy import select as _select
-        sibling_rows = await db.execute(
-            _select(WikiPageDraft.author_id, WikiPageDraft.id)
+        sibling_rows = (await db.execute(
+            select(WikiPageDraft)
             .where(
                 WikiPageDraft.page_id == obj.page_id,
                 WikiPageDraft.status == "pending",
                 WikiPageDraft.id != obj.id,
             )
-        )
+        )).scalars().all()
         # Group by author so a user with 2 sibling drafts gets 1 notification.
         # Build one batched INSERT via notify_each instead of N round-trips.
         items: list[dict] = []
@@ -465,17 +491,20 @@ async def notify_approved(
             f"Page advanced while your draft was pending: "
             f"{adapter.display_name(obj)}{suffix}"
         )
-        for sibling_author_id, sibling_id in sibling_rows.all():
+        for sibling in sibling_rows:
+            sibling_author_id = sibling.author_id
             if not sibling_author_id or sibling_author_id == author_id:
                 continue
             if sibling_author_id in seen_authors:
                 continue
             seen_authors.add(sibling_author_id)
+            if not await adapter.audience(db, sibling, [sibling_author_id]):
+                continue
             items.append({
                 "recipient_id": sibling_author_id,
                 "subject": subject_text,
                 "body": body_text,
-                "target_id": str(sibling_id),
+                "target_id": str(sibling.id),
             })
         if items:
             await notification_service.notify_each(
@@ -495,7 +524,7 @@ async def notify_rejected(
 ) -> None:
     """Fire after a reject. Author gets the bad news with the reason."""
     author_id = adapter.author_id(obj)
-    if not author_id:
+    if not author_id or not await adapter.audience(db, obj, [author_id]):
         return
     await notification_service.notify(
         db, recipient_id=author_id,

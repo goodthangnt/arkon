@@ -20,6 +20,7 @@ from app.database.models import (
     SkillDepartment,
     SkillVersion,
 )
+from app.services.access import Access, contribution_departments, skill_clause
 from app.services.storage_service import storage_service
 from app.utils.text import slugify
 from app.worker import get_arq_pool
@@ -384,12 +385,12 @@ class SkillService:
     @staticmethod
     def _apply_skill_filters(
         stmt,
+        access: Access,
         q: Optional[str] = None,
         department_id: Optional[uuid.UUID] = None,
         scope_type: Optional[str] = None,
         scope_id: Optional[uuid.UUID] = None,
         ids: Optional[List[uuid.UUID]] = None,
-        allowed_department_ids: Optional[List[uuid.UUID]] = None
     ):
         """
         Applies shared filtering logic to a Skill SQLAlchemy statement.
@@ -397,23 +398,23 @@ class SkillService:
 
         Args:
             stmt: The SQLAlchemy select statement.
+            access (Access): Rights of the reader.
             q (str): Search query for name.
             department_id (UUID): Filter by specific department link.
             scope_type (str): Filter by scope type (global/department).
             scope_id (UUID): Filter by specific scope ID.
             ids (List[UUID]): Filter by a specific set of Skill IDs.
-            allowed_department_ids (List[UUID]): RBAC filter for accessible departments.
-            
+
         Returns:
             The modified statement.
         """
-        # 1. RBAC Filtering: Visible if Global (no depts) OR user's dept matches
-        if allowed_department_ids is not None:
-            rbac_filter = or_(
-                ~Skill.departments.any(),
-                Skill.departments.any(SkillDepartment.department_id.in_(allowed_department_ids))
-            )
-            stmt = stmt.where(rbac_filter)
+        # 1. Rights
+        stmt = stmt.where(skill_clause(access))
+        if not access.is_admin:
+            # Or the filter would tell that a visible skill is also in a hidden department
+            hidden = {department_id, scope_id} - access.departments("view") - {None}
+            if hidden:
+                stmt = stmt.where(sa.false())
 
         # 2. Status Filtering: Hide soft-deleted items
         stmt = stmt.where(Skill.status != "deleting")
@@ -440,6 +441,7 @@ class SkillService:
     @staticmethod
     async def list_skills(
         db: AsyncSession, 
+        access: Access,
         q: Optional[str], 
         department_id: Optional[uuid.UUID], 
         scope_type: Optional[str],
@@ -447,13 +449,13 @@ class SkillService:
         ids: Optional[List[uuid.UUID]], 
         cursor: Optional[str], 
         limit: int,
-        allowed_department_ids: Optional[List[uuid.UUID]] = None
     ) -> Tuple[List[Skill], int]:
         """
         Retrieves a paginated and filtered list of skills.
         
         Args:
             db (AsyncSession): Database session.
+            access (Access): Rights of the reader.
             q (str): Search keyword for name.
             department_id (UUID): Filter by a specific department.
             scope_type (str): Filter by scope type.
@@ -461,8 +463,7 @@ class SkillService:
             ids (List[UUID]): Specific skill IDs to fetch.
             cursor (str): Slug of the last seen item for stable pagination.
             limit (int): Max items to return.
-            allowed_department_ids (List[UUID]): RBAC filter based on user access.
-            
+
         Returns:
             Tuple[List[Skill], int]: A list of Skill objects and the total count.
         """
@@ -473,7 +474,7 @@ class SkillService:
 
         # Handle cursor-based pagination
         if cursor:
-            ref_skill_res = await db.execute(select(Skill).where(Skill.slug == cursor))
+            ref_skill_res = await db.execute(select(Skill).where(Skill.slug == cursor, skill_clause(access)))
             ref_skill = ref_skill_res.scalars().first()
             if ref_skill:
                 stmt = stmt.where(or_(
@@ -483,13 +484,13 @@ class SkillService:
 
         # Apply common filters to the data query
         stmt = SkillService._apply_skill_filters(
-            stmt, q, department_id, scope_type, scope_id, ids, allowed_department_ids
+            stmt, access, q, department_id, scope_type, scope_id, ids
         )
 
         # Build and apply filters to the count query
         count_stmt = select(func.count(func.distinct(Skill.id))).select_from(Skill)
         count_stmt = SkillService._apply_skill_filters(
-            count_stmt, q, department_id, scope_type, scope_id, ids, allowed_department_ids
+            count_stmt, access, q, department_id, scope_type, scope_id, ids
         )
 
         # Execute count query
@@ -504,7 +505,9 @@ class SkillService:
 
 
     @staticmethod
-    async def get_skill(db: AsyncSession, slug: str, version_number: Optional[int] = None) -> Skill:
+    async def get_skill(
+        db: AsyncSession, slug: str, version_number: Optional[int] = None, access: Optional[Access] = None,
+    ) -> Skill:
         """
         Retrieves a single skill by either its UUID or unique slug.
         Automatically eager-loads associated departments.
@@ -513,7 +516,8 @@ class SkillService:
             db (AsyncSession): Database session.
             slug (str): The skill's identifier (UUID string or slug).
             version_number (int, optional): If provided, validates that the specific version exists.
-            
+            access (Access, optional): Rights of the reader. A hidden skill is "not found".
+
         Returns:
             Skill: The Skill ORM object.
             
@@ -528,6 +532,8 @@ class SkillService:
             except ValueError:
                 stmt = select(Skill).where(Skill.slug == slug)
             
+            if access is not None:
+                stmt = stmt.where(skill_clause(access))
             # Eager load departments to avoid N+1 issues
             stmt = stmt.options(selectinload(Skill.departments).selectinload(SkillDepartment.department))
             res = await db.execute(stmt)
@@ -553,18 +559,17 @@ class SkillService:
             raise HTTPException(status_code=500, detail="Internal server error while fetching skill")
 
     @staticmethod
-    async def list_versions(db: AsyncSession, slug: str) -> List[SkillVersion]:
+    async def list_versions(db: AsyncSession, skill: Skill) -> List[SkillVersion]:
         """
         Retrieves the full version history for a given skill.
         
         Args:
             db (AsyncSession): Database session.
-            slug (str): Skill identifier (UUID or slug).
-            
+            skill (Skill): The skill.
+
         Returns:
             List[SkillVersion]: List of versions ordered by version number descending.
         """
-        skill = await SkillService.get_skill(db, slug)
         stmt = select(SkillVersion).where(SkillVersion.skill_id == skill.id).order_by(SkillVersion.version_number.desc())
         res = await db.execute(stmt)
         return list(res.scalars().all())
@@ -688,8 +693,9 @@ class SkillService:
                 await db.execute(sa.delete(SkillDepartment).where(SkillDepartment.skill_id == skill.id))
 
         await db.commit()
-        await db.refresh(skill)
-        return skill
+        skill_id = str(skill.id)
+        db.expire(skill)  # its departments were replaced
+        return await SkillService.get_skill(db, skill_id)
 
     @staticmethod
     async def create_contribution(
@@ -800,10 +806,10 @@ class SkillService:
         db: AsyncSession, 
         contribution_id: uuid.UUID, 
         admin_id: uuid.UUID,
-        final_scope_type: Optional[str] = None,
-        final_scope_ids: Optional[List[uuid.UUID]] = None
+        final_department_ids: Optional[set[uuid.UUID]] = None,
     ):
-        from sqlalchemy.orm import selectinload
+        """`final_department_ids` is what a reviewer chose. Without it an existing skill keeps
+        its departments and a new one gets the proposed ones; an empty set means global."""
         stmt = select(SkillContribution).where(SkillContribution.id == contribution_id).options(selectinload(SkillContribution.skill))
         res = await db.execute(stmt)
         contribution = res.scalars().first()
@@ -826,53 +832,30 @@ class SkillService:
                 await db.commit()
                 raise HTTPException(400, "This contribution is identical to an existing version of the skill.")
 
-        # 2. Determine final scope and departments
-        # Use provided final values, otherwise fallback to contribution values
-        scope_type = final_scope_type or contribution.scope_type
-        scope_ids = final_scope_ids if final_scope_ids is not None else contribution.scope_ids
-
-        # 3. Update or Create Skill
+        # 2. Update or create the skill
         skill = contribution.skill
-        
+        departments = final_department_ids
         if not skill:
-            # Create new skill
+            if departments is None:
+                departments = contribution_departments(contribution, None)
             skill = Skill(
                 name=contribution.title,
                 slug=slugify(contribution.title),
                 current_version=0,
                 status="processing",
-                scope_type=scope_type,
                 version_hash=contribution_hash
             )
             db.add(skill)
             await db.flush()
-        else:
-            # Update existing skill metadata if overridden
-            if final_scope_type:
-                skill.scope_type = final_scope_type
-        
-        # 4. Sync Departments
-        # Clear existing and add new if scope is department
-        if scope_type == "department" and scope_ids:
-            from sqlalchemy import delete
 
-            from app.database.models import SkillDepartment
-            # Remove old links (if updating)
-            await db.execute(delete(SkillDepartment).where(SkillDepartment.skill_id == skill.id))
-            # Add new links
-            for d_id in scope_ids:
+        # 3. Departments, only when they were chosen or the skill is new
+        if departments is not None:
+            await db.execute(sa.delete(SkillDepartment).where(SkillDepartment.skill_id == skill.id))
+            for d_id in departments:
                 db.add(SkillDepartment(skill_id=skill.id, department_id=d_id))
-            
-            # Legacy support: set primary scope_id
-            if len(scope_ids) > 0:
-                skill.scope_id = scope_ids[0]
-        elif scope_type == "global":
-            from sqlalchemy import delete
+            skill.scope_type = "department" if departments else "global"
+            skill.scope_id = min(departments) if departments else None
 
-            from app.database.models import SkillDepartment
-            await db.execute(delete(SkillDepartment).where(SkillDepartment.skill_id == skill.id))
-            skill.scope_id = None
-        
         # 5. Create New Version
         new_v = skill.current_version + 1
         v_path = f"skills/{skill.id}/versions/{new_v}/"
@@ -921,7 +904,8 @@ class SkillService:
         file: Any, 
         user: Employee,
         skill_id: Optional[uuid.UUID] = None,
-        base_version: Optional[int] = None
+        base_version: Optional[int] = None,
+        department_ids: Optional[set[uuid.UUID]] = None,
     ) -> SkillContribution:
         """
         Initializes a skill contribution by extracting an uploaded ZIP file.
@@ -934,7 +918,8 @@ class SkillService:
             user (Employee): The contributor.
             skill_id (UUID, optional): Targeted skill if this is an update contribution.
             base_version (int, optional): The version number this contribution intends to update.
-            
+            department_ids (set, optional): Departments of a new skill.
+
         Returns:
             SkillContribution: The initialized contribution record in DRAFT status.
         """
@@ -959,6 +944,8 @@ class SkillService:
             base_version=base_version,
             status=SkillContributionStatus.PENDING.value,
             title=f"Upload: {zip_name}",
+            scope_type="department" if department_ids else "global",
+            scope_ids=[str(d) for d in sorted(department_ids)] if department_ids else None,
         )
         db.add(contribution)
         await db.flush()

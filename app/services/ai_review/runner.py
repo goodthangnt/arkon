@@ -2,9 +2,9 @@
 AI pre-review runner — orchestrates L1-L4 checks and produces a single JSON
 verdict written to wiki_page_drafts.ai_check_results.
 
-JSON shape (version 1):
+JSON shape:
 {
-  "version": 1,
+  "version": 2,
   "summary": {"pass": int, "warn": int, "fail": int, "skipped": int},
   "checks": [
     {
@@ -27,14 +27,21 @@ status only annotates the draft so the human reviewer sees the flag.
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Optional
 
 from loguru import logger
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.connection_check import is_provider_error, safe_error
-from app.database.models import WikiPage, WikiPageDraft
-from app.services.ai_review import regex_checks, structural_checks
+from app.database.models import WikiPage, WikiPageDraft, WikiPageRevision
+from app.services import wiki_service
+from app.services.access import UNTYPED, draft_target, types_within
+from app.services.wiki_links import PREFIX
+
+# Results without this version were made by comparing with pages of every type.
+# They may name pages that a reviewer has no right for.
+RESULT_VERSION = 2
 
 
 @dataclass
@@ -74,33 +81,33 @@ def _summarise(checks: list[dict]) -> dict:
 
 def _build(checks: list[dict]) -> AiReviewResults:
     return {
-        "version": 1,
+        "version": RESULT_VERSION,
         "summary": _summarise(checks),
         "checks": checks,
     }
 
 
-# ---------------------------------------------------------------------------
-# Sync entrypoint — called from request handlers right after the draft is
-# persisted. Runs L1 + L2 only; cheap and DB-light.
-# ---------------------------------------------------------------------------
+async def _for_review(db: AsyncSession, draft: WikiPageDraft, page: Optional[WikiPage], condition) -> tuple[str, set[str]]:
+    """The draft text to check, and the linked slugs that exist.
 
-async def run_sync_checks(
-    db: AsyncSession,
-    content_md: str,
-    self_slug: Optional[str] = None,
-    self_page_id: Optional[uuid.UUID] = None,
-    scope_type: str = "global",
-    scope_id: Optional[uuid.UUID] = None,
-) -> AiReviewResults:
-    _ = self_page_id  # currently unused at L1/L2, reserved for future checks
-    checks: list[dict] = []
-    checks.extend(regex_checks.run(content_md))
-    checks.extend(await structural_checks.run(
-        db, content_md, self_slug=self_slug,
-        scope_type=scope_type, scope_id=scope_id,
-    ))
-    return _build(checks)
+    Links that were on the page already and lead to a page of another knowledge
+    type are replaced by a marker. The results are shown to people who may not
+    know about that page.
+    """
+    targets = wiki_service.extract_wikilinks(draft.content_md)
+    existing = set((await db.execute(
+        select(WikiPage.slug).where(WikiPage.slug.in_(targets), condition)
+    )).scalars())
+    if page is None:
+        return draft.content_md, existing
+    stored = (await db.execute(
+        select(WikiPageRevision.content_md).where(WikiPageRevision.page_id == page.id)
+    )).scalars().all()
+    known = {slug for text in [page.content_md, *stored] for slug in wiki_service.extract_wikilinks(text or "")}
+    text = wiki_service.WIKILINK_RE.sub(
+        lambda m: f"[[{PREFIX}link]]" if m[1].strip() in known - existing else m[0], draft.content_md,
+    )
+    return text, existing
 
 
 # ---------------------------------------------------------------------------
@@ -120,7 +127,12 @@ async def run_async_checks(draft_id: str, expected_round: Optional[int] = None) 
     our stale verdict — a newer job is already queued for the new content.
     """
     from app.database import async_session_factory
-    from app.services.ai_review import llm_checks, regex_checks, semantic_checks, structural_checks
+    from app.services.ai_review import (
+        llm_checks,
+        regex_checks,
+        semantic_checks,
+        structural_checks,
+    )
 
     try:
         did = uuid.UUID(draft_id)
@@ -144,10 +156,13 @@ async def run_async_checks(draft_id: str, expected_round: Optional[int] = None) 
 
         page = await db.get(WikiPage, draft.page_id) if draft.page_id else None
         self_slug = page.slug if page else (draft.suggested_metadata or {}).get("slug")
-        scope_type = page.scope_type if page else (
-            (draft.suggested_metadata or {}).get("scope_type") or "global"
+        scope_type, scope_id, types = draft_target(draft, page)
+        condition = and_(
+            WikiPage.scope_type == scope_type,
+            WikiPage.scope_id.is_not_distinct_from(scope_id),
+            types_within(types or [UNTYPED]),
         )
-        scope_id = page.scope_id if page else None
+        content_md, existing = await _for_review(db, draft, page, condition)
         title = page.title if page else (draft.suggested_metadata or {}).get("title", "")
         page_type = page.page_type if page else (
             (draft.suggested_metadata or {}).get("page_type") or "concept"
@@ -157,11 +172,8 @@ async def run_async_checks(draft_id: str, expected_round: Optional[int] = None) 
         # L1 + L2 — cheap, always succeed. Run them first so even if L3/L4
         # crashes the draft still has regex/structural verdicts attached.
         try:
-            new_checks.extend(regex_checks.run(draft.content_md))
-            new_checks.extend(await structural_checks.run(
-                db, draft.content_md, self_slug=self_slug,
-                scope_type=scope_type, scope_id=scope_id,
-            ))
+            new_checks.extend(regex_checks.run(content_md))
+            new_checks.extend(structural_checks.run(content_md, self_slug, existing))
         except Exception as e:
             logger.opt(exception=not is_provider_error(e)).error(f"ai_pre_review_draft: L1/L2 failure: {safe_error(e)}")
             new_checks.append({
@@ -175,13 +187,13 @@ async def run_async_checks(draft_id: str, expected_round: Optional[int] = None) 
 
         try:
             new_checks.extend(await semantic_checks.run(
-                db, content_md=draft.content_md,
+                db, content_md=content_md,
                 self_page_id=draft.page_id,
-                scope_type=scope_type, scope_id=scope_id,
+                condition=condition,
                 draft_kind=draft.draft_kind or "edit",
             ))
             new_checks.extend(await llm_checks.run(
-                db, content_md=draft.content_md, title=title, page_type=page_type,
+                db, content_md=content_md, title=title, page_type=page_type,
             ))
         except Exception as e:
             logger.opt(exception=not is_provider_error(e)).error(f"ai_pre_review_draft: unexpected failure: {safe_error(e)}")
@@ -229,19 +241,3 @@ async def run_async_checks(draft_id: str, expected_round: Optional[int] = None) 
             f"ai_pre_review_draft: draft={did} → {draft.ai_check_status} "
             f"({summary['pass']} pass / {summary['warn']} warn / {summary['fail']} fail)"
         )
-
-
-# ---------------------------------------------------------------------------
-# Helper used when we already have sync results and want to merge in async.
-# ---------------------------------------------------------------------------
-
-def merge_results(base: Optional[dict], extra_checks: list[dict]) -> AiReviewResults:
-    """Combine a previously-stored verdict with new checks, replacing matching ids."""
-    existing = (base or {}).get("checks", [])
-    merged: list[dict[str, Any]] = list(existing)
-    existing_ids = {c.get("id") for c in merged}
-    for c in extra_checks:
-        if c.get("id") in existing_ids:
-            merged = [m for m in merged if m.get("id") != c.get("id")]
-        merged.append(c)
-    return _build(merged)

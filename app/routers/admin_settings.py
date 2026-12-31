@@ -14,7 +14,7 @@ from app.database import get_db
 from app.database.models import Department, Employee, Source
 from app.database.repository import Repository
 from app.services.audit_service import log_audit
-from app.services.auth_service import get_current_user, require_permission
+from app.services.auth_service import require_admin
 
 router = APIRouter()
 
@@ -32,7 +32,7 @@ class DashboardStats(BaseModel):
 @router.get("/dashboard/stats", response_model=DashboardStats)
 async def dashboard_stats(
     db: AsyncSession = Depends(get_db),
-    _user: Employee = Depends(get_current_user),
+    _user: Employee = Depends(require_admin),
 ):
     repo = Repository(db)
     return DashboardStats(
@@ -79,7 +79,7 @@ def _needs_test(key: str) -> bool:
 @router.get("/settings")
 async def get_settings(
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:read"),
+    _user: Employee = Depends(require_admin),
 ):
     """Get current app settings (masked sensitive values for UI)."""
     from app.services.config_service import ConfigService
@@ -93,7 +93,7 @@ async def get_settings(
 async def update_settings(
     body: SettingsUpdate,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     """Update config values in database."""
     from app.services.config_service import ConfigService
@@ -128,7 +128,7 @@ def _to_result(result: CheckResult) -> TestConnectionResult:
 @router.post("/settings/test-providers", response_model=dict[str, TestConnectionResult])
 async def test_all_providers(
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     """Test all configured AI providers (embedding, LLM, vision)."""
     results = await ProviderRegistry(db).test_all()
@@ -138,7 +138,7 @@ async def test_all_providers(
 @router.post("/settings/test-embedding", response_model=TestConnectionResult)
 async def test_embedding(
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     """Test the configured embedding provider."""
     return _to_result(await ProviderRegistry(db).test("embedding"))
@@ -147,7 +147,7 @@ async def test_embedding(
 @router.post("/settings/test-llm", response_model=TestConnectionResult)
 async def test_llm(
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     """Test the configured LLM provider."""
     return _to_result(await ProviderRegistry(db).test("llm"))
@@ -156,7 +156,7 @@ async def test_llm(
 @router.post("/settings/test-vision", response_model=TestConnectionResult)
 async def test_vision(
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     """Test the configured vision provider."""
     return _to_result(await ProviderRegistry(db).test("vision"))
@@ -167,7 +167,7 @@ async def test_vision(
 # ---------------------------------------------------------------------------
 
 @router.get("/settings/providers")
-async def list_providers(_user: Employee = Depends(get_current_user)):
+async def list_providers(_user: Employee = Depends(require_admin)):
     """
     Catalog-derived listing of supported providers per capability. Each model
     entry includes spec_id, label, cost, and capability metadata so the UI can

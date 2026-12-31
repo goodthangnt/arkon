@@ -19,7 +19,7 @@ from dataclasses import replace
 from typing import Optional
 
 from loguru import logger
-from sqlalchemy import ARRAY, Text, cast, func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import quota
@@ -28,13 +28,16 @@ from app.ai.mrp.mapper import run_map_phase
 from app.ai.mrp.reducer import run_reduce_phase
 from app.ai.mrp.verifier import run_verify_phase
 from app.ai.mrp.writer import PageWriteResult, run_refine_phase
+from app.services.wiki_service import lock_pages
 from app.utils.job_priority import queue_time
 from app.utils.progress import ProgressTracker
 
 MAX_MERGE_CONCURRENCY = 4   # merges of one document at a time
 MERGE_ROUNDS = 5            # after that, merge with the pages locked
 
-PageKey = tuple[str, str, Optional[uuid.UUID]]  # slug, scope type, scope id
+MAX_SLUG = 300              # length of the column
+
+PageKey = tuple[str, str, Optional[uuid.UUID]]  # slug in the plan, scope type, scope id
 
 
 async def _resolve_wiki_scopes(session: AsyncSession, source) -> list[tuple[str, Optional[uuid.UUID]]]:
@@ -73,8 +76,8 @@ async def _resolve_wiki_scopes(session: AsyncSession, source) -> list[tuple[str,
 # Phase 5 — COMMIT
 # ---------------------------------------------------------------------------
 
-async def _read_pages(session: AsyncSession, keys: list[PageKey], refresh: bool = False) -> dict[PageKey, tuple]:
-    """Return {key: (content_md, source_ids)} of the pages that exist.
+async def _read_pages(session: AsyncSession, slugs: set[str], scopes: list, refresh: bool = False) -> dict:
+    """Return {(slug, scope type, scope id): page} of the pages that exist.
 
     With `refresh`, also bring the pages that this session loaded earlier up to
     date, together with the index and the log of each scope.
@@ -82,36 +85,64 @@ async def _read_pages(session: AsyncSession, keys: list[PageKey], refresh: bool 
     from app.database.models import WikiPage
     from app.services import wiki_service
 
-    wanted = {(st, str(sid) if sid else None) for _, st, sid in keys}
-    slugs = {slug for slug, _, _ in keys}
-    if refresh:
-        reserved = (wiki_service.INDEX_SLUG, wiki_service.LOG_SLUG)
-        await session.execute(
-            select(WikiPage).where(WikiPage.slug.in_([*slugs, *reserved])).execution_options(populate_existing=True)
-        )
-    rows = (await session.execute(
-        select(WikiPage.slug, WikiPage.scope_type, WikiPage.scope_id, WikiPage.content_md, WikiPage.source_ids)
-        .where(WikiPage.slug.in_(slugs))
-    )).all()
+    reserved = (wiki_service.INDEX_SLUG, wiki_service.LOG_SLUG) if refresh else ()
+    pages = (await session.execute(
+        select(WikiPage)
+        .where(WikiPage.slug.in_([*slugs, *reserved]))
+        .execution_options(populate_existing=True)
+    )).scalars().all()
+    wanted = set(scopes)
     return {
-        (slug, st, sid): (content, source_ids)
-        for slug, st, sid, content, source_ids in rows
-        if (st, str(sid) if sid else None) in wanted
+        (p.slug, p.scope_type, p.scope_id): p for p in pages
+        if (p.scope_type, p.scope_id) in wanted and p.slug in slugs
     }
 
 
-async def _lock_pages(session: AsyncSession, keys: list[PageKey]) -> None:
-    """Lock pages, and the index of their scopes, until the transaction ends.
+def _slug_choices(slug: str, type_slug: Optional[str]) -> list[str]:
+    """The slug itself, then the same slug with the knowledge type of the document."""
+    suffix = f"--{type_slug or 'untyped'}"
+    base = slug[:MAX_SLUG - len(suffix) - 3] + suffix
+    return [slug, base, *(f"{base}-{n}" for n in range(2, 10))]
 
-    All documents take these locks in the same order, so that two of them can
-    never wait for each other.
+
+def _choose_slugs(drafts, scope, pages: dict, type_slug: Optional[str]) -> dict[str, str]:
+    """{slug in the plan: slug to write} for one scope.
+
+    A document is never merged into a page of another knowledge type: readers of
+    that page would lose it, and readers of the new type would get text they have
+    no right for. It gets a page of its own with the type in the name.
     """
-    names = {f"{slug}:{st}:{sid}" for slug, st, sid in keys} | {f"_index:{st}:{sid}" for _, st, sid in keys}
-    ids = (await session.execute(
-        select(func.hashtext(func.unnest(cast(sorted(names), ARRAY(Text)))))
-    )).scalars().all()
-    for lock_id in sorted(set(ids)):
-        await session.execute(select(func.pg_advisory_xact_lock(lock_id)))
+    from app.services import wiki_service
+
+    chosen: dict[str, str] = {}
+    for slug in drafts:
+        free = None
+        for choice in _slug_choices(slug, type_slug):
+            if choice in chosen.values():
+                continue
+            page = pages.get((choice, *scope))
+            if page is None:
+                free = free or choice
+            elif wiki_service.fits(page.knowledge_type_slugs, type_slug):
+                chosen[slug] = choice
+                break
+        else:
+            if free is None:
+                raise ValueError(f"No free name is left for the wiki page '{slug}'")
+            chosen[slug] = free
+    return chosen
+
+
+def _follow_renames(text: str, chosen: dict[str, str]) -> str:
+    """Point the links between pages of one document to the names that were chosen."""
+    from app.services.wiki_service import WIKILINK_RE
+
+    def replace_link(match):
+        slug = match[1].strip()
+        new = chosen.get(slug, slug)
+        return match[0] if new == slug else match[0].replace(match[1], new, 1)
+
+    return WIKILINK_RE.sub(replace_link, text)
 
 
 async def run_commit_phase(
@@ -159,39 +190,46 @@ async def run_commit_phase(
             pr = replace(pr, content_md=keep_both(drafts[pr.slug].content_md, pr.content_md))
         drafts[pr.slug] = pr
     keys: list[PageKey] = [(slug, st, sid) for st, sid in wiki_scopes for slug in drafts]
+    choices = {choice for slug in drafts for choice in _slug_choices(slug, kt_slug)}
 
     await tracker.update(95, f"Committing {len(drafts)} pages to wiki ({len(wiki_scopes)} scope(s))...")
 
-    # {key: (existing content that was merged, final content, embedding)}
+    # {key: (what the page was made from, final content, embedding)}
     prepared: dict[PageKey, tuple] = {}
     semaphore = asyncio.Semaphore(MAX_MERGE_CONCURRENCY)
 
-    async def _prepare(key: PageKey, current: Optional[tuple]) -> None:
+    def _basis(key: PageKey, pages: dict, chosen: dict) -> tuple:
+        """Slug to write, existing text, its documents, and the draft with its final links."""
+        slug = chosen[key[1:]][key[0]]
+        page = pages.get((slug, *key[1:]))
+        draft = _follow_renames(drafts[key[0]].content_md, chosen[key[1:]])
+        return slug, page.content_md if page else None, tuple(page.source_ids or ()) if page else (), draft
+
+    async def _prepare(key: PageKey, basis: tuple) -> None:
         pr = drafts[key[0]]
-        existing, source_ids = current or (None, None)
-        final = pr.content_md
+        slug, existing, source_ids, final = basis
         vector = None
         async with semaphore:
             # Also when this source is compiled again: other sources may have
             # added to the page in the meantime.
             if existing and len(existing.strip()) > 100 and has_content_of_others(source_ids, source.id):
-                final = await merge_page_content(merge_llm, existing, final, pr.slug)
+                final = await merge_page_content(merge_llm, existing, final, slug)
             if embedding_provider is not None and embedding_spec is not None:
                 try:
                     vector = await embedding_provider.embed(embedding_input_text(pr.title, pr.summary, final))
                 except quota.QuotaExhausted:
                     raise
                 except Exception as exc:
-                    logger.warning(f"MRP COMMIT embed failed for '{pr.slug}' scope={key[1]}: {safe_error(exc)}")
-        prepared[key] = (existing, final, vector)
+                    logger.warning(f"MRP COMMIT embed failed for '{slug}' scope={key[1]}: {safe_error(exc)}")
+        prepared[key] = (basis, final, vector)
 
     for attempt in range(MERGE_ROUNDS + 1):
-        await _lock_pages(session, keys)
-        current = await _read_pages(session, keys)
-        changed = [
-            k for k in keys
-            if k not in prepared or prepared[k][0] != (current[k][0] if k in current else None)
-        ]
+        # The lock includes the index of each scope, so the choice of names holds as well
+        await lock_pages(session, keys)
+        pages = await _read_pages(session, choices, wiki_scopes)
+        chosen = {scope: _choose_slugs(drafts, scope, pages, kt_slug) for scope in wiki_scopes}
+        current = {k: _basis(k, pages, chosen) for k in keys}
+        changed = [k for k in keys if k not in prepared or prepared[k][0] != current[k]]
         if not changed:
             break
         if attempt < MERGE_ROUNDS:
@@ -199,34 +237,33 @@ async def run_commit_phase(
             if attempt:
                 logger.info(f"MRP COMMIT: {len(changed)} pages changed meanwhile, merging again for source={source.id}")
         # In the last round the locks stay, so that the pages cannot change again
-        await asyncio.gather(*[_prepare(k, current.get(k)) for k in changed])
+        await asyncio.gather(*[_prepare(k, current[k]) for k in changed])
 
-    await _read_pages(session, keys, refresh=True)
+    pages = await _read_pages(session, choices, wiki_scopes, refresh=True)
 
     for scope_type, scope_id in wiki_scopes:
         pages_created = 0
         pages_updated = 0
 
         for pr in drafts.values():
-            existing, content, vector = prepared[(pr.slug, scope_type, scope_id)]
-            page = None
-            if existing is not None:
-                page = await wiki_service.apply_update(
+            (slug, *_), content, vector = prepared[(pr.slug, scope_type, scope_id)]
+            page = pages.get((slug, scope_type, scope_id))
+            if page is not None:
+                await wiki_service.apply_update(
                     session,
-                    slug=pr.slug,
+                    page,
                     new_content_md=content,
                     summary=pr.summary,
                     title=pr.title,
-                    add_knowledge_type_slug=kt_slug,
-                    add_source_id=source.id,
-                    scope_type=scope_type,
-                    scope_id=scope_id,
+                    type_slug=kt_slug,
+                    source_id=source.id,
                     status=getattr(pr, "status", None),
                 )
-            if page is None:
+                pages_updated += 1
+            else:
                 page = await wiki_service.apply_create(
                     session,
-                    slug=pr.slug,
+                    slug=slug,
                     title=pr.title,
                     page_type=pr.page_type,
                     content_md=content,
@@ -238,8 +275,6 @@ async def run_commit_phase(
                     status=getattr(pr, "status", "seed"),
                 )
                 pages_created += 1
-            else:
-                pages_updated += 1
 
             await session.flush()
             if vector is not None:

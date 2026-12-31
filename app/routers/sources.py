@@ -1,9 +1,6 @@
 """Sources router — CRUD + upload + arq ingestion pipeline (compiles into wiki).
 
-Permission model v2:
-  - doc:read:own_dept → only own department + global docs
-  - doc:read:all → all docs
-  - Upload creates source_departments M2M entries
+Who may see or change a document is decided in app/services/access.py.
 """
 
 import asyncio
@@ -15,7 +12,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from loguru import logger
 from pydantic import BaseModel
 from sqlalchemy import delete as sql_delete
-from sqlalchemy import exists, func, or_, select, update
+from sqlalchemy import exists, false, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -32,19 +29,22 @@ from app.database.models import (
     WikiPage,
 )
 from app.database.repository import Repository
+from app.services.access import (
+    Access,
+    access_of,
+    document_clause,
+    document_departments,
+    page_clause,
+    require_document,
+)
 from app.services.audit_service import log_audit
-from app.services.auth_service import (
-    get_current_user,
-    require_permission,
-)
-from app.services.permission_engine import (
-    _get_user_permissions,
-    can_access_document,
-    get_scope_level,
-)
+from app.services.auth_service import get_current_user, require_manager
 from app.utils.job_priority import queue_time
 
 router = APIRouter()
+
+# A link works without a login, also after the right was taken away
+DOWNLOAD_LINK_HOURS = 1
 
 _arq_pool: Optional[ArqRedis] = None
 
@@ -86,6 +86,7 @@ class SourceResponse(BaseModel):
     scope_type: str = "global"
     scope_id: Optional[uuid.UUID] = None
     preserve_verbatim: bool = False
+    can_edit: bool = False
     created_at: str
     updated_at: str
 
@@ -110,13 +111,15 @@ class SourceUpdate(BaseModel):
     title: Optional[str] = None
     knowledge_type_id: Optional[uuid.UUID] = None
     department_ids: Optional[list[uuid.UUID]] = None
-    scope_type: Optional[str] = None
-    scope_id: Optional[uuid.UUID] = None
+    # Moving a document leaves its text in pages that it shares with other documents
+    accept_shared_pages: bool = False
 
 
-async def _wiki_page_count(session: AsyncSession, source_id: uuid.UUID) -> int:
-    """How many wiki pages reference this source in their source_ids array."""
-    stmt = select(func.count()).select_from(WikiPage).where(WikiPage.source_ids.any(source_id))  # type: ignore[arg-type]
+async def _wiki_page_count(session: AsyncSession, access: Access, source_id: uuid.UUID) -> int:
+    """How many wiki pages that the reader may see were made from this source."""
+    stmt = select(func.count()).select_from(WikiPage).where(
+        WikiPage.source_ids.any(source_id), page_clause(access, "view"),  # type: ignore[arg-type]
+    )
     return (await session.execute(stmt)).scalar_one()
 
 
@@ -127,15 +130,14 @@ async def _image_count(session: AsyncSession, source_id: uuid.UUID) -> int:
     return (await session.execute(stmt)).scalar_one()
 
 
-def _to_response(source: Source, wiki_page_count: int = 0, image_count: int = 0) -> SourceResponse:
-    # Extract departments from M2M relationship
-    dept_ids = []
-    dept_names = []
-    if hasattr(source, 'departments') and source.departments:
-        for sd in source.departments:
-            dept_ids.append(str(sd.department_id))
-            if hasattr(sd, 'department') and sd.department:
-                dept_names.append(sd.department.name)
+def _to_response(
+    source: Source, access: Access, wiki_page_count: int = 0, image_count: int = 0,
+) -> SourceResponse:
+    # A document can also be in departments that the reader may not know about
+    shown = [
+        sd for sd in source.departments
+        if access.is_admin or sd.department_id in access.departments("view")
+    ]
 
     return SourceResponse(
         id=source.id,
@@ -157,34 +159,19 @@ def _to_response(source: Source, wiki_page_count: int = 0, image_count: int = 0)
         knowledge_type_id=source.knowledge_type_id,
         knowledge_type_name=source.knowledge_type.name if source.knowledge_type else None,
         knowledge_type_color=source.knowledge_type.color if source.knowledge_type else None,
-        department_ids=dept_ids,
-        department_names=dept_names,
+        department_ids=[str(sd.department_id) for sd in shown],
+        department_names=[sd.department.name for sd in shown],
         contributed_by_employee_id=source.contributed_by_employee_id,
         contributed_by_name=source.contributor.name if source.contributor else None,
         scope_type=source.scope_type or "global",
         scope_id=source.scope_id,
         preserve_verbatim=bool(source.preserve_verbatim),
+        can_edit=access.covers_document(
+            "upload", [sd.department_id for sd in source.departments], source.knowledge_type_id,
+        ),
         created_at=source.created_at.isoformat(),
         updated_at=source.updated_at.isoformat(),
     )
-
-
-def _require_own_departments(user: Employee, department_ids: list[uuid.UUID]) -> None:
-    """Users without doc:create:all may only assign their own departments."""
-    if user.role == "admin" or "doc:create:all" in _get_user_permissions(user):
-        return
-    if not set(department_ids) <= set(user.department_ids):
-        raise HTTPException(403, "You can only assign documents to your own departments")
-
-
-async def _require_readable(db: AsyncSession, user: Employee, source_id: uuid.UUID) -> Source:
-    """Load a source the user may read, or answer 404/403."""
-    source = await db.get(Source, source_id)
-    if not source:
-        raise HTTPException(status_code=404, detail="Source not found")
-    if not await can_access_document(db, user, source, "read"):
-        raise HTTPException(403, "Access denied")
-    return source
 
 
 def _source_load_options():
@@ -216,6 +203,18 @@ async def _require_references(
             raise HTTPException(400, _MISSING_REFERENCE)
 
 
+async def _require_target(
+    db: AsyncSession, user: Employee, department_ids: list[uuid.UUID], knowledge_type_id: Optional[uuid.UUID],
+) -> None:
+    """The user may put a document in these departments with this type.
+
+    The right is checked first, so an unknown and a forbidden department look the same.
+    """
+    if not access_of(user).covers_target(department_ids, knowledge_type_id):
+        raise HTTPException(403, "You may not upload documents of this knowledge type to this department")
+    await _require_references(db, knowledge_type_id, department_ids)
+
+
 @router.get("/sources")
 async def list_sources(
     knowledge_type_id: Optional[uuid.UUID] = Query(None),
@@ -227,44 +226,11 @@ async def list_sources(
     db: AsyncSession = Depends(get_db),
     user: Employee = Depends(get_current_user),
 ):
-    """List sources with scoped filtering based on user permissions."""
-    # Check user has at least some doc:read permission
-    perms = _get_user_permissions(user)
-    if user.role != "admin" and not any(p.startswith("doc:read:") for p in perms):
-        raise HTTPException(403, "Permission required: doc:read")
-
-    base = select(Source).options(*_source_load_options())
-    count_base = select(func.count(Source.id))
-
-    # --- Scope filtering ---
-    scope_level = "all" if user.role == "admin" else get_scope_level(list(perms), "doc", "read")
-
-    if scope_level == "own_dept":
-        # Only show: global docs (no departments) OR docs overlapping the
-        # user's department set. Empty set → only global docs.
-        user_dept_ids = list(user.department_ids)
-        global_clause = ~exists(
-            select(SourceDepartment.source_id)
-            .where(SourceDepartment.source_id == Source.id)
-        )
-        if user_dept_ids:
-            dept_filter = or_(
-                global_clause,
-                exists(
-                    select(SourceDepartment.source_id)
-                    .where(
-                        SourceDepartment.source_id == Source.id,
-                        SourceDepartment.department_id.in_(user_dept_ids),
-                    )
-                ),
-            )
-        else:
-            dept_filter = global_clause
-        base = base.where(dept_filter)
-        count_base = count_base.where(dept_filter)
-    elif scope_level is None:
-        # No doc:read permission at all
-        return {"items": [], "total": 0, "page": page, "page_size": page_size, "total_pages": 1}
+    """List the documents that the user may see."""
+    access = access_of(user)
+    visible = document_clause(access, "view")
+    base = select(Source).options(*_source_load_options()).where(visible)
+    count_base = select(func.count(Source.id)).where(visible)
 
     # --- Additional filters ---
     if knowledge_type_id:
@@ -278,6 +244,9 @@ async def list_sources(
                 SourceDepartment.department_id == department_id,
             )
         )
+        if not access.is_admin and department_id not in access.departments("view"):
+            # Or the filter would tell that a visible document is also in a hidden department
+            dept_exists = false()
         base = base.where(dept_exists)
         count_base = count_base.where(dept_exists)
     if status:
@@ -296,7 +265,7 @@ async def list_sources(
 
     items: list[SourceResponse] = []
     for s in sources:
-        items.append(_to_response(s, await _wiki_page_count(db, s.id)))
+        items.append(_to_response(s, access, await _wiki_page_count(db, access, s.id)))
 
     return {
         "items": items,
@@ -313,29 +282,19 @@ async def get_source(
     db: AsyncSession = Depends(get_db),
     user: Employee = Depends(get_current_user),
 ):
-    source = (await db.execute(
-        select(Source)
-        .options(*_source_load_options())
-        .where(Source.id == source_id)
-    )).scalar_one_or_none()
-    if not source:
-        raise HTTPException(status_code=404, detail="Source not found")
-
-    # Check access using permission engine
-    if not await can_access_document(db, user, source, "read"):
-        raise HTTPException(403, "Access denied")
-
-    wiki_count = await _wiki_page_count(db, source_id)
+    source = await require_document(db, user, source_id, "view", *_source_load_options())
+    access = access_of(user)
+    wiki_count = await _wiki_page_count(db, access, source_id)
     img_count = await _image_count(db, source_id)
     download_url = None
     if source.minio_key:
         try:
             from app.services.storage_service import storage_service
-            download_url = storage_service.get_presigned_url(source.minio_key)
+            download_url = storage_service.get_presigned_url(source.minio_key, expiry_hours=DOWNLOAD_LINK_HOURS)
         except Exception:
             pass
 
-    base = _to_response(source, wiki_count, img_count)
+    base = _to_response(source, access, wiki_count, img_count)
     return SourceDetail(
         **base.model_dump(),
         full_text=source.full_text,
@@ -348,10 +307,10 @@ async def get_source(
 async def get_source_progress(
     source_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("doc:read"),
+    user: Employee = Depends(get_current_user),
 ):
-    source = await _require_readable(db, _user, source_id)
-    wiki_count = await _wiki_page_count(db, source_id)
+    source = await require_document(db, user, source_id)
+    wiki_count = await _wiki_page_count(db, access_of(user), source_id)
     return {
         "id": str(source.id),
         "status": source.status,
@@ -368,12 +327,10 @@ async def upload_source(
     title: Optional[str] = Form(None),
     knowledge_type_id: Optional[str] = Form(None),
     department_ids: Optional[str] = Form(None),  # comma-separated UUIDs
-    scope_type: Optional[str] = Form(None),
-    scope_id: Optional[str] = Form(None),
     preserve_verbatim: bool = Form(False),
     upload_id: Optional[uuid.UUID] = Form(None),
     db: AsyncSession = Depends(get_db),
-    user: Employee = require_permission("doc:create"),
+    user: Employee = Depends(require_manager),
 ):
     # Parse department_ids
     dept_uuids: list[uuid.UUID] = []
@@ -386,8 +343,13 @@ async def upload_source(
                 except ValueError:
                     raise HTTPException(400, f"Invalid department_id: {d}")
 
-    # Scope validation: own_dept users can only assign their own department
-    _require_own_departments(user, dept_uuids)
+    try:
+        type_id = uuid.UUID(knowledge_type_id) if knowledge_type_id else None
+    except ValueError:
+        raise HTTPException(400, f"Invalid knowledge_type_id: {knowledge_type_id}")
+
+    # Before anything is stored, and also when a stored upload is repeated
+    await _require_target(db, user, dept_uuids, type_id)
 
     from app.services.kb_service import _guess_content_type
     from app.services.storage_service import storage_service
@@ -402,17 +364,16 @@ async def upload_source(
     details = {
         "file_name": file_name,
         "file_size": file.size or 0,
-        "knowledge_type_id": uuid.UUID(knowledge_type_id) if knowledge_type_id else None,
+        "knowledge_type_id": type_id,
         "contributed_by_employee_id": user.id,
-        "scope_type": scope_type or ScopeType.GLOBAL.value,
-        "scope_id": uuid.UUID(scope_id) if scope_id else None,
+        "scope_type": ScopeType.GLOBAL.value,
+        "scope_id": None,
         "preserve_verbatim": preserve_verbatim,
     }
 
     source = await _load_source(db, source_id) if upload_id else None
     repeated = source is not None
     if source is None:
-        await _require_references(db, details["knowledge_type_id"], dept_uuids)
         # Store the file first: a storage failure must not leave a document without one.
         minio_key = f"sources/{source_id}/original/{file_name}"
         await storage_service.upload_stream_async(
@@ -432,7 +393,7 @@ async def upload_source(
                     **details,
                 ))
                 await db.flush()
-                for did in dept_uuids:
+                for did in set(dept_uuids):
                     db.add(SourceDepartment(source_id=source_id, department_id=did))
                 await log_audit(db, user, "create", "source", str(source_id), reason=title or file.filename)
                 await db.flush()
@@ -474,16 +435,16 @@ async def upload_source(
         pool = await get_arq_pool()
         await pool.enqueue_job("ingest_file_task", str(source_id), _job_id=source.job_id)
         logger.info(f"Ingestion queued as {source.job_id}")
-    return _to_response(source)
+    return _to_response(source, access_of(user))
 
 
 @router.post("/sources/url", response_model=SourceResponse)
 async def add_url_source(
     req: SourceCreateURL,
     db: AsyncSession = Depends(get_db),
-    user: Employee = require_permission("doc:create"),
+    user: Employee = Depends(require_manager),
 ):
-    _require_own_departments(user, req.department_ids)
+    await _require_target(db, user, req.department_ids, req.knowledge_type_id)
 
     repo = Repository(db)
     source = Source(
@@ -502,7 +463,7 @@ async def add_url_source(
     await db.flush()
 
     # Create M2M department links
-    for did in req.department_ids:
+    for did in set(req.department_ids):
         db.add(SourceDepartment(source_id=source.id, department_id=did))
     await db.flush()
 
@@ -523,7 +484,7 @@ async def add_url_source(
     )).scalar_one()
 
     logger.info(f"Enqueued URL ingestion job {job.job_id if job else 'N/A'} for source {source.id}")
-    return _to_response(source)
+    return _to_response(source, access_of(user))
 
 
 @router.patch("/sources/{source_id}", response_model=SourceResponse)
@@ -531,84 +492,76 @@ async def update_source(
     source_id: uuid.UUID,
     body: SourceUpdate,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("doc:edit"),
+    user: Employee = Depends(require_manager),
 ):
+    from app.ai.mrp.pipeline import _resolve_wiki_scopes
     from app.services import wiki_service
 
-    source = await db.get(Source, source_id)
-    if not source:
-        raise HTTPException(status_code=404, detail="Source not found")
+    source = await require_document(db, user, source_id, "upload")
+    access = access_of(user)
+    old_departments = await document_departments(db, source_id)
+    new_departments = old_departments if body.department_ids is None else set(body.department_ids)
+    new_type_id = body.knowledge_type_id or source.knowledge_type_id
+    moved = new_departments != old_departments
+    retyped = new_type_id != source.knowledge_type_id
+    shared: list[WikiPage] = []
 
-    # Scope and department assignments drive where wiki pages get committed.
-    # The ingestion worker reads them from DB at commit time, so an edit while
-    # the pipeline is mid-flight can cause pages to land in the wrong scope
-    # (visibility leak). Block those fields for any in-flight status; title
-    # and knowledge_type are cosmetic for the pipeline and remain editable.
-    in_flight_statuses = ("pending", "processing", "awaiting_approval", "plan_ready")
-    if source.status in in_flight_statuses:
-        changing_scope = body.scope_type is not None or body.scope_id is not None
-        changing_dept = body.department_ids is not None
-        if changing_scope or changing_dept:
+    if moved or retyped:
+        # The worker reads departments and type while it runs. A change now could
+        # write pages where people without the right can read them.
+        if source.status in ("pending", "processing", "awaiting_approval", "plan_ready"):
             raise HTTPException(
-                status_code=409,
-                detail=(
-                    "Cannot change visibility or departments while the document "
-                    "is being processed. Wait until it finishes (or fails) and try again."
-                ),
+                409,
+                "Cannot change the department or knowledge type while the document "
+                "is being processed. Wait until it finishes (or fails) and try again.",
             )
+        await _require_target(db, user, list(new_departments), new_type_id)
+
+    old_slug = await wiki_service.type_slug_of(db, source_id)
+    if moved:
+        shared = await wiki_service.pages_that_keep_text(
+            db, source_id, old_slug, old_departments - new_departments,
+        )
+        if not all(access.covers_page("upload", p.scope_type, p.scope_id, p.knowledge_type_slugs) for p in shared):
+            raise HTTPException(
+                403,
+                "The text of this document is also in wiki pages that you may not change. "
+                "Ask an administrator to move it.",
+            )
+        if shared and not body.accept_shared_pages:
+            raise HTTPException(409, {
+                "message": "The text of this document stays in wiki pages that it shares with other content.",
+                "pages": [{"slug": p.slug, "title": p.title} for p in shared],
+            })
 
     if body.title is not None:
         source.title = body.title
-    if body.knowledge_type_id is not None:
-        source.knowledge_type_id = body.knowledge_type_id
-    if body.scope_type is not None:
-        source.scope_type = body.scope_type
-        source.scope_id = body.scope_id
-
-    # Detect department changes and trigger re-ingestion when needed
-    dept_changed = False
-    if body.department_ids is not None:
-        # Permission check: own_dept users may only assign their own department
-        perms = _get_user_permissions(_user)
-        if _user.role != "admin" and "doc:edit:all" not in perms:
-            user_depts = set(_user.department_ids)
-            for did in body.department_ids:
-                if did not in user_depts:
-                    raise HTTPException(403, "You can only assign documents to your own departments")
-
-        old_dept_rows = (await db.execute(
-            select(SourceDepartment.department_id).where(SourceDepartment.source_id == source_id)
-        )).scalars().all()
-        old_dept_ids = set(old_dept_rows)
-        new_dept_ids = set(body.department_ids)
-
-        # Verbatim sources have no wiki pages whose scope needs rebuilding —
-        # their visibility is enforced at query time via RBAC. Skip re-ingest.
-        if old_dept_ids != new_dept_ids and source.status == "ready" and not source.preserve_verbatim:
-            dept_changed = True
-
-            # Snapshot old scopes before detaching so we can regenerate their indexes
-            from app.ai.mrp.pipeline import _resolve_wiki_scopes
-            old_scopes = await _resolve_wiki_scopes(db, source)
-
-            # Detach source from wiki pages in old scopes
-            await wiki_service.detach_source_from_wiki(db, source.id)
-
-            # Regenerate index for each old scope after detach
-            for st, sid in old_scopes:
-                await wiki_service.regenerate_index(db, scope_type=st, scope_id=sid)
-
-        # Replace M2M rows
-        await db.execute(
-            sql_delete(SourceDepartment).where(SourceDepartment.source_id == source_id)
+    if retyped:
+        source.knowledge_type_id = new_type_id
+        await db.flush()
+        await wiki_service.retype_source_pages(
+            db, source_id, old_slug, await wiki_service.type_slug_of(db, source_id),
         )
-        for did in body.department_ids:
+
+    if moved:
+        old_scopes = await _resolve_wiki_scopes(db, source)
+        await wiki_service.detach_source_from_wiki(
+            db, source_id, await wiki_service.type_slug_of(db, source_id),
+        )
+        for st, sid in old_scopes:
+            await wiki_service.regenerate_index(db, scope_type=st, scope_id=sid)
+        await db.execute(sql_delete(SourceDepartment).where(SourceDepartment.source_id == source_id))
+        for did in new_departments:
             db.add(SourceDepartment(source_id=source_id, department_id=did))
 
-    await log_audit(db, _user, "update", "source", str(source.id), reason=source.title)
+    reason = source.title or ""
+    if shared:
+        reason = f"{reason} — text stays in: {', '.join(p.slug for p in shared)}"
+    await log_audit(db, user, "update", "source", str(source.id), reason=reason)
     await db.flush()
 
-    if dept_changed:
+    # A verbatim document has no wiki pages to write again, and a failed one is written by its retry
+    if moved and source.status == "ready" and not source.preserve_verbatim:
         source.status = "processing"
         source.progress = 0
         source.progress_message = "Re-queued after department change..."
@@ -631,15 +584,16 @@ async def update_source(
         select(Source)
         .options(*_source_load_options())
         .where(Source.id == source_id)
+        .execution_options(populate_existing=True)
     )).scalar_one()
-    return _to_response(source, await _wiki_page_count(db, source_id))
+    return _to_response(source, access, await _wiki_page_count(db, access, source_id))
 
 
 @router.post("/sources/{source_id}/retry", response_model=SourceResponse)
 async def retry_source(
     source_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("doc:edit"),
+    user: Employee = Depends(require_manager),
 ):
     """
     Retry ingestion for a source whose previous attempt failed.
@@ -647,13 +601,7 @@ async def retry_source(
     Only allowed when the source is in `error` status — successful sources
     cannot be re-ingested.
     """
-    source = (await db.execute(
-        select(Source)
-        .options(*_source_load_options())
-        .where(Source.id == source_id)
-    )).scalar_one_or_none()
-    if not source:
-        raise HTTPException(status_code=404, detail="Source not found")
+    source = await require_document(db, user, source_id, "upload")
     allowed_statuses = ("error", "plan_ready")
     if source.status not in allowed_statuses:
         raise HTTPException(
@@ -664,7 +612,7 @@ async def retry_source(
     # 'error' too many times in a row, the failure is almost certainly
     # deterministic (bad provider key, malformed file). Force human review.
     cap = settings.max_auto_recover_attempts
-    if (source.auto_recover_count or 0) >= cap and _user.role != "admin":
+    if (source.auto_recover_count or 0) >= cap and user.role != "admin":
         raise HTTPException(
             status_code=409,
             detail=(
@@ -706,7 +654,7 @@ async def retry_source(
         .where(Source.id == source_id)
     )).scalar_one()
     logger.info(f"Queued retry job {job.job_id if job else 'N/A'} for source {source_id}")
-    return _to_response(source)
+    return _to_response(source, access_of(user))
 
 
 # ---------------------------------------------------------------------------
@@ -729,11 +677,15 @@ class PlanRegenerateRequest(BaseModel):
 async def get_compilation_plan(
     source_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("doc:read"),
+    user: Employee = Depends(require_manager),
 ):
-    """Return the current compilation plan for a source (MRP Phase 2.5)."""
+    """Return the current compilation plan for a source (MRP Phase 2.5).
+
+    A plan names pages of every department of the document, so it needs the right
+    to change the document.
+    """
     from app.database.models import SourceCompilationPlan
-    await _require_readable(db, _user, source_id)
+    await require_document(db, user, source_id, "upload")
     plan = (await db.execute(
         select(SourceCompilationPlan).where(SourceCompilationPlan.source_id == source_id)
     )).scalar_one_or_none()
@@ -762,7 +714,7 @@ async def get_compilation_plan(
 async def approve_extraction(
     source_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    user: Employee = require_permission("doc:edit"),
+    user: Employee = Depends(require_manager),
 ):
     """Resume the pipeline for a source paused at status='awaiting_approval'.
 
@@ -772,9 +724,7 @@ async def approve_extraction(
     """
     from app.worker import enqueue_post_extraction_pipeline
 
-    source = await db.get(Source, source_id)
-    if not source:
-        raise HTTPException(404, "Source not found")
+    source = await require_document(db, user, source_id, "upload")
     if source.status != "awaiting_approval":
         raise HTTPException(
             400,
@@ -809,13 +759,14 @@ async def approve_compilation_plan(
     source_id: uuid.UUID,
     body: PlanApproveRequest,
     db: AsyncSession = Depends(get_db),
-    user: Employee = require_permission("doc:edit"),
+    user: Employee = Depends(require_manager),
 ):
     """Approve (and optionally modify) the compilation plan, then enqueue REFINE task."""
     from datetime import datetime, timezone
 
     from app.database.models import SourceCompilationPlan
 
+    source = await require_document(db, user, source_id, "upload")
     plan = (await db.execute(
         select(SourceCompilationPlan)
         .where(SourceCompilationPlan.source_id == source_id)
@@ -840,11 +791,9 @@ async def approve_compilation_plan(
     plan.reviewed_at = datetime.now(timezone.utc)
     await log_audit(db, user, "approve", "compilation_plan", str(plan.id), reason=body.note or None)
 
-    source = await db.get(Source, source_id)
-    if source:
-        source.status = "processing"
-        source.progress = 78
-        source.progress_message = "Plan approved — waiting to write wiki pages..."
+    source.status = "processing"
+    source.progress = 78
+    source.progress_message = "Plan approved — waiting to write wiki pages..."
 
     await db.flush()
 
@@ -852,7 +801,7 @@ async def approve_compilation_plan(
     task_name = "ingest_refine_task"
     job = await pool.enqueue_job(task_name, str(source_id), _defer_until=queue_time(task_name))
 
-    if job and source:
+    if job:
         source.job_id = job.job_id
     await db.commit()
 
@@ -865,7 +814,7 @@ async def regenerate_compilation_plan(
     source_id: uuid.UUID,
     body: PlanRegenerateRequest,
     db: AsyncSession = Depends(get_db),
-    user: Employee = require_permission("doc:edit"),
+    user: Employee = Depends(require_manager),
 ):
     """
     Enqueue a background task to re-run planning with reviewer feedback.
@@ -876,6 +825,7 @@ async def regenerate_compilation_plan(
     """
     from app.database.models import SourceCompilationPlan
 
+    await require_document(db, user, source_id, "upload")
     if not body.note.strip():
         raise HTTPException(status_code=400, detail="Note is required to regenerate plan")
 
@@ -917,13 +867,14 @@ async def reject_compilation_plan(
     source_id: uuid.UUID,
     body: PlanRejectRequest,
     db: AsyncSession = Depends(get_db),
-    user: Employee = require_permission("doc:edit"),
+    user: Employee = Depends(require_manager),
 ):
     """Reject the compilation plan. Source moves to error status."""
     from datetime import datetime, timezone
 
     from app.database.models import SourceCompilationPlan
 
+    source = await require_document(db, user, source_id, "upload")
     plan = (await db.execute(
         select(SourceCompilationPlan)
         .where(SourceCompilationPlan.source_id == source_id)
@@ -948,10 +899,8 @@ async def reject_compilation_plan(
     plan.reviewed_at = datetime.now(timezone.utc)
     await log_audit(db, user, "reject", "compilation_plan", str(plan.id), reason=body.note)
 
-    source = await db.get(Source, source_id)
-    if source:
-        source.status = "error"
-        source.error_message = f"Compilation plan rejected: {body.note}"
+    source.status = "error"
+    source.error_message = f"Compilation plan rejected: {body.note}"
 
     await db.commit()
     logger.info(f"Plan rejected for source {source_id} by user {user.id}: {body.note}")
@@ -962,12 +911,10 @@ async def reject_compilation_plan(
 async def delete_source(
     source_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("doc:delete"),
+    user: Employee = Depends(require_manager),
 ):
+    source = await require_document(db, user, source_id, "upload")
     repo = Repository(db)
-    source = await repo.get_by_id(Source, source_id)
-    if not source:
-        raise HTTPException(status_code=404, detail="Source not found")
 
     try:
         from app.services.storage_service import storage_service
@@ -976,14 +923,15 @@ async def delete_source(
         logger.warning(f"Failed to clean MinIO files for source {source_id}: {e}")
 
     # Detach from wiki — single-source pages are deleted, then rebuild index.
+    from app.ai.mrp.pipeline import _resolve_wiki_scopes
     from app.services import wiki_service
-    await wiki_service.detach_source_from_wiki(db, source_id)
-    await wiki_service.regenerate_index(
-        db,
-        scope_type=source.scope_type or "global",
-        scope_id=source.scope_id,
+    scopes = await _resolve_wiki_scopes(db, source)
+    await wiki_service.detach_source_from_wiki(
+        db, source_id, await wiki_service.type_slug_of(db, source_id),
     )
+    for scope_type, scope_id in scopes:
+        await wiki_service.regenerate_index(db, scope_type=scope_type, scope_id=scope_id)
 
-    await log_audit(db, _user, "delete", "source", str(source.id), reason=source.title)
+    await log_audit(db, user, "delete", "source", str(source.id), reason=source.title)
     await repo.delete_by_id(Source, source_id)
     return {"deleted": True}

@@ -43,8 +43,7 @@ def register_resources(mcp: FastMCP):
     async def wiki_index_resource() -> str:
         """Current wiki catalog — same content as the `read_wiki_index` tool."""
         from app.database import async_session_factory
-        from app.mcp.tools import _get_identity
-        from app.services import wiki_service
+        from app.mcp.tools import _get_identity, _visible_index
 
         identity, err = await _get_identity()
         if err:
@@ -52,8 +51,7 @@ def register_resources(mcp: FastMCP):
 
         try:
             async with async_session_factory() as session:
-                page = await wiki_service.get_page_by_slug(session, wiki_service.INDEX_SLUG)
-            return page.content_md if page else "_(wiki index not initialized yet)_"
+                return await _visible_index(session, identity.access)
         except Exception as e:
             logger.warning(f"Failed to load wiki index resource: {e}")
             return "Wiki index: failed to load."

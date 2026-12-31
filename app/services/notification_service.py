@@ -13,13 +13,9 @@ import uuid
 from contextvars import ContextVar
 from typing import Iterable, Optional
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database.models import (
-    Employee,
-    Notification,
-)
+from app.database.models import Notification
 
 
 class NotificationType:
@@ -198,26 +194,3 @@ async def dispatch_pending(db: Optional[AsyncSession] = None) -> None:
     from app.services.notification_dispatch import dispatch_external
     async with async_session_factory() as fresh:
         await dispatch_external(fresh, staged)
-
-
-# ---------------------------------------------------------------------------
-# Recipient resolution helpers
-# ---------------------------------------------------------------------------
-
-async def get_reviewers_for_scope(
-    db: AsyncSession,
-    scope_type: str,
-    scope_id: Optional[uuid.UUID],
-) -> list[uuid.UUID]:
-    """Resolve the right reviewer set for a wiki page's scope (Admins & Knowledge Managers)."""
-    from sqlalchemy import or_
-    rows = await db.execute(
-        select(Employee.id).where(
-            or_(
-                Employee.role == "admin",
-                Employee.global_role == "admin",
-                Employee.global_role == "knowledge_manager",
-            )
-        )
-    )
-    return [r[0] for r in rows.all()]

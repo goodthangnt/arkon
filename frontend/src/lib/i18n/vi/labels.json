@@ -366,6 +366,10 @@
     }
   },
   "auditResource": {
+    "access_grant": {
+      "en": "Access right",
+      "vi": "Phân quyền"
+    },
     "department": {
       "en": "Department",
       "vi": "Phòng ban"

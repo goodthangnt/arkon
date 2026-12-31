@@ -5,7 +5,7 @@ All endpoints read from `stats_daily_rollup` (pre-aggregated by the daily cron
 in `app/worker.py:daily_stats_rollup_cron`). For up-to-date numbers, hit
 `POST /admin/stats/rollup` to backfill a given date.
 
-All endpoints require `org:settings:manage`. Admins bypass.
+All endpoints are for admins.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.database.models import Employee, StatsDailyRollup
-from app.services.auth_service import require_permission
+from app.services.auth_service import require_admin
 from app.services.stats_aggregator import run_daily_rollup
 
 router = APIRouter(prefix="/admin/stats")
@@ -149,7 +149,7 @@ OVERVIEW_KPIS = [
 @router.get("/overview", response_model=OverviewResponse)
 async def get_overview(
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     """Latest snapshot of headline KPIs + top gap topic + top contributor (last 30 days)."""
     today = datetime.now(timezone.utc).date()
@@ -231,7 +231,7 @@ async def get_content(
     from_date: Optional[str] = Query(None, alias="from"),
     to_date: Optional[str] = Query(None, alias="to"),
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     f, t = _parse_range(from_date, to_date)
     rows = await _fetch_rows(db, CONTENT_SCALAR + CONTENT_LIST, f, t)
@@ -243,7 +243,7 @@ async def get_contribution(
     from_date: Optional[str] = Query(None, alias="from"),
     to_date: Optional[str] = Query(None, alias="to"),
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     f, t = _parse_range(from_date, to_date)
     rows = await _fetch_rows(db, CONTRIBUTION_SCALAR + CONTRIBUTION_LIST, f, t)
@@ -255,7 +255,7 @@ async def get_usage(
     from_date: Optional[str] = Query(None, alias="from"),
     to_date: Optional[str] = Query(None, alias="to"),
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     f, t = _parse_range(from_date, to_date)
     rows = await _fetch_rows(db, USAGE_SCALAR + USAGE_LIST, f, t)
@@ -268,7 +268,7 @@ async def get_gaps(
     to_date: Optional[str] = Query(None, alias="to"),
     limit: int = Query(50, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     """Top zero-result MCP queries grouped by normalized text, aggregated over the window."""
     f, t = _parse_range(from_date, to_date)
@@ -322,7 +322,7 @@ async def export_section(
     from_date: Optional[str] = Query(None, alias="from"),
     to_date: Optional[str] = Query(None, alias="to"),
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     if section not in _SECTIONS:
         raise HTTPException(status_code=404, detail=f"unknown section: {section}")
@@ -357,7 +357,7 @@ async def export_section(
 @router.post("/rollup", response_model=RollupTriggerResponse)
 async def trigger_rollup(
     target: Optional[str] = Query(None, description="ISO date to rollup; default = yesterday UTC"),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     """Run (or re-run) the daily rollup for one date. Idempotent."""
     if target:

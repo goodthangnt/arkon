@@ -1,9 +1,7 @@
 """
 SQLAlchemy ORM models for all database tables.
 
-Permission Architecture v2 — Dual-Realm:
-  - Global Realm: scoped permissions (doc:read:own_dept, doc:read:all, etc.)
-  - Workspace Realm: membership-gated (viewer / contributor / editor / admin)
+Who may see and change what: `AccessGrant` and app/services/access.py.
 """
 
 import uuid
@@ -14,6 +12,7 @@ from typing import Optional
 from pgvector.sqlalchemy import HALFVEC, Vector
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     Float,
     ForeignKey,
@@ -160,7 +159,7 @@ class Source(Base):
 
 class SourceDepartment(Base):
     """Many-to-many: Source ↔ Department.
-    A source with NO rows here is considered Global (visible to all).
+    A source with NO rows here is visible to admins only.
     """
     __tablename__ = "source_departments"
 
@@ -660,8 +659,8 @@ class Department(Base):
 class Employee(Base):
     """
     Employee — authenticates via login (JWT) or MCP token.
-    Role 'admin' has full access (bypasses all permission checks).
-    Role 'employee' access is governed by custom_role permissions.
+    An admin has full access. A viewer reads and a knowledge manager also changes
+    what the grants allow; see app/services/access.py.
     """
     __tablename__ = "employees"
 
@@ -675,12 +674,8 @@ class Employee(Base):
         comment="bcrypt hash of password",
     )
     role: Mapped[str] = mapped_column(
-        String(20), default="employee",
-        comment="admin or employee — system-level role",
-    )
-    global_role: Mapped[str] = mapped_column(
-        String(30), default="viewer",
-        comment="viewer, contributor, knowledge_manager, or admin",
+        String(20), default="viewer", server_default="viewer", nullable=False,
+        comment="viewer, knowledge_manager or admin",
     )
     # Legacy plaintext column — kept nullable for one release so a rollback is
     # possible. The hashed column below is authoritative; new code never reads
@@ -714,8 +709,14 @@ class Employee(Base):
         back_populates="employee",
         cascade="all, delete-orphan",
         passive_deletes=True,
-        # `department_ids` is read where nothing was eager-loaded (MCP tools),
-        # and implicit lazy loading fails under asyncio
+        # Implicit lazy loading fails under asyncio
+        lazy="selectin",
+    )
+    grants: Mapped[list["AccessGrant"]] = relationship(
+        back_populates="employee",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        # Read where nothing was eager-loaded (MCP tools)
         lazy="selectin",
     )
     departments: Mapped[list["Department"]] = relationship(
@@ -724,8 +725,8 @@ class Employee(Base):
         viewonly=True,
     )
 
-
     __table_args__ = (
+        CheckConstraint("role IN ('viewer', 'knowledge_manager', 'admin')", name="ck_employees_role"),
         Index("ix_employees_mcp_token", "mcp_token"),
         Index(
             "ix_employees_mcp_token_hash",
@@ -736,19 +737,39 @@ class Employee(Base):
         Index("ix_employees_email", "email"),
     )
 
-    @property
-    def department_ids(self) -> list[uuid.UUID]:
-        """All departments this employee belongs to. Empty list = no dept."""
-        return [ed.department_id for ed in self.employee_departments]
+
+class AccessGrant(Base):
+    """What one employee may see, and with `can_upload` also change, in one
+    department for one knowledge type. A viewer never changes anything, even
+    with `can_upload`. Admins need no grants.
+    """
+    __tablename__ = "access_grants"
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), primary_key=True,
+    )
+    department_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("departments.id", ondelete="CASCADE"), primary_key=True,
+    )
+    knowledge_type_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("knowledge_types.id", ondelete="CASCADE"), primary_key=True,
+    )
+    can_upload: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false",
+    )
+
+    employee: Mapped["Employee"] = relationship(back_populates="grants")
+    department: Mapped["Department"] = relationship(lazy="joined")
+    knowledge_type: Mapped["KnowledgeType"] = relationship(lazy="joined")
+
+    __table_args__ = (
+        Index("ix_access_grants_department_type", "department_id", "knowledge_type_id"),
+    )
 
 
 class EmployeeDepartment(Base):
-    """Many-to-many: Employee ↔ Department.
-
-    All departments are equal — there is no concept of a "primary" department.
-    `*:*:own_dept` permissions resolve to the union of all departments listed
-    here for the employee. An employee with zero rows can only see resources
-    scoped to 'global'.
+    """Many-to-many: Employee ↔ Department. Information about where a person
+    works. It gives no access; see AccessGrant.
     """
     __tablename__ = "employee_departments"
 

@@ -19,7 +19,7 @@ from app.ai.router_models import working_context
 from app.database import get_db
 from app.database.models import Employee
 from app.services import omniroute_service as service
-from app.services.auth_service import require_permission
+from app.services.auth_service import require_admin
 
 router = APIRouter()
 
@@ -89,7 +89,7 @@ class OutcomeOut(BaseModel):
 @router.get("/settings/omniroute", response_model=OmniRouteOut)
 async def get_omniroute(
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     values = await service.load_values(db)
     specs = service.active_specs(values)
@@ -112,7 +112,7 @@ async def get_omniroute(
 async def list_router_models(
     body: ConnectionBody,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     connection = service.resolve(await service.load_values(db), body.base_url, body.api_key)
     models = await service.list_models(connection)
@@ -141,7 +141,7 @@ def _to_out(outcome: service.Outcome) -> OutcomeOut:
 async def test_omniroute(
     body: SaveBody,
     db: AsyncSession = Depends(get_db),
-    user: Employee = require_permission("org:settings:manage"),
+    user: Employee = Depends(require_admin),
 ):
     return _to_out(await service.apply(db, user, save=False, **body.model_dump()))
 
@@ -150,6 +150,6 @@ async def test_omniroute(
 async def save_omniroute(
     body: SaveBody,
     db: AsyncSession = Depends(get_db),
-    user: Employee = require_permission("org:settings:manage"),
+    user: Employee = Depends(require_admin),
 ):
     return _to_out(await service.apply(db, user, **body.model_dump()))

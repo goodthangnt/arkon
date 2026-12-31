@@ -16,7 +16,7 @@ from fastapi import HTTPException, UploadFile
 from sqlalchemy.exc import IntegrityError
 
 from app.config import settings
-from app.database.models import AuditLog, Source, SourceDepartment
+from app.database.models import AuditLog, Department, Source, SourceDepartment
 from app.routers import sources as sources_router
 from app.services.storage_service import storage_service
 
@@ -26,11 +26,8 @@ DEPARTMENT_ID = uuid.uuid4()
 CONTENT = b"hello world"
 
 
-def _user(global_role="knowledge_manager", department_ids=()):
-    return SimpleNamespace(
-        id=uuid.uuid4(), role="employee", global_role=global_role,
-        department_ids=list(department_ids),
-    )
+def _user():
+    return SimpleNamespace(id=uuid.uuid4(), role="admin")
 
 
 class _FakeDb:
@@ -89,6 +86,8 @@ class _FakeDb:
             source.departments = [
                 d for d in self.rows(SourceDepartment) if d.source_id == source_id
             ]
+            for d in source.departments:
+                d.department = Department(id=d.department_id, name="A")
         return source
 
 
@@ -111,8 +110,8 @@ class _Env:
         file.read = read
         form = {
             "title": None, "knowledge_type_id": str(TYPE_ID),
-            "department_ids": str(DEPARTMENT_ID), "scope_type": "global",
-            "scope_id": None, "preserve_verbatim": False,
+            "department_ids": str(DEPARTMENT_ID),
+            "preserve_verbatim": False,
         }
         return await sources_router.upload_source(
             file=file, upload_id=upload_id, db=self.db, user=user, **(form | changes),
@@ -213,7 +212,6 @@ async def test_repeat_returns_the_same_document(env):
 @pytest.mark.parametrize("changes", [
     {"content": CONTENT + b"!"},
     {"knowledge_type_id": str(uuid.uuid4())},
-    {"scope_type": "project", "scope_id": str(uuid.uuid4())},
     {"preserve_verbatim": True},
     {"department_ids": str(uuid.uuid4())},
     {"department_ids": None},
@@ -315,9 +313,22 @@ async def test_rejected_insert_removes_the_stored_file(env):
 
 
 @pytest.mark.asyncio
-async def test_foreign_department_is_refused_before_any_lookup(env):
-    user = _user(global_role="contributor", department_ids=[uuid.uuid4()])
+@pytest.mark.parametrize("role,can_upload,granted_type,status", [
+    ("knowledge_manager", True, TYPE_ID, None),
+    ("knowledge_manager", False, TYPE_ID, 403),
+    ("knowledge_manager", True, uuid.uuid4(), 403),
+    ("viewer", True, TYPE_ID, 403),
+])
+async def test_target_is_checked_before_any_lookup(env, role, can_upload, granted_type, status):
+    grant = SimpleNamespace(
+        department_id=DEPARTMENT_ID, knowledge_type_id=granted_type, can_upload=can_upload,
+        knowledge_type=SimpleNamespace(slug="sop"),
+    )
+    user = SimpleNamespace(id=uuid.uuid4(), role=role, grants=[grant])
+    if status is None:
+        assert (await env.upload(user)).can_edit
+        return
     with pytest.raises(HTTPException) as exc:
         await env.upload(user)
-    assert exc.value.status_code == 403
+    assert exc.value.status_code == status
     assert env.loads == 0 and not env.stored

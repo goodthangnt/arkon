@@ -100,7 +100,10 @@ class FakeSession:
         return self.source
 
     async def execute(self, _):
-        return SimpleNamespace(scalar_one_or_none=lambda: self.source and self.source.job_id)
+        return SimpleNamespace(
+            scalar_one_or_none=lambda: self.source and self.source.job_id,
+            first=lambda: None, scalar=lambda: None,
+        )
 
     async def commit(self):
         pass

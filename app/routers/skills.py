@@ -10,15 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.database.models import Employee, Skill
-from app.services.auth_service import (
-    get_current_user,
-    require_permission,
-)
-from app.services.permission_engine import (
-    _get_user_permissions,
-    build_skill_filter,
-    can_access_skill,
-)
+from app.services.access import Access, access_of
+from app.services.auth_service import get_current_user, require_manager
 from app.services.skill_service import SkillService
 
 router = APIRouter()
@@ -27,6 +20,37 @@ router = APIRouter()
 def _assert_not_system(skill: Skill) -> None:
     if skill.is_system:
         raise HTTPException(403, "System skills are read-only and cannot be modified or deleted")
+
+
+async def _find_skill(
+    db: AsyncSession, user: Employee, slug: str, change: bool = False, version: Optional[int] = None,
+) -> Skill:
+    """404 when the skill is not visible, 403 when `change` is asked for and not allowed."""
+    skill = await SkillService.get_skill(db, slug, version_number=version, access=access_of(user))
+    if change:
+        if not access_of(user).covers_skill("upload", [d.department_id for d in skill.departments]):
+            raise HTTPException(403, "You do not have the right to change this skill")
+        _assert_not_system(skill)
+    return skill
+
+
+def _require_departments(user: Employee, department_ids) -> None:
+    """The user may put a skill in all of these departments; without one, only an admin."""
+    if not access_of(user).covers_skill("upload", department_ids):
+        raise HTTPException(403, "You may only assign skills to departments where you have the right to upload")
+
+
+def _to_response(skill: Skill, access: Access) -> "SkillResponse":
+    departments = [d for d in skill.departments if access.is_admin or d.department_id in access.departments("view")]
+    ids = [d.department_id for d in departments]
+    resp = SkillResponse.model_validate(skill)
+    resp.department_ids = ids
+    resp.department_names = [d.department.name for d in departments]
+    resp.scope_id = skill.scope_id if access.is_admin or skill.scope_id in ids else None
+    resp.can_edit = not skill.is_system and access.covers_skill(
+        "upload", [d.department_id for d in skill.departments],
+    )
+    return resp
 
 
 # --- Pydantic Models ---
@@ -43,6 +67,7 @@ class SkillResponse(BaseModel):
     scope_type: str = "global"
     scope_id: Optional[uuid.UUID] = None
     is_system: bool = False
+    can_edit: bool = False
     created_at: datetime
     updated_at: datetime
 
@@ -98,34 +123,22 @@ async def upload_skills(
     scope_id: Optional[uuid.UUID] = Form(None),
     force: bool = Form(False),
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Upload one or more ZIP packages containing AI skills."""
-    # Scope validation
-    perms = _get_user_permissions(user)
-    if user.role != "admin" and "skill:create:all" not in perms:
-        if "skill:create:own_dept" not in perms:
-            raise HTTPException(403, "Permission required: skill:create")
-        
-        # User only has own_dept scope — must overlap user's dept set.
-        user_depts = set(user.department_ids)
-        if department_ids and any(d_id not in user_depts for d_id in department_ids):
-            raise HTTPException(403, "You can only assign skills to your own departments")
-        if scope_type == "department" and scope_id not in user_depts:
-            raise HTTPException(403, "You can only assign skills to your own departments")
-        if scope_type == "global":
-            # Auto-force to own department if trying to create global without :all permission?
-            # Or just deny. Let's deny for now to be safe.
-            raise HTTPException(403, "You do not have permission to create global skills")
+    departments = {*(department_ids or []), *([scope_id] if scope_id else [])}
+    _require_departments(user, departments)
 
     if user.role != "admin":
         # Create contributions instead of direct skills
         results = []
         for file in files:
-            contribution = await SkillService.create_contribution_from_zip(db, file, user)
+            contribution = await SkillService.create_contribution_from_zip(
+                db, file, user, department_ids=departments,
+            )
             results.append({
-                "name": file.filename, 
-                "status": "contribution_pending", 
+                "name": file.filename,
+                "status": "contribution_pending",
                 "contribution_id": str(contribution.id),
                 "message": "Submitted contribution for review"
             })
@@ -143,13 +156,10 @@ async def reupload_skill(
     slug: str,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Re-upload content for a specific skill to create a new version."""
-    skill = await SkillService.get_skill(db, slug)
-    if not await can_access_skill(db, user, skill, "create"):
-        raise HTTPException(status_code=403, detail="Access denied")
-    _assert_not_system(skill)
+    skill = await _find_skill(db, user, slug, change=True)
 
     if user.role != "admin":
         # Create contribution instead of direct update
@@ -169,7 +179,7 @@ async def reupload_skill(
 @router.post("/skills/inspect-zip")
 async def inspect_skill_zip(
     file: UploadFile = File(...),
-    _user: Employee = require_permission("skill:create"),
+    _user: Employee = Depends(require_manager),
 ):
     """Peek into a ZIP package to extract metadata without saving anything to the database."""
     result = await SkillService.inspect_zip(file)
@@ -189,38 +199,11 @@ async def list_skills(
     user: Employee = Depends(get_current_user),
 ):
     """List and filter skills available in the system."""
-    # --- Scope filtering ---
-    needs_filter, allowed_depts = build_skill_filter(user, "read")
-    # If allowed_depts is None and needs_filter is True, it means NO permission
-    if needs_filter and allowed_depts is None:
-        return {"items": [], "total": 0}
-
-    # Pass allowed_depts to service for filtering
-    # Note: If allowed_depts is [], it means user can see Global (dept=None)
-    # The service needs to handle this logic: (department_id IN allowed_depts) OR (department_id IS NULL)
-    
+    access = access_of(user)
     skills, total = await SkillService.list_skills(
-        db, q, department_id, scope_type, scope_id, ids, cursor, limit,
-        allowed_department_ids=allowed_depts if needs_filter else None
+        db, access, q, department_id, scope_type, scope_id, ids, cursor, limit,
     )
-    items = []
-    for s in skills:
-        try:
-            resp = SkillResponse.model_validate(s)
-            # Ensure departments are loaded and safe to access
-            if s.departments:
-                resp.department_ids = [sd.department_id for sd in s.departments]
-                resp.department_names = [
-                    sd.department.name for sd in s.departments if sd.department
-                ]
-            items.append(resp)
-        except Exception as e:
-            logger.error(f"Error serializing skill {s.id}: {e}")
-            # Skip corrupted skill record instead of crashing the whole request
-            continue
-
-    return {"items": items, "total": total}
-
+    return {"items": [_to_response(s, access) for s in skills], "total": total}
 
 
 
@@ -247,12 +230,7 @@ async def list_skill_files(
     from app.database.models import SkillVersion
     from app.services.storage_service import storage_service
     
-    skill = await db.get(Skill, skill_id)
-    if not skill:
-        raise HTTPException(status_code=404, detail="Skill not found")
-    
-    if not await can_access_skill(db, user, skill, "read"):
-        raise HTTPException(status_code=403, detail="Access denied")
+    skill = await _find_skill(db, user, str(skill_id))
     
     logger.info(f"Listing files for skill {skill_id} (slug: {skill.slug}), version: {version}")
 
@@ -308,12 +286,7 @@ async def get_skill_file_content(
     from app.database.models import SkillVersion
     from app.services.storage_service import storage_service
     
-    skill = await db.get(Skill, skill_id)
-    if not skill:
-        raise HTTPException(status_code=404, detail="Skill not found")
-    
-    if not await can_access_skill(db, user, skill, "read"):
-        raise HTTPException(status_code=403, detail="Access denied")
+    skill = await _find_skill(db, user, str(skill_id))
     
     # Determine prefix
     if version:
@@ -412,26 +385,18 @@ async def get_skill(
     user: Employee = Depends(get_current_user),
 ):
     """Get detailed information for a single skill."""
-    skill = await SkillService.get_skill(db, slug, version_number=version)
-    
-    # Check access using permission engine
-    if not await can_access_skill(db, user, skill, "read"):
-        raise HTTPException(status_code=403, detail="Access denied")
-
-    resp = SkillResponse.model_validate(skill)
-    resp.department_ids = [sd.department_id for sd in skill.departments]
-    resp.department_names = [sd.department.name for sd in skill.departments]
-    return resp
+    skill = await _find_skill(db, user, slug, version=version)
+    return _to_response(skill, access_of(user))
 
 
 @router.get("/skills/{slug}/versions", response_model=List[SkillVersionResponse])
 async def list_skill_versions(
     slug: str,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("skill:read"),
+    user: Employee = Depends(get_current_user),
 ):
     """List all versions for a specific skill."""
-    return await SkillService.list_versions(db, slug)
+    return await SkillService.list_versions(db, await _find_skill(db, user, slug))
 
 
 @router.post("/skills/{slug}/set-latest")
@@ -439,13 +404,10 @@ async def set_latest_version(
     slug: str,
     version: int = Query(..., alias="version"),
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Set a specific version as the latest/current version."""
-    skill = await SkillService.get_skill(db, slug)
-    if not await can_access_skill(db, user, skill, "edit"):
-        raise HTTPException(status_code=403, detail="Access denied")
-    _assert_not_system(skill)
+    await _find_skill(db, user, slug, change=True)
 
     skill = await SkillService.set_latest_version(db, slug, version)
     return {"message": f"Version {version} set as latest", "current_version": skill.current_version}
@@ -455,13 +417,10 @@ async def set_latest_version(
 async def delete_skill(
     slug: str,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Delete a single skill by its identifier."""
-    skill = await SkillService.get_skill(db, slug)
-    if not await can_access_skill(db, user, skill, "delete"):
-        raise HTTPException(status_code=403, detail="Access denied")
-    _assert_not_system(skill)
+    await _find_skill(db, user, slug, change=True)
 
     await SkillService.delete_skill(db, slug)
     return {"message": "Skill marked for deletion"}
@@ -472,25 +431,13 @@ async def update_skill(
     slug: str,
     req: SkillUpdateRequest,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Update a skill's metadata or documentation content."""
-    skill = await SkillService.get_skill(db, slug)
-    if not await can_access_skill(db, user, skill, "edit"):
-        raise HTTPException(status_code=403, detail="Access denied")
-    _assert_not_system(skill)
+    await _find_skill(db, user, slug, change=True)
 
-    # Scope validation for new department/scope
-    perms = _get_user_permissions(user)
-    if user.role != "admin" and "skill:edit:all" not in perms:
-        # User only has own_dept scope — must overlap user's dept set.
-        user_depts = set(user.department_ids)
-        if req.department_ids and any(d_id not in user_depts for d_id in req.department_ids):
-            raise HTTPException(403, "You can only assign skills to your own departments")
-        if req.scope_type == "department" and req.scope_id not in user_depts:
-            raise HTTPException(403, "You can only assign skills to your own departments")
-        if req.scope_type == "global":
-            raise HTTPException(403, "You do not have permission to make skills global")
+    if {"department_ids", "scope_type", "scope_id"} & req.model_fields_set:
+        _require_departments(user, {*(req.department_ids or []), *([req.scope_id] if req.scope_id else [])})
 
     # Pass explicit fields so service knows if department_id was explicitly set to None
     req_data = req.model_dump()
@@ -498,7 +445,4 @@ async def update_skill(
     
     updated_skill = await SkillService.update_skill(db, slug, req_data)
     
-    resp = SkillResponse.model_validate(updated_skill)
-    resp.department_ids = [sd.department_id for sd in updated_skill.departments]
-    resp.department_names = [sd.department.name for sd in updated_skill.departments]
-    return resp
+    return _to_response(updated_skill, access_of(user))

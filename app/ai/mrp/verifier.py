@@ -88,9 +88,10 @@ async def check_conflicts(
     """
     from app.services import wiki_service
 
-    scope_type = source.scope_type or "global"
-    scope_id = source.scope_id
     conflicts = []
+    condition = await wiki_service.global_pages_for(session, source.id)
+    if condition is None:
+        return conflicts
 
     for pr in page_results:
         # Ignore source index and logs
@@ -102,7 +103,7 @@ async def check_conflicts(
                 f"{pr.title}\n\n{pr.summary}\n\n{pr.content_md[:3000]}"
             )
             hits = await wiki_service.search_pages_semantic(
-                session, vec, top_k=3, scope_type=scope_type, scope_id=scope_id,
+                session, vec, condition, top_k=3,
             )
         except Exception:
             continue

@@ -37,7 +37,7 @@ from app.database.models import (
 )
 from app.services import omniroute_service as service
 from app.services.audit_service import log_audit
-from app.services.auth_service import require_permission
+from app.services.auth_service import require_admin
 from app.services.config_service import (
     PENDING_EMBEDDING_KEY,
     ConfigService,
@@ -185,7 +185,7 @@ def _connection_for(
 @router.get("/settings/embeddings/catalog", response_model=EmbeddingCatalogOut)
 async def get_catalog(
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     values = await service.load_values(db)
     active = service.active_embedding_spec(values)
@@ -198,7 +198,7 @@ async def get_catalog(
 @router.get("/settings/embeddings/status", response_model=EmbeddingStatusOut)
 async def get_status(
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     from app.ai.registry import ProviderRegistry
 
@@ -243,7 +243,7 @@ async def get_status(
 async def switch_embedding_model(
     body: EmbeddingSwitchBody,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     spec = EMBEDDING_CATALOG.get(body.model_spec_id)
     if spec is None:
@@ -334,7 +334,7 @@ async def switch_embedding_model(
 async def get_job(
     job_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     job = await db.get(EmbeddingJob, job_id)
     if job is None:
@@ -349,7 +349,7 @@ async def get_job(
 async def cancel_job(
     job_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     await lock_ai_connection(db)  # the job takes it too before it switches the model
     job = await db.get(EmbeddingJob, job_id)

@@ -10,121 +10,35 @@ import pytest
 
 from app.mcp.permissions import (
     ANY_AUTHENTICATED,
-    CAN_CONTRIBUTE_WIKI,
-    CAN_CREATE_WIKI_DIRECT,
-    CAN_REVIEW_WIKI,
+    CAN_CHANGE_WIKI,
     REQUIRES_ATTR,
     ToolRequirement,
     kb_tool,
     requirement_for,
 )
+from app.services.access import Access, Pair
 from app.services.mcp_auth_service import ResolvedIdentity
 
+PAIR = Pair(uuid.uuid4(), uuid.uuid4(), "sop")
 
-def _identity(
-    *,
-    is_admin: bool = False,
-    permissions: list[str] | None = None,
-) -> ResolvedIdentity:
+
+def _identity(**rights) -> ResolvedIdentity:
+    employee_id = uuid.uuid4()
     return ResolvedIdentity(
-        employee_id=uuid.uuid4(),
-        employee_name="Test User",
-        department_ids=[uuid.uuid4()],
-        department_names=["Test Dept"],
-        is_admin=is_admin,
-        permissions=permissions or [],
+        employee_id=employee_id, employee_name="Test User", access=Access(employee_id, **rights),
     )
 
 
-# ---------------------------------------------------------------------------
-# ANY_AUTHENTICATED
-# ---------------------------------------------------------------------------
-
-def test_any_authenticated_admits_admin():
-    assert ANY_AUTHENTICATED.allows(_identity(is_admin=True))
-
-
-def test_any_authenticated_admits_bare_employee():
-    assert ANY_AUTHENTICATED.allows(_identity())
-
-
-# ---------------------------------------------------------------------------
-# CAN_CONTRIBUTE_WIKI
-# ---------------------------------------------------------------------------
-
-def test_contribute_admits_admin():
-    assert CAN_CONTRIBUTE_WIKI.allows(_identity(is_admin=True))
-
-
-def test_contribute_admits_wiki_write_own_dept():
-    assert CAN_CONTRIBUTE_WIKI.allows(
-        _identity(permissions=["wiki:write:own_dept"])
-    )
-
-
-def test_contribute_admits_wiki_write_all():
-    assert CAN_CONTRIBUTE_WIKI.allows(
-        _identity(permissions=["wiki:write:all"])
-    )
-
-
-def test_contribute_rejects_read_only_employee():
-    assert not CAN_CONTRIBUTE_WIKI.allows(
-        _identity(permissions=["wiki:read:own_dept", "doc:read:own_dept"])
-    )
-
-
-# ---------------------------------------------------------------------------
-# CAN_REVIEW_WIKI
-# ---------------------------------------------------------------------------
-
-def test_review_admits_admin():
-    assert CAN_REVIEW_WIKI.allows(_identity(is_admin=True))
-
-
-def test_review_admits_wiki_write_all():
-    assert CAN_REVIEW_WIKI.allows(
-        _identity(permissions=["wiki:write:all"])
-    )
-
-
-def test_review_rejects_wiki_write_own_dept():
-    # own_dept is contributor-tier in the org realm, not reviewer-tier.
-    assert not CAN_REVIEW_WIKI.allows(
-        _identity(permissions=["wiki:write:own_dept"])
-    )
-
-
-
-
-
-# ---------------------------------------------------------------------------
-# CAN_CREATE_WIKI_DIRECT is the reviewer ladder
-# ---------------------------------------------------------------------------
-
-def test_create_direct_is_alias_of_review():
-    # If we ever decouple them, this test fails and we update both call sites
-    # in app/mcp/tools.py deliberately.
-    assert CAN_CREATE_WIKI_DIRECT is CAN_REVIEW_WIKI
-
-
-# ---------------------------------------------------------------------------
-# Identity helpers
-# ---------------------------------------------------------------------------
-
-def test_has_permission_checks_membership():
-    i = _identity(permissions=["wiki:write:all", "doc:read:all"])
-    assert i.has_permission("wiki:write:all")
-    assert not i.has_permission("wiki:write:own_dept")
-
-
-def test_has_any_permission():
-    i = _identity(permissions=["wiki:write:own_dept"])
-    assert i.has_any_permission("wiki:write:own_dept", "wiki:write:all")
-    assert not i.has_any_permission("doc:delete:all")
-
-
-
+@pytest.mark.parametrize("rights,can_change", [
+    ({"is_admin": True}, True),
+    ({"view": frozenset({PAIR}), "upload": frozenset({PAIR})}, True),
+    ({"view": frozenset({PAIR})}, False),
+    ({}, False),
+])
+def test_requirements(rights, can_change):
+    identity = _identity(**rights)
+    assert ANY_AUTHENTICATED.allows(identity)
+    assert CAN_CHANGE_WIKI.allows(identity) is can_change
 
 
 # ---------------------------------------------------------------------------

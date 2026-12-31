@@ -2,7 +2,7 @@
 arq Worker — async Redis queue for document ingestion.
 
 The worker now compiles each source into the LLM Wiki (markdown pages stored
-in PostgreSQL) instead of producing chunk embeddings. See app/ai/wiki_compiler.py.
+in PostgreSQL) instead of producing chunk embeddings. See app/ai/mrp/.
 
 Start with:
     arq app.worker.WorkerSettings

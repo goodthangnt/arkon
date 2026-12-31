@@ -24,7 +24,7 @@ from app.database import get_db
 from app.database.models import Employee
 from app.services import omniroute_service as service
 from app.services.audit_service import log_audit
-from app.services.auth_service import require_permission
+from app.services.auth_service import require_admin
 from app.services.config_service import ConfigService
 
 router = APIRouter()
@@ -134,7 +134,7 @@ async def _switch_to_provider(db: AsyncSession, capability: str, spec, api_key: 
 @router.get("/settings/llm/catalog", response_model=LLMCatalogOut)
 async def get_llm_catalog(
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     values = await service.load_values(db)
     active = registry.active_llm_spec(values)
@@ -168,7 +168,7 @@ async def get_llm_catalog(
 async def switch_llm_model(
     body: SwitchBody,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     spec = llm_catalog.LLM_CATALOG.get(body.model_spec_id)
     if spec is None:
@@ -190,7 +190,7 @@ async def switch_llm_model(
 @router.get("/settings/vision/catalog", response_model=VisionCatalogOut)
 async def get_vision_catalog(
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     values = await service.load_values(db)
     active = registry.active_vision_spec(values)
@@ -221,7 +221,7 @@ async def get_vision_catalog(
 async def switch_vision_model(
     body: SwitchBody,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("org:settings:manage"),
+    _user: Employee = Depends(require_admin),
 ):
     spec = vision_catalog.VISION_CATALOG.get(body.model_spec_id)
     if spec is None:

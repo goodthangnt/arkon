@@ -7,8 +7,7 @@ evaluates the predicate against the bearer-token's `ResolvedIdentity` and
 hides tools whose predicate returns False.
 
 **Visibility != security.** Predicates here gate the *listing*. Tool bodies
-still perform their own per-resource permission checks (e.g. `_can_review_page`
-for a specific draft's parent page) because a client can always invoke a tool
+still perform their own per-resource permission checks (app/services/access.py) because a client can always invoke a tool
 by name even if it was hidden in the catalog.
 
 Predicates must be pure functions of `ResolvedIdentity` — no I/O — because
@@ -48,35 +47,12 @@ ANY_AUTHENTICATED = ToolRequirement(
 )
 
 
-def _can_contribute(identity: ResolvedIdentity) -> bool:
-    """Author-tier: can propose drafts somewhere, or hold a wiki:write:*."""
-    return (
-        identity.is_admin
-        or identity.has_any_permission("wiki:write:own_dept", "wiki:write:all")
-    )
-
-
-def _can_review(identity: ResolvedIdentity) -> bool:
-    """Reviewer-tier: org-wide wiki:write:all."""
-    return (
-        identity.is_admin
-        or identity.has_permission("wiki:write:all")
-    )
-
-
-CAN_CONTRIBUTE_WIKI = ToolRequirement(
-    predicate=_can_contribute,
-    label="wiki:write:*",
+# Proposing, reviewing and direct changes all need the right to upload somewhere.
+# For which page is checked when the tool runs.
+CAN_CHANGE_WIKI = ToolRequirement(
+    predicate=lambda i: i.access.can_change_something,
+    label="right to upload in a department",
 )
-
-CAN_REVIEW_WIKI = ToolRequirement(
-    predicate=_can_review,
-    label="wiki:write:all",
-)
-
-# `create_wiki_page` / `edit_wiki_page` bypass the review queue, so they ride
-# the reviewer ladder. Aliased for readability at call sites.
-CAN_CREATE_WIKI_DIRECT = CAN_REVIEW_WIKI
 
 
 # ---------------------------------------------------------------------------
@@ -88,7 +64,7 @@ def kb_tool(mcp, *, requires: ToolRequirement = ANY_AUTHENTICATED, **fastmcp_kwa
 
     Usage::
 
-        @kb_tool(mcp, requires=CAN_REVIEW_WIKI)
+        @kb_tool(mcp, requires=CAN_CHANGE_WIKI)
         @logged_tool("approve_draft", query_arg="draft_id")
         async def approve_draft(draft_id: str) -> str: ...
 

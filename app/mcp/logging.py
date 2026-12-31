@@ -41,7 +41,8 @@ _AUTH_FAIL_HINTS = (
 )
 _DENIED_HINTS = (
     "access denied",
-    "you do not have permission",
+    "you do not have the right",
+    "where you have the right to upload",
     "not allowed",
     "forbidden",
 )

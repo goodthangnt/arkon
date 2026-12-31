@@ -11,11 +11,13 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import func, select, update
+from sqlalchemy import String, and_, cast, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.database import get_db
-from app.database.models import Employee, Notification
+from app.database.models import Employee, Notification, SkillContribution, WikiPageDraft
+from app.services.access import access_of, covers_contribution, draft_clause
 from app.services.auth_service import get_current_user
 
 router = APIRouter()
@@ -47,6 +49,36 @@ def _to_response(n: Notification) -> NotificationResponse:
     )
 
 
+async def _visible(db: AsyncSession, user: Employee):
+    """Condition for the user's own notifications.
+
+    An entry names a page or skill. It is hidden when the user has lost the right
+    to see it since.
+    """
+    mine = Notification.recipient_id == user.id
+    access = access_of(user)
+    if access.is_admin:
+        return mine
+    contributions = (await db.execute(
+        select(SkillContribution)
+        .options(selectinload(SkillContribution.skill))
+        .where(cast(SkillContribution.id, String).in_(
+            select(Notification.target_id).where(mine, Notification.target_type == "skill_contribution")
+        ))
+    )).scalars()
+    seen = [str(c.id) for c in contributions if covers_contribution(access, c, c.skill)]
+    draft = exists(
+        select(WikiPageDraft.id)
+        .where(cast(WikiPageDraft.id, String) == Notification.target_id, draft_clause(access))
+        .correlate(Notification)
+    )
+    return and_(mine, or_(
+        Notification.target_type.not_in(("wiki_draft", "skill_contribution")),
+        and_(Notification.target_type == "wiki_draft", draft),
+        and_(Notification.target_type == "skill_contribution", Notification.target_id.in_(seen)),
+    ))
+
+
 @router.get("/notifications", response_model=list[NotificationResponse])
 async def list_notifications(
     unread: bool = Query(False, description="Return only unread notifications"),
@@ -58,7 +90,7 @@ async def list_notifications(
     """List notifications for the current user, newest first."""
     stmt = (
         select(Notification)
-        .where(Notification.recipient_id == user.id)
+        .where(await _visible(db, user))
         .order_by(Notification.created_at.desc())
         .limit(limit)
         .offset(offset)
@@ -77,7 +109,7 @@ async def unread_count(
     """Return the unread count — cheap query for the header badge."""
     result = await db.execute(
         select(func.count(Notification.id)).where(
-            Notification.recipient_id == user.id,
+            await _visible(db, user),
             Notification.read_at.is_(None),
         )
     )
@@ -91,8 +123,10 @@ async def mark_notification_read(
     user: Employee = Depends(get_current_user),
 ):
     """Mark one notification as read."""
-    n = await db.get(Notification, notification_id)
-    if not n or n.recipient_id != user.id:
+    n = (await db.execute(
+        select(Notification).where(Notification.id == notification_id, await _visible(db, user))
+    )).scalar_one_or_none()
+    if not n:
         raise HTTPException(404, "Notification not found")
     if n.read_at is None:
         n.read_at = datetime.now(timezone.utc)
@@ -111,7 +145,7 @@ async def mark_all_read(
     result = await db.execute(
         update(Notification)
         .where(
-            Notification.recipient_id == user.id,
+            await _visible(db, user),
             Notification.read_at.is_(None),
         )
         .values(read_at=now)

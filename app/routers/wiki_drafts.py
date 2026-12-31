@@ -1,9 +1,9 @@
 """
 Wiki Draft router — propose, review, approve, and reject wiki page drafts.
 
-Permission model:
-  - Propose (POST /drafts): workspace contributor+ OR global wiki:write
-  - Review/Approve/Reject: workspace editor+ OR wiki:write:all OR admin
+A draft takes department and knowledge types from its page. Proposing and
+reviewing both need the right to upload there; nobody except admins approves
+an own draft. See app/services/access.py.
 """
 
 import uuid
@@ -11,27 +11,48 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, field_validator
-from sqlalchemy import and_, or_, func, select
-from sqlalchemy.orm import selectinload
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.database import get_db
 from app.database.models import (
+    Department,
     Employee,
+    KnowledgeType,
+    WikiBranch,
     WikiDraftRound,
     WikiPage,
     WikiPageDraft,
 )
 from app.services import contribution_service, wiki_service
+from app.services.access import (
+    RESERVED_SLUGS,
+    Access,
+    access_of,
+    covers_draft_change,
+    draft_clause,
+    draft_target,
+    find_draft,
+    page_clause,
+    require_new_page,
+    require_page,
+    reviewable_clause,
+    reviewers_of,
+)
+from app.services.ai_review.runner import RESULT_VERSION
 from app.services.audit_service import log_audit
-from app.services.auth_service import get_current_user, require_permission
+from app.services.auth_service import get_current_user, require_manager
 from app.services.contribution_service import (
     InvalidTransition,
     wiki_draft_adapter,
 )
-from app.services.permission_engine import (
-    _get_user_permissions,
-    has_any_permission,
+from app.services.wiki_links import (
+    LinkMask,
+    UnknownLinkError,
+    restore_draft_links,
+    restore_links,
+    show_draft,
 )
 
 router = APIRouter()
@@ -83,12 +104,8 @@ class ProposeCreateRequest(BaseModel):
     @field_validator("slug")
     @classmethod
     def slug_format(cls, v: str) -> str:
-        v = v.strip()
-        if not v or v in (wiki_service.INDEX_SLUG, wiki_service.LOG_SLUG):
-            raise ValueError("slug must be non-empty and not reserved")
-        if any(c.isspace() for c in v):
-            raise ValueError("slug must not contain whitespace")
-        return v
+        wiki_service.check_new_slug(v.strip())
+        return v.strip()
 
     @field_validator("page_type")
     @classmethod
@@ -226,6 +243,7 @@ class DraftResponse(BaseModel):
     ai_check_results: Optional[dict] = None
     ai_checked_at: Optional[str] = None
     source: str
+    can_review: bool = False
     reviewed_by_name: Optional[str] = None
     reviewed_at: Optional[str] = None
     reviewer_note: Optional[str] = None
@@ -237,87 +255,48 @@ class DraftResponse(BaseModel):
 # Helpers
 # ---------------------------------------------------------------------------
 
-async def _can_propose(db: AsyncSession, user: Employee, page: WikiPage) -> bool:
-    """Permission to propose an edit on `page`.
-
-    - Department pages: `wiki:write:all` for any dept, or
-      `wiki:write:own_dept` ONLY when the page belongs to the user's own
-      department.
-    - Global pages: any wiki:write permission.
-    """
-    if user.role == "admin":
-        return True
-    perms = _get_user_permissions(user)
-    if page.scope_type == "department" and page.scope_id:
-        if "wiki:write:all" in perms:
-            return True
-        if "wiki:write:own_dept" in perms and page.scope_id in user.department_ids:
-            return True
-        return False
-    return has_any_permission(list(perms), "wiki", "write")
+async def _load_draft(db: AsyncSession, user: Employee, draft_id: str, change: bool = False) -> WikiPageDraft:
+    """404 when the draft is not visible, 403 when `change` is asked for and not allowed."""
+    try:
+        did = uuid.UUID(draft_id)
+    except ValueError:
+        raise HTTPException(400, "Invalid draft ID format")
+    access = access_of(user)
+    draft = await find_draft(db, access, did)
+    if draft is None:
+        raise HTTPException(404, "Draft not found")
+    if change and not covers_draft_change(access, draft):
+        raise HTTPException(403, "You do not have the right to change this page")
+    return draft
 
 
-async def _can_review(db: AsyncSession, user: Employee, page: WikiPage) -> bool:
-    """wiki:write:all, or admin."""
-    if user.role == "admin":
-        return True
-    perms = _get_user_permissions(user)
-    return "wiki:write:all" in perms
-
-
-async def _can_review_scope(
-    db: AsyncSession,
-    user: Employee,
-    scope_type: str,
-    scope_id: Optional[uuid.UUID],
-) -> bool:
-    """Reviewer check for a (scope_type, scope_id) pair."""
-    if user.role == "admin":
-        return True
-    perms = _get_user_permissions(user)
-    return "wiki:write:all" in perms
-
-
-async def _can_review_draft(
-    db: AsyncSession, user: Employee, draft: WikiPageDraft,
-) -> bool:
-    """Reviewer check that handles both edit and create drafts uniformly."""
-    if draft.draft_kind == "create":
-        sm = draft.suggested_metadata or {}
-        scope_type = sm.get("scope_type") or "global"
-        scope_id_raw = sm.get("scope_id")
-        try:
-            scope_id = uuid.UUID(scope_id_raw) if isinstance(scope_id_raw, str) else scope_id_raw
-        except (ValueError, TypeError):
-            scope_id = None
-        if scope_id is not None and not isinstance(scope_id, uuid.UUID):
-            # Defensive: non-string non-UUID values (e.g. ints) leak through if
-            # suggested_metadata was hand-crafted. Treat as missing rather than
-            # passing a junk type down to get_workspace_role.
-            scope_id = None
-        return await _can_review_scope(db, user, scope_type, scope_id)
-    # Edit drafts: defer to page-based check.
-    page = await db.get(WikiPage, draft.page_id) if draft.page_id else None
-    if not page:
-        return user.role == "admin"
-    return await _can_review(db, user, page)
-
-
-def _build_reviewable_page_filter(user: Employee):
-    """SQL filter selecting WikiPage rows the user can review (editor+).
-
-    Returns None if the user can review everything (admin / wiki:write:all),
-    otherwise a falsy filter (False) since there are no more project scopes.
-    """
-    if user.role == "admin":
+async def _own_branch(
+    db: AsyncSession, user: Employee, branch_id: Optional[uuid.UUID],
+    scope_type: str, scope_id: Optional[uuid.UUID],
+) -> Optional[uuid.UUID]:
+    """Id of the branch for a new draft: the user's own, still open, and in the same scope."""
+    if branch_id is None:
         return None
-    perms = _get_user_permissions(user)
-    can_global = "wiki:write:all" in perms
-    if can_global:
-        return None
+    branch = await db.get(WikiBranch, branch_id)
+    if (
+        branch is None or branch.author_id != user.id or branch.status != "draft"
+        or (branch.scope_type, branch.scope_id) != (scope_type, scope_id)
+    ):
+        raise HTTPException(400, "Choose one of your own open branches in the same department")
+    return branch.id
 
-    # No more projects, so non-global-reviewers can review nothing
-    return False
+
+def _restored(restore, *args) -> str:
+    """A text with the original links back, or 400 when it contains an unknown marker."""
+    try:
+        return restore(*args)
+    except UnknownLinkError as e:
+        raise HTTPException(400, str(e))
+
+
+def _checks(access: Access, results: Optional[dict]) -> Optional[dict]:
+    """Older results may name pages that the reader has no right for."""
+    return results if access.is_admin or (results or {}).get("version") == RESULT_VERSION else None
 
 
 def _expire_after_failed_approve(
@@ -335,19 +314,9 @@ def _expire_after_failed_approve(
         pass
 
 
-async def _load_draft(db: AsyncSession, draft_id: str) -> WikiPageDraft:
-    try:
-        did = uuid.UUID(draft_id)
-    except ValueError:
-        raise HTTPException(400, "Invalid draft ID format")
-    draft = await db.get(WikiPageDraft, did)
-    if not draft:
-        raise HTTPException(404, f"Draft {draft_id} not found")
-    return draft
-
-
 async def _suggested_reviewers(
     db: AsyncSession,
+    access: Access,
     draft: WikiPageDraft,
     limit: int = 3,
 ) -> list[SuggestedReviewer]:
@@ -358,30 +327,15 @@ async def _suggested_reviewers(
     - shares at least one knowledge_type_slug with this draft's page, OR
     - belongs to the same scope (project/department/global).
 
-    Falls back to recent global reviewers if no overlap exists. Excludes
-    the draft's own author. Top `limit` returned with their approval count.
+    Only people who may review this draft are considered. Excludes the
+    draft's own author. Top `limit` returned with their approval count.
     """
     from app.database.models import WikiPageRevision
 
-    # Resolve the page metadata we'll use to define "overlap".
-    page = await db.get(WikiPage, draft.page_id) if draft.page_id else None
-    if page is None:
-        # Create draft: use suggested metadata.
-        sm = draft.suggested_metadata or {}
-        kt_slugs = sm.get("knowledge_type_slugs") or []
-        scope_type = sm.get("scope_type") or "global"
-        scope_id_raw = sm.get("scope_id")
-        try:
-            scope_id = uuid.UUID(scope_id_raw) if isinstance(scope_id_raw, str) else scope_id_raw
-        except (ValueError, TypeError):
-            scope_id = None
-    else:
-        kt_slugs = page.knowledge_type_slugs or []
-        scope_type = page.scope_type or "global"
-        scope_id = page.scope_id
+    scope_type, scope_id, kt_slugs = draft_target(draft, draft.page)
+    allowed = await reviewers_of(db, scope_type, scope_id, kt_slugs)
 
     # Build the OR-filter that defines "similar pages".
-    from sqlalchemy import or_
     clauses = []
     if kt_slugs:
         clauses.append(WikiPage.knowledge_type_slugs.overlap(kt_slugs))  # type: ignore[arg-type]
@@ -390,7 +344,7 @@ async def _suggested_reviewers(
         if scope_id is not None
         else and_(WikiPage.scope_type == scope_type, WikiPage.scope_id.is_(None))
     )
-    similar_pages_stmt = select(WikiPage.id).where(or_(*clauses))
+    similar_pages_stmt = select(WikiPage.id).where(or_(*clauses), page_clause(access, "view"))
 
     # Rank by approval count across those pages.
     rows = (await db.execute(
@@ -399,7 +353,7 @@ async def _suggested_reviewers(
             func.count(WikiPageRevision.id).label("cnt"),
         )
         .where(
-            WikiPageRevision.changed_by_id.is_not(None),
+            WikiPageRevision.changed_by_id.in_(allowed),
             WikiPageRevision.change_type.in_(
                 ["editor_edit", "draft_approved", "draft_approved_create", "rollback"]
             ),
@@ -426,8 +380,8 @@ async def _suggested_reviewers(
     return out
 
 
-async def _author_stats(db: AsyncSession, author_id: Optional[uuid.UUID]) -> Optional[AuthorStats]:
-    """Count this author's historical drafts grouped by terminal status.
+async def _author_stats(db: AsyncSession, access: Access, author_id: Optional[uuid.UUID]) -> Optional[AuthorStats]:
+    """Count the drafts of this author that the reader may see, by final status.
 
     Returns None for anonymous / unknown authors. Cheap query — one
     aggregated SELECT against wiki_page_drafts indexed by author_id.
@@ -436,7 +390,7 @@ async def _author_stats(db: AsyncSession, author_id: Optional[uuid.UUID]) -> Opt
         return None
     rows = (await db.execute(
         select(WikiPageDraft.status, func.count(WikiPageDraft.id))
-        .where(WikiPageDraft.author_id == author_id)
+        .where(WikiPageDraft.author_id == author_id, draft_clause(access))
         .group_by(WikiPageDraft.status)
     )).all()
     counts = {row[0]: int(row[1]) for row in rows}
@@ -454,8 +408,10 @@ async def _author_stats(db: AsyncSession, author_id: Optional[uuid.UUID]) -> Opt
     )
 
 
-async def _draft_response(db: AsyncSession, draft: WikiPageDraft) -> DraftResponse:
-    page = await db.get(WikiPage, draft.page_id) if draft.page_id else None
+async def _draft_response(db: AsyncSession, user: Employee, draft: WikiPageDraft) -> DraftResponse:
+    access = access_of(user)
+    page = draft.page = await db.get(WikiPage, draft.page_id) if draft.page_id else None
+    mask = await LinkMask.load(db, access, [draft.content_md])
     author = await db.get(Employee, draft.author_id) if draft.author_id else None
     reviewer = await db.get(Employee, draft.reviewed_by_id) if draft.reviewed_by_id else None
     current_version = page.version if page else 1
@@ -472,23 +428,13 @@ async def _draft_response(db: AsyncSession, draft: WikiPageDraft) -> DraftRespon
     suggested = draft.suggested_metadata or {}
     display_slug = (page.slug if page else suggested.get("slug")) or ""
     display_title = (page.title if page else suggested.get("title")) or ""
-    if page is not None:
-        page_scope_type = page.scope_type or "global"
-        page_scope_id = page.scope_id
-    else:
-        page_scope_type = suggested.get("scope_type") or "global"
-        sid_raw = suggested.get("scope_id")
-        try:
-            page_scope_id = uuid.UUID(sid_raw) if isinstance(sid_raw, str) else sid_raw
-        except (ValueError, TypeError):
-            page_scope_id = None
+    page_scope_type, page_scope_id, _ = draft_target(draft, page)
 
     # Resolve a human label for the scope so the queue can render e.g. "IT"
     # next to a slug rather than the raw UUID.
     page_scope_name: Optional[str] = None
     if page_scope_id is not None:
         if page_scope_type == "department":
-            from app.database.models import Department
             d = await db.get(Department, page_scope_id)
             page_scope_name = d.name if d else None
     return DraftResponse(
@@ -506,21 +452,22 @@ async def _draft_response(db: AsyncSession, draft: WikiPageDraft) -> DraftRespon
         suggested_metadata=suggested or None,
         author_id=draft.author_id,
         author_name=author.name if author else None,
-        author_stats=await _author_stats(db, draft.author_id),
+        author_stats=await _author_stats(db, access, draft.author_id),
         suggested_reviewers=(
-            await _suggested_reviewers(db, draft)
+            await _suggested_reviewers(db, access, draft)
             if draft.status in ("pending", "needs_revision")
             else []
         ),
-        content_md=draft.content_md,
+        content_md=show_draft(mask, draft, draft.content_md),
         note=draft.note,
         status=draft.status,
         revision_round=draft.revision_round or 0,
         last_returned_note=draft.last_returned_note,
         ai_check_status=draft.ai_check_status or "pending",
-        ai_check_results=draft.ai_check_results,
+        ai_check_results=_checks(access, draft.ai_check_results),
         ai_checked_at=draft.ai_checked_at.isoformat() if draft.ai_checked_at else None,
         source=draft.source,
+        can_review=covers_draft_change(access, draft) and (access.is_admin or draft.author_id != user.id),
         reviewed_by_name=reviewer.name if reviewer else None,
         reviewed_at=draft.reviewed_at.isoformat() if draft.reviewed_at else None,
         reviewer_note=draft.reviewer_note,
@@ -538,23 +485,13 @@ async def propose_draft(
     slug: str,
     body: ProposeDraftRequest,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Propose an edit to an existing wiki page. Creates a pending draft for editor review."""
-    if slug in (wiki_service.INDEX_SLUG, wiki_service.LOG_SLUG):
+    if slug in RESERVED_SLUGS:
         raise HTTPException(400, "Cannot propose drafts for reserved pages")
-
-    if body.scope_type is not None:
-        page = await wiki_service.get_page_by_slug(
-            db, slug, scope_type=body.scope_type, scope_id=body.scope_id,
-        )
-    else:
-        page = await wiki_service.get_page_by_slug_any_scope(db, slug)
-    if not page:
-        raise HTTPException(404, f"Wiki page not found: {slug}")
-
-    if not await _can_propose(db, user, page):
-        raise HTTPException(403, "Insufficient permission to propose a draft for this page")
+    page = await require_page(db, user, slug, "upload", body.scope_type, body.scope_id)
+    branch_id = await _own_branch(db, user, body.branch_id, page.scope_type, page.scope_id)
 
     # If client passed base_version, sanity-check it matches a real prior
     # version (≤ current). If omitted, default to the page's current version
@@ -567,7 +504,7 @@ async def propose_draft(
         db,
         page_id=page.id,
         author_id=user.id,
-        content_md=body.content_md,
+        content_md=_restored(restore_links, page.id, body.content_md, page.content_md),
         note=body.note,
         source="web_ui",
         base_version=base_version,
@@ -576,13 +513,12 @@ async def propose_draft(
     # created row inside this session — set it manually so the adapter can
     # resolve the page scope without an extra round trip.
     draft.page = page
-    if hasattr(body, "branch_id") and body.branch_id:
-        draft.branch_id = body.branch_id
+    draft.branch_id = branch_id
     await log_audit(db, user, "create", "wiki_draft", str(draft.id), reason=f"draft for: {slug}")
     await contribution_service.notify_submitted(db, wiki_draft_adapter, draft, user)
     await db.commit()
     await db.refresh(draft)
-    return await _draft_response(db, draft)
+    return await _draft_response(db, user, draft)
 
 
 @router.get("/wiki/drafts", response_model=list[DraftResponse])
@@ -592,27 +528,17 @@ async def list_all_drafts(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
-    user: Employee = require_permission("wiki:read"),
+    user: Employee = Depends(get_current_user),
 ):
     """List wiki drafts.
 
     Two modes:
-    - default: drafts the current user can review (admins see everything;
-      editors see their workspace + global; etc.).
-    - `mine=true`: drafts the current user authored, regardless of scope.
-
-    LEFT JOIN on WikiPage so create-kind drafts (page_id NULL) are visible.
-    Permission filtering runs in SQL so pagination is correct — previously a
-    post-query filter would silently drop rows past the first `limit`.
+    - default: drafts the current user can review.
+    - `mine=true`: drafts the current user authored and may still see.
     """
     stmt = (
         select(WikiPageDraft)
-        .outerjoin(WikiPage, WikiPage.id == WikiPageDraft.page_id)
-        .options(
-            selectinload(WikiPageDraft.page),
-            selectinload(WikiPageDraft.author),
-            selectinload(WikiPageDraft.reviewer),
-        )
+        .options(selectinload(WikiPageDraft.page))
         .order_by(WikiPageDraft.created_at.desc())
         .limit(limit)
         .offset(offset)
@@ -620,22 +546,18 @@ async def list_all_drafts(
     if status:
         stmt = stmt.where(WikiPageDraft.status == status)
 
+    access = access_of(user)
     if mine:
-        stmt = stmt.where(WikiPageDraft.author_id == user.id)
+        stmt = stmt.where(WikiPageDraft.author_id == user.id, draft_clause(access))
     else:
         # Exclude drafts that belong to unsubmitted branches
-        from app.database.models import WikiBranch
-        stmt = stmt.outerjoin(WikiBranch, WikiBranch.id == WikiPageDraft.branch_id)
-        stmt = stmt.where(or_(WikiPageDraft.branch_id == None, WikiBranch.status == "pending_merge"))
-
-        page_filter = _build_reviewable_page_filter(user)
-        if page_filter is False:  # noqa: E712 — never true, kept for symmetry
-            return []
-        if page_filter is not None:
-            stmt = stmt.where(page_filter)
+        stmt = stmt.outerjoin(WikiBranch, WikiBranch.id == WikiPageDraft.branch_id).where(
+            or_(WikiPageDraft.branch_id.is_(None), WikiBranch.status == "pending_merge"),
+            reviewable_clause(access),
+        )
 
     drafts = (await db.execute(stmt)).scalars().all()
-    return [await _draft_response(db, d) for d in drafts]
+    return [await _draft_response(db, user, d) for d in drafts]
 
 
 @router.get("/wiki/pages/{slug:path}/drafts", response_model=list[DraftResponse])
@@ -643,7 +565,7 @@ async def list_page_drafts(
     slug: str,
     status: Optional[str] = Query(None),
     scope_type: Optional[str] = Query(None),
-    scope_id: Optional[str] = Query(None),
+    scope_id: Optional[uuid.UUID] = Query(None),
     db: AsyncSession = Depends(get_db),
     user: Employee = Depends(get_current_user),
 ):
@@ -652,32 +574,17 @@ async def list_page_drafts(
     Reviewers see every draft on the page; authors always see their own
     drafts so they can withdraw / resubmit / inspect from the wiki UI.
     """
-    sid = uuid.UUID(scope_id) if scope_id else None
-    if scope_type:
-        page = await wiki_service.get_page_by_slug(
-            db, slug, scope_type=scope_type, scope_id=sid,
-        )
-    else:
-        page = await wiki_service.get_page_by_slug_any_scope(db, slug)
-    if not page:
-        raise HTTPException(404, f"Wiki page not found: {slug}")
-
-    is_reviewer = await _can_review(db, user, page)
+    page = await require_page(db, user, slug, "view", scope_type, scope_id)
     stmt = (
         select(WikiPageDraft)
-        .where(WikiPageDraft.page_id == page.id)
+        .where(WikiPageDraft.page_id == page.id, draft_clause(access_of(user)))
         .order_by(WikiPageDraft.created_at.desc())
     )
-    if not is_reviewer:
-        # Author-only mode: restrict to drafts this user authored. No 403 here
-        # so the wiki UI can hit this endpoint unconditionally and just get
-        # back an empty list for users with neither role.
-        stmt = stmt.where(WikiPageDraft.author_id == user.id)
     if status:
         stmt = stmt.where(WikiPageDraft.status == status)
 
     drafts = (await db.execute(stmt)).scalars().all()
-    return [await _draft_response(db, d) for d in drafts]
+    return [await _draft_response(db, user, d) for d in drafts]
 
 
 @router.get("/wiki/drafts/{draft_id}", response_model=DraftResponse)
@@ -687,11 +594,18 @@ async def get_draft(
     user: Employee = Depends(get_current_user),
 ):
     """Get a single draft by ID. Author OR reviewer of the draft can read."""
-    draft = await _load_draft(db, draft_id)
-    if user.role != "admin" and draft.author_id != user.id:
-        if not await _can_review_draft(db, user, draft):
-            raise HTTPException(403, "Insufficient permission to view this draft")
-    return await _draft_response(db, draft)
+    draft = await _load_draft(db, user, draft_id)
+    return await _draft_response(db, user, draft)
+
+
+async def _require_final_types(db: AsyncSession, user: Employee, draft: WikiPageDraft, slugs: list[str]) -> None:
+    """The reviewer may give the new page these knowledge types."""
+    scope_type, scope_id, _ = draft_target(draft, draft.page)
+    if not access_of(user).covers_page("upload", scope_type, scope_id, slugs):
+        raise HTTPException(403, "You do not have the right to use these knowledge types")
+    known = set((await db.execute(select(KnowledgeType.slug).where(KnowledgeType.slug.in_(slugs)))).scalars())
+    if known != set(slugs):
+        raise HTTPException(400, "The selected knowledge type no longer exists")
 
 
 @router.post("/wiki/drafts/{draft_id}/approve", response_model=DraftResponse)
@@ -699,7 +613,7 @@ async def approve_draft(
     draft_id: str,
     body: ApproveDraftRequest,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Approve a pending draft. Optionally provide edited content before approving.
 
@@ -707,12 +621,9 @@ async def approve_draft(
     `draft.suggested_metadata` (with optional reviewer overrides in the
     request body).
     """
-    draft = await _load_draft(db, draft_id)
+    draft = await _load_draft(db, user, draft_id, change=True)
     if draft.status != "pending":
         raise HTTPException(400, f"Draft is already {draft.status}")
-
-    if not await _can_review_draft(db, user, draft):
-        raise HTTPException(403, "Insufficient permission to approve this draft")
 
     # Authors cannot approve their own drafts (admins exempt).
     if user.role != "admin" and draft.author_id == user.id:
@@ -720,6 +631,8 @@ async def approve_draft(
 
     metadata_overrides = None
     if draft.draft_kind == "create":
+        if body.final_knowledge_type_slugs is not None:
+            await _require_final_types(db, user, draft, body.final_knowledge_type_slugs)
         metadata_overrides = {
             "final_slug": body.final_slug,
             "final_title": body.final_title,
@@ -731,7 +644,9 @@ async def approve_draft(
         page = await wiki_service.approve_draft(
             db, draft, user.id,
             reviewer_note=body.reviewer_note,
-            edited_content_md=body.edited_content_md,
+            edited_content_md=(
+                _restored(restore_draft_links, draft, body.edited_content_md) if body.edited_content_md else None
+            ),
             allow_conflict=body.allow_conflict,
             metadata_overrides=metadata_overrides,
         )
@@ -784,7 +699,7 @@ async def approve_draft(
     )
     await db.commit()
     await db.refresh(draft)
-    return await _draft_response(db, draft)
+    return await _draft_response(db, user, draft)
 
 
 @router.post("/wiki/drafts/{draft_id}/reject", response_model=DraftResponse)
@@ -792,25 +707,14 @@ async def reject_draft(
     draft_id: str,
     body: RejectDraftRequest,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Reject a pending draft. reviewer_note is required."""
-    draft = await _load_draft(db, draft_id)
+    draft = await _load_draft(db, user, draft_id, change=True)
     if draft.status != "pending":
         raise HTTPException(400, f"Draft is already {draft.status}")
 
-    if not await _can_review_draft(db, user, draft):
-        raise HTTPException(403, "Insufficient permission to reject this draft")
-
-    if draft.page_id:
-        page = await db.get(WikiPage, draft.page_id)
-        if page:
-            draft.page = page
-            slug_label = page.slug
-        else:
-            slug_label = "(unknown)"
-    else:
-        slug_label = (draft.suggested_metadata or {}).get("slug", "(new page)")
+    slug_label = draft.page.slug if draft.page else (draft.suggested_metadata or {}).get("slug", "(new page)")
 
     await wiki_service.reject_draft(db, draft, user.id, body.reviewer_note)
     await log_audit(db, user, "update", "wiki_draft", str(draft.id), reason=f"rejected draft for: {slug_label}")
@@ -819,7 +723,7 @@ async def reject_draft(
     )
     await db.commit()
     await db.refresh(draft)
-    return await _draft_response(db, draft)
+    return await _draft_response(db, user, draft)
 
 
 # ---------------------------------------------------------------------------
@@ -831,7 +735,7 @@ async def request_changes_on_draft(
     draft_id: str,
     body: RequestChangesRequest,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Send a pending draft back to the author for revisions.
 
@@ -840,14 +744,7 @@ async def request_changes_on_draft(
     pending. The draft is not deleted — its `revision_round` increments on
     each resubmission.
     """
-    draft = await _load_draft(db, draft_id)
-    if not await _can_review_draft(db, user, draft):
-        raise HTTPException(403, "Insufficient permission to review this draft")
-
-    if draft.page_id:
-        page = await db.get(WikiPage, draft.page_id)
-        if page:
-            draft.page = page
+    draft = await _load_draft(db, user, draft_id, change=True)
     try:
         await contribution_service.request_changes(
             db, wiki_draft_adapter, draft, user, body.reviewer_note,
@@ -856,7 +753,7 @@ async def request_changes_on_draft(
         raise HTTPException(400, str(e))
     await db.commit()
     await db.refresh(draft)
-    return await _draft_response(db, draft)
+    return await _draft_response(db, user, draft)
 
 
 @router.patch("/wiki/drafts/{draft_id}/content", response_model=DraftResponse)
@@ -864,7 +761,7 @@ async def resubmit_draft(
     draft_id: str,
     body: ResubmitDraftRequest,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Author resubmits a draft after a request_changes round.
 
@@ -872,35 +769,27 @@ async def resubmit_draft(
     `wiki_draft_rounds`, clears `last_returned_note`, and flips the status
     back to pending so reviewers can look at it again.
     """
-    draft = await _load_draft(db, draft_id)
-    if draft.page_id:
-        page = await db.get(WikiPage, draft.page_id)
-        if page:
-            draft.page = page
+    draft = await _load_draft(db, user, draft_id, change=True)
 
     try:
         await contribution_service.resubmit_wiki_draft(
-            db, draft, user, body.content_md.strip(), author_note=body.note,
+            db, draft, user, _restored(restore_draft_links, draft, body.content_md.strip()), author_note=body.note,
         )
     except InvalidTransition as e:
         raise HTTPException(400, str(e))
     await db.commit()
     await db.refresh(draft)
-    return await _draft_response(db, draft)
+    return await _draft_response(db, user, draft)
 
 
 @router.post("/wiki/drafts/{draft_id}/withdraw", response_model=DraftResponse)
 async def withdraw_draft(
     draft_id: str,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Author withdraws a pending or needs_revision draft. Admin override allowed."""
-    draft = await _load_draft(db, draft_id)
-    if draft.page_id:
-        page = await db.get(WikiPage, draft.page_id)
-        if page:
-            draft.page = page
+    draft = await _load_draft(db, user, draft_id, change=True)
 
     try:
         await contribution_service.withdraw(db, wiki_draft_adapter, draft, user)
@@ -908,7 +797,7 @@ async def withdraw_draft(
         raise HTTPException(403, str(e))
     await db.commit()
     await db.refresh(draft)
-    return await _draft_response(db, draft)
+    return await _draft_response(db, user, draft)
 
 
 @router.get("/wiki/drafts/{draft_id}/rounds", response_model=list[DraftRoundResponse])
@@ -921,24 +810,23 @@ async def list_draft_rounds(
 
     Visible to: author, reviewers of the page's scope, admin.
     """
-    draft = await _load_draft(db, draft_id)
-    if user.role != "admin" and draft.author_id != user.id:
-        if not await _can_review_draft(db, user, draft):
-            raise HTTPException(403, "Insufficient permission to view this draft's rounds")
+    draft = await _load_draft(db, user, draft_id)
+    access = access_of(user)
 
     rows = (await db.execute(
         select(WikiDraftRound)
         .where(WikiDraftRound.draft_id == draft.id)
         .order_by(WikiDraftRound.round_no.asc())
     )).scalars().all()
+    mask = await LinkMask.load(db, access, [r.content_md for r in rows])
     return [
         DraftRoundResponse(
             id=r.id,
             round_no=r.round_no,
-            content_md=r.content_md,
+            content_md=show_draft(mask, draft, r.content_md),
             author_note=r.author_note,
             reviewer_return_note=r.reviewer_return_note,
-            ai_check_results=r.ai_check_results,
+            ai_check_results=_checks(access, r.ai_check_results),
             submitted_at=r.submitted_at.isoformat(),
         )
         for r in rows
@@ -953,42 +841,17 @@ async def list_draft_rounds(
 async def propose_create_page(
     body: ProposeCreateRequest,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Propose a brand new wiki page.
 
-    Contributor+ may file this. The page does NOT exist yet — it gets
-    materialised when an editor approves. Reviewer can override the
-    contributor's suggested slug / title / page_type / knowledge_type_slugs
+    The page does NOT exist yet — it gets materialised when another person
+    approves. The reviewer can override the author's suggested slug / title / page_type / knowledge_type_slugs
     before approve.
     """
-    # Contributor-level check, mirroring _can_propose for edit drafts.
-    if user.role != "admin":
-        perms = _get_user_permissions(user)
-        if body.scope_type == "department" and body.scope_id:
-            # own_dept perm only counts when proposing in the user's own dept.
-            if "wiki:write:all" not in perms and not (
-                "wiki:write:own_dept" in perms and body.scope_id in user.department_ids
-            ):
-                raise HTTPException(
-                    403,
-                    "Insufficient permission to propose pages in this department",
-                )
-        else:
-            if not has_any_permission(list(perms), "wiki", "write"):
-                raise HTTPException(403, "Insufficient permission to propose new pages")
-
-    # Refuse if the slug already exists in the target scope (the contributor
-    # should propose an edit on the existing page instead).
-    existing = await wiki_service.get_page_by_slug(
-        db, body.slug, scope_type=body.scope_type, scope_id=body.scope_id,
-    )
-    if existing is not None:
-        raise HTTPException(
-            409,
-            f"Slug '{body.slug}' already exists in {body.scope_type}. "
-            "Use propose_wiki_edit to edit the existing page.",
-        )
+    await require_new_page(db, user, body.scope_type, body.scope_id, body.knowledge_type_slugs, body.slug)
+    _restored(restore_links, user.id, body.content_md)  # refuses markers: a new page has no stored links
+    branch_id = await _own_branch(db, user, body.branch_id, body.scope_type, body.scope_id)
 
     suggested_metadata = {
         "slug": body.slug,
@@ -1010,8 +873,7 @@ async def propose_create_page(
         draft_kind="create",
         suggested_metadata=suggested_metadata,
     )
-    if hasattr(body, "branch_id") and body.branch_id:
-        draft.branch_id = body.branch_id
+    draft.branch_id = branch_id
     await log_audit(
         db, user, "create", "wiki_draft", str(draft.id),
         reason=f"propose new page: {body.slug}",
@@ -1019,7 +881,7 @@ async def propose_create_page(
     await contribution_service.notify_submitted(db, wiki_draft_adapter, draft, user)
     await db.commit()
     await db.refresh(draft)
-    return await _draft_response(db, draft)
+    return await _draft_response(db, user, draft)
 
 
 # ---------------------------------------------------------------------------
@@ -1030,7 +892,7 @@ async def propose_create_page(
 async def bulk_approve_drafts(
     body: BulkApproveRequest,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Approve many pending drafts in one request.
 
@@ -1042,13 +904,14 @@ async def bulk_approve_drafts(
     The whole operation is committed at the end so partial successes persist
     even if a single draft errors.
     """
+    access = access_of(user)
     results: list[BulkApproveItemResult] = []
     approved_count = 0
     skipped_count = 0
     errored_count = 0
 
     for did in body.draft_ids:
-        draft = await db.get(WikiPageDraft, did)
+        draft = await find_draft(db, access, did)
         if not draft:
             results.append(BulkApproveItemResult(
                 draft_id=did, status="error", message="Draft not found",
@@ -1062,7 +925,7 @@ async def bulk_approve_drafts(
             ))
             skipped_count += 1
             continue
-        if not await _can_review_draft(db, user, draft):
+        if not covers_draft_change(access, draft):
             results.append(BulkApproveItemResult(
                 draft_id=did, status="skipped",
                 message="Insufficient permission",

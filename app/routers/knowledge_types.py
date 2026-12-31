@@ -11,12 +11,13 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, field_validator
-from sqlalchemy import select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.database.models import Employee, KnowledgeType
-from app.services.auth_service import get_current_user, require_permission
+from app.database.models import Employee, KnowledgeType, Source, WikiPage
+from app.services.access import access_of, document_clause
+from app.services.auth_service import get_current_user, require_admin
 
 router = APIRouter()
 
@@ -60,20 +61,20 @@ class KnowledgeTypeOut(BaseModel):
 @router.get("/knowledge-types", response_model=list[KnowledgeTypeOut])
 async def list_knowledge_types(
     db: AsyncSession = Depends(get_db),
-    _user: Employee = Depends(get_current_user),
+    user: Employee = Depends(get_current_user),
 ):
-    """List all knowledge types, ordered by sort_order."""
-    from sqlalchemy import func
-
-    from app.database.models import Source
-
+    """The knowledge types the user has a right for, with the number of documents they may see."""
+    access = access_of(user)
     stmt = select(KnowledgeType).order_by(KnowledgeType.sort_order, KnowledgeType.name)
+    if not access.is_admin:
+        stmt = stmt.where(KnowledgeType.id.in_({p.type_id for p in access.view}))
     result = await db.execute(stmt)
     types = result.scalars().all()
 
     # Count sources per type
     count_stmt = (
         select(Source.knowledge_type_id, func.count(Source.id))
+        .where(document_clause(access, "view"))
         .group_by(Source.knowledge_type_id)
     )
     count_result = await db.execute(count_stmt)
@@ -94,10 +95,13 @@ async def list_knowledge_types(
 
 
 @router.post("/knowledge-types", status_code=201, response_model=KnowledgeTypeOut)
-async def create_knowledge_type(body: KnowledgeTypeCreate, db: AsyncSession = Depends(get_db), _user: Employee = require_permission("documents.create")):
+async def create_knowledge_type(body: KnowledgeTypeCreate, db: AsyncSession = Depends(get_db), _user: Employee = Depends(require_admin)):
     """Create a new knowledge type."""
     # Generate slug from name if not provided
     slug = body.slug or re.sub(r"[^a-z0-9-]", "", body.name.lower().replace(" ", "-"))
+
+    if not slug:
+        raise HTTPException(400, "The name needs at least one letter or digit without accent")
 
     # Check uniqueness
     existing = await db.execute(select(KnowledgeType).where(KnowledgeType.slug == slug))
@@ -136,16 +140,17 @@ async def update_knowledge_type(
     kt_id: str,
     body: KnowledgeTypeCreate,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("documents.edit"),
+    _user: Employee = Depends(require_admin),
 ):
     """Update a knowledge type."""
     kt = await db.get(KnowledgeType, uuid.UUID(kt_id))
     if not kt:
         raise HTTPException(404, "Knowledge type not found")
 
+    # Wiki pages and running jobs store the slug
+    if body.slug and body.slug != kt.slug:
+        raise HTTPException(400, "The slug of a knowledge type cannot be changed")
     kt.name = body.name
-    if body.slug:
-        kt.slug = body.slug
     kt.color = body.color
     kt.description = body.description
     await db.flush()
@@ -162,11 +167,17 @@ async def update_knowledge_type(
 
 
 @router.delete("/knowledge-types/{kt_id}")
-async def delete_knowledge_type(kt_id: str, db: AsyncSession = Depends(get_db), _user: Employee = require_permission("documents.delete")):
-    """Delete a knowledge type. Sources using it will have their type set to NULL."""
+async def delete_knowledge_type(kt_id: str, db: AsyncSession = Depends(get_db), _user: Employee = Depends(require_admin)):
+    """Delete a knowledge type that nothing uses any more, together with the rights for it."""
     kt = await db.get(KnowledgeType, uuid.UUID(kt_id))
     if not kt:
         raise HTTPException(404, "Knowledge type not found")
+    in_use = (await db.execute(select(or_(
+        exists().where(Source.knowledge_type_id == kt.id),
+        exists().where(WikiPage.knowledge_type_slugs.contains([kt.slug])),
+    )))).scalar()
+    if in_use:
+        raise HTTPException(409, "Documents or wiki pages still use this knowledge type. Change them first.")
     await db.delete(kt)
     return {"deleted": True, "slug": kt.slug}
 
@@ -175,7 +186,7 @@ async def delete_knowledge_type(kt_id: str, db: AsyncSession = Depends(get_db), 
 async def reorder_knowledge_types(
     order: list[str],
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("documents.edit"),
+    _user: Employee = Depends(require_admin),
 ):
     """
     Reorder knowledge types.

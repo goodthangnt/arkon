@@ -8,26 +8,23 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, field_validator
-from sqlalchemy import and_, func, select
-from sqlalchemy.orm import selectinload
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.database import get_db
 from app.database.models import (
     Employee,
     WikiBranch,
-    WikiPageDraft,
     WikiPage,
-    Department,
+    WikiPageDraft,
 )
+from app.routers.wiki_drafts import DraftResponse, _draft_response, _restored
 from app.services import wiki_service
+from app.services.access import access_of, branch_clause, covers_draft_change
 from app.services.audit_service import log_audit
-from app.services.auth_service import get_current_user
-from app.services.permission_engine import (
-    _get_user_permissions,
-    has_any_permission,
-)
-from app.routers.wiki_drafts import DraftResponse, _draft_response
+from app.services.auth_service import get_current_user, require_manager
+from app.services.wiki_links import restore_draft_links
 
 router = APIRouter()
 
@@ -95,24 +92,25 @@ class ResolveConflictRequest(BaseModel):
 # Permission helpers
 # ---------------------------------------------------------------------------
 
-async def _can_create_branch(db: AsyncSession, user: Employee, scope_type: str, scope_id: Optional[uuid.UUID]) -> bool:
-    if user.role == "admin":
-        return True
-    perms = _get_user_permissions(user)
-    if scope_type == "department" and scope_id:
-        if "wiki:write:all" in perms:
-            return True
-        if "wiki:write:own_dept" in perms and scope_id in user.department_ids:
-            return True
-        return False
-    return has_any_permission(list(perms), "wiki", "write")
-
-
-async def _can_review_branch(db: AsyncSession, user: Employee, scope_type: str, scope_id: Optional[uuid.UUID]) -> bool:
-    if user.role == "admin":
-        return True
-    perms = _get_user_permissions(user)
-    return "wiki:write:all" in perms
+async def _load_branch(
+    db: AsyncSession, user: Employee, branch_id: uuid.UUID, change: bool = False,
+) -> tuple[WikiBranch, list[WikiPageDraft]]:
+    """A visible branch with its drafts, or 404. `change` needs the right to upload for every draft."""
+    access = access_of(user)
+    branch = (await db.execute(
+        select(WikiBranch).where(WikiBranch.id == branch_id, branch_clause(access))
+    )).scalar_one_or_none()
+    if branch is None:
+        raise HTTPException(404, "Branch not found")
+    drafts = list((await db.execute(
+        select(WikiPageDraft)
+        .options(selectinload(WikiPageDraft.page))
+        .where(WikiPageDraft.branch_id == branch_id)
+        .order_by(WikiPageDraft.created_at.desc())
+    )).scalars())
+    if change and not all(covers_draft_change(access, d) for d in drafts):
+        raise HTTPException(403, "You do not have the right to change every page in this branch")
+    return branch, drafts
 
 
 async def _to_branch_response(db: AsyncSession, branch: WikiBranch) -> BranchResponse:
@@ -152,10 +150,13 @@ async def _to_branch_response(db: AsyncSession, branch: WikiBranch) -> BranchRes
 async def create_branch(
     body: BranchCreate,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Create a new named contribution branch."""
-    if not await _can_create_branch(db, user, body.scope_type, body.scope_id):
+    access = access_of(user)
+    if not access.is_admin and (
+        body.scope_type != "department" or body.scope_id not in access.departments("upload")
+    ):
         raise HTTPException(403, "You may not contribute in this scope")
 
     branch = WikiBranch(
@@ -185,8 +186,7 @@ async def list_branches(
     user: Employee = Depends(get_current_user),
 ):
     """List contribution branches with filters."""
-    stmt = select(WikiBranch)
-    filters = []
+    filters = [branch_clause(access_of(user))]
 
     if status:
         filters.append(WikiBranch.status == status)
@@ -197,10 +197,7 @@ async def list_branches(
     if mine:
         filters.append(WikiBranch.author_id == user.id)
 
-    if filters:
-        stmt = stmt.where(and_(*filters))
-
-    stmt = stmt.order_by(WikiBranch.updated_at.desc())
+    stmt = select(WikiBranch).where(*filters).order_by(WikiBranch.updated_at.desc())
     branches = (await db.execute(stmt)).scalars().all()
 
     # Map responses
@@ -217,23 +214,11 @@ async def get_branch(
     user: Employee = Depends(get_current_user),
 ):
     """Retrieve detailed branch information with associated page drafts."""
-    branch = await db.get(WikiBranch, branch_id)
-    if not branch:
-        raise HTTPException(404, "Branch not found")
-
+    branch, drafts = await _load_branch(db, user, branch_id)
     base = await _to_branch_response(db, branch)
-
-    # Fetch associated drafts
-    stmt = (
-        select(WikiPageDraft)
-        .where(WikiPageDraft.branch_id == branch_id)
-        .order_by(WikiPageDraft.created_at.desc())
-    )
-    drafts = (await db.execute(stmt)).scalars().all()
-
     draft_responses = []
     for d in drafts:
-        draft_responses.append(await _draft_response(db, d))
+        draft_responses.append(await _draft_response(db, user, d))
 
     return BranchDetailResponse(**base.model_dump(), drafts=draft_responses)
 
@@ -242,12 +227,10 @@ async def get_branch(
 async def submit_branch(
     branch_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Submit branch for merge review (draft -> pending_merge)."""
-    branch = await db.get(WikiBranch, branch_id)
-    if not branch:
-        raise HTTPException(404, "Branch not found")
+    branch, drafts = await _load_branch(db, user, branch_id, change=True)
 
     if branch.author_id != user.id and user.role != "admin":
         raise HTTPException(403, "Only the author of the branch can submit it")
@@ -255,15 +238,8 @@ async def submit_branch(
     if branch.status != "draft":
         raise HTTPException(400, "Only a branch that is still a draft can be submitted")
 
-    # Verify branch is not empty
-    stmt = select(func.count(WikiPageDraft.id)).where(WikiPageDraft.branch_id == branch.id)
-    count = (await db.execute(stmt)).scalar_one()
-    if count == 0:
+    if not drafts:
         raise HTTPException(400, "Your branch is empty. Add a page draft before you submit it.")
-
-    # Get associated drafts
-    stmt = select(WikiPageDraft).where(WikiPageDraft.branch_id == branch_id)
-    drafts = (await db.execute(stmt)).scalars().all()
 
     # Enqueue AI review for all drafts & trigger notifications
     from app.services.contribution_service import notify_submitted, wiki_draft_adapter
@@ -285,27 +261,19 @@ async def submit_branch(
 async def close_branch(
     branch_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Close/withdraw a branch and withdraw all its drafts."""
-    branch = await db.get(WikiBranch, branch_id)
-    if not branch:
-        raise HTTPException(404, "Branch not found")
+    branch, drafts = await _load_branch(db, user, branch_id, change=True)
 
-    is_author = branch.author_id == user.id
-    is_reviewer = await _can_review_branch(db, user, branch.scope_type, branch.scope_id)
-
-    if not is_author and not is_reviewer:
+    if branch.author_id != user.id and user.role != "admin":
         raise HTTPException(403, "You may not close this branch")
 
     if branch.status in ("merged", "closed"):
         raise HTTPException(400, "The branch is already closed or merged")
 
     # Withdraw all drafts
-    stmt = select(WikiPageDraft).where(WikiPageDraft.branch_id == branch_id)
-    drafts = (await db.execute(stmt)).scalars().all()
-
-    from app.services.contribution_service import withdraw, wiki_draft_adapter
+    from app.services.contribution_service import wiki_draft_adapter, withdraw
     for d in drafts:
         if d.status in ("pending", "needs_revision"):
             await withdraw(db, wiki_draft_adapter, d, user)
@@ -323,22 +291,16 @@ async def merge_branch(
     branch_id: uuid.UUID,
     body: MergeBranchRequest,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Atomically merge the branch (approve all drafts sequentially in a transaction)."""
-    branch = await db.get(WikiBranch, branch_id)
-    if not branch:
-        raise HTTPException(404, "Branch not found")
+    branch, drafts = await _load_branch(db, user, branch_id, change=True)
 
-    if not await _can_review_branch(db, user, branch.scope_type, branch.scope_id):
-        raise HTTPException(403, "You may not merge branches in this scope")
+    if user.role != "admin" and any(d.author_id == user.id for d in drafts):
+        raise HTTPException(403, "You cannot approve your own draft. Ask another editor to review it.")
 
     if branch.status != "pending_merge":
         raise HTTPException(400, "Only a branch that was submitted for merge can be merged")
-
-    # Fetch drafts in branch
-    stmt = select(WikiPageDraft).where(WikiPageDraft.branch_id == branch_id)
-    drafts = (await db.execute(stmt)).scalars().all()
 
     # Step 1: Pre-merge concurrency check (Detect mid-air collisions before executing writing)
     for d in drafts:
@@ -366,7 +328,10 @@ async def merge_branch(
                     reviewer_note=body.reviewer_note,
                 )
                 # Fire approved notifications
-                from app.services.contribution_service import notify_approved, wiki_draft_adapter
+                from app.services.contribution_service import (
+                    notify_approved,
+                    wiki_draft_adapter,
+                )
                 await notify_approved(db, wiki_draft_adapter, d, user)
 
             branch.status = "merged"
@@ -391,18 +356,16 @@ async def rebase_draft(
     draft_id: uuid.UUID,
     body: ResolveConflictRequest,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Resolve a conflict on a draft by applying resolved content and bumping base_version to current."""
-    branch = await db.get(WikiBranch, branch_id)
-    if not branch:
-        raise HTTPException(404, "Branch not found")
+    branch, drafts = await _load_branch(db, user, branch_id, change=True)
 
     if branch.author_id != user.id and user.role != "admin":
         raise HTTPException(403, "Only the author of the branch can resolve conflicts")
 
-    draft = await db.get(WikiPageDraft, draft_id)
-    if not draft or draft.branch_id != branch_id:
+    draft = next((d for d in drafts if d.id == draft_id), None)
+    if draft is None:
         raise HTTPException(404, "Draft not found in this branch")
 
     if not draft.page_id:
@@ -413,7 +376,7 @@ async def rebase_draft(
         raise HTTPException(404, "The original wiki page was not found")
 
     # Apply conflict resolution
-    draft.content_md = body.resolved_content_md
+    draft.content_md = _restored(restore_draft_links, draft, body.resolved_content_md)
     draft.base_version = page.version  # Align to latest live version!
     draft.status = "pending"
 
@@ -422,11 +385,8 @@ async def rebase_draft(
     await _enqueue_ai_review(db, draft)
 
     # Re-calculate branch conflict state
-    stmt = select(WikiPageDraft).where(WikiPageDraft.branch_id == branch_id)
-    all_drafts = (await db.execute(stmt)).scalars().all()
-
     still_conflict = False
-    for d in all_drafts:
+    for d in drafts:
         if d.draft_kind == "edit" and d.page_id:
             p = await db.get(WikiPage, d.page_id)
             if p and d.base_version is not None and d.base_version < p.version:
@@ -438,4 +398,4 @@ async def rebase_draft(
     await db.refresh(draft)
 
     await log_audit(db, user, "rebase_draft", "wiki_page_draft", str(draft.id))
-    return await _draft_response(db, draft)
+    return await _draft_response(db, user, draft)

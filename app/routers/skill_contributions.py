@@ -14,26 +14,23 @@ from loguru import logger
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload, selectinload
 
 from app.database import get_db
 from app.database.models import (
     Employee,
-    Skill,
     SkillContribution,
     SkillContributionStatus,
     SkillVersion,
 )
-from app.routers.skills import is_text_file
+from app.routers.skills import _find_skill, _require_departments, is_text_file
 from app.services import contribution_service
-from app.services.auth_service import (
-    get_current_user,
-    require_permission,
-)
+from app.services.access import access_of, contribution_departments, covers_contribution
+from app.services.auth_service import get_current_user, require_manager
 from app.services.contribution_service import (
     InvalidTransition,
     skill_contribution_adapter,
 )
-from app.services.permission_engine import _get_user_permissions
 from app.services.skill_service import SkillService
 
 router = APIRouter()
@@ -47,6 +44,40 @@ EDITABLE_STATUSES = (
     SkillContributionStatus.DRAFT.value,
     SkillContributionStatus.NEEDS_REVISION.value,
 )
+
+
+async def _load(
+    db: AsyncSession, user: Employee, contribution_id: uuid.UUID, *, edit: bool = False, review: bool = False,
+) -> SkillContribution:
+    """404 when the contribution is not visible, 403 when it may not be edited or reviewed.
+
+    Editing is for the author and admins. Both editing and reviewing need the
+    right to upload in every department of the skill.
+    """
+    access = access_of(user)
+    contribution = (await db.execute(
+        select(SkillContribution)
+        .options(selectinload(SkillContribution.skill), joinedload(SkillContribution.contributor))
+        .where(SkillContribution.id == contribution_id)
+    )).scalar_one_or_none()
+    if contribution is None or not covers_contribution(access, contribution, contribution.skill):
+        raise HTTPException(404, "Contribution not found")
+    if edit and not access.is_admin and contribution.contributor_id != user.id:
+        raise HTTPException(403, "Only the author can change this contribution")
+    if (edit or review) and not access.covers_skill(
+        "upload", contribution_departments(contribution, contribution.skill),
+    ):
+        raise HTTPException(403, "You do not have the right to change this skill")
+    return contribution
+
+
+def _to_response(contribution: SkillContribution, user: Employee) -> "SkillContributionResponse":
+    access = access_of(user)
+    resp = SkillContributionResponse.model_validate(contribution)
+    resp.contributor_name = contribution.contributor.name if contribution.contributor else "Unknown"
+    if not access.is_admin:
+        resp.scope_ids = [d for d in resp.scope_ids or [] if d in access.departments("view")]
+    return resp
 
 
 def _assert_editable(contribution: SkillContribution) -> None:
@@ -107,43 +138,42 @@ async def check_existing_draft(
     else:
         stmt = stmt.where(SkillContribution.title == title)
         
-    res = await db.execute(stmt)
-    draft = res.scalars().first()
-    return draft
+    res = await db.execute(stmt.options(selectinload(SkillContribution.skill)))
+    access = access_of(user)
+    draft = next((d for d in res.scalars() if covers_contribution(access, d, d.skill)), None)
+    # The page only asks whether there is one
+    return {"id": draft.id, "title": draft.title, "status": draft.status} if draft else None
 
 @router.post("/skill-contributions", response_model=SkillContributionResponse)
 async def create_skill_contribution(
     req: SkillContributionCreate,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Start a new skill contribution (fork from a version or create new)."""
-    perms = _get_user_permissions(user)
-    if user.role != "admin" and "skill:create:all" not in perms:
-        if "skill:create:own_dept" not in perms:
-            raise HTTPException(403, "Permission required: skill:create")
-
     if req.skill_id:
-        base_skill = await db.get(Skill, req.skill_id)
-        if base_skill and base_skill.is_system:
-            raise HTTPException(403, "System skills cannot be modified via contributions")
+        # The contribution belongs to the departments of the skill
+        await _find_skill(db, user, str(req.skill_id), change=True)
+        req.scope_type, req.scope_ids = "global", None
+    else:
+        _require_departments(user, req.scope_ids or [])
+        req.scope_type = "department" if req.scope_ids else "global"
 
     contribution = await SkillService.create_contribution(
         db, req.skill_id, req.base_version, user.id, req.title, req.scope_type, req.scope_ids
     )
-    return contribution
+    return _to_response(await _load(db, user, contribution.id), user)
 
 @router.get("/admin/skill-contributions", response_model=List[SkillContributionResponse])
 async def list_pending_skill_contributions(
     skill_id: Optional[uuid.UUID] = Query(None),
     db: AsyncSession = Depends(get_db),
-    admin: Employee = require_permission("skill:contribution:review"),
+    admin: Employee = Depends(require_manager),
 ):
-    """List skill contribution requests for admin review."""
-    from sqlalchemy import select
-    from sqlalchemy.orm import joinedload
-    
-    stmt = select(SkillContribution).options(joinedload(SkillContribution.contributor))
+    """List skill contributions that the user may review."""
+    stmt = select(SkillContribution).options(
+        joinedload(SkillContribution.contributor), selectinload(SkillContribution.skill),
+    )
     stmt = stmt.where(SkillContribution.status == SkillContributionStatus.PENDING.value)
     if skill_id:
         stmt = stmt.where(SkillContribution.skill_id == skill_id)
@@ -151,13 +181,11 @@ async def list_pending_skill_contributions(
     res = await db.execute(stmt)
     contributions = res.scalars().unique().all()
     
-    results = []
-    for c in contributions:
-        resp = SkillContributionResponse.model_validate(c)
-        resp.contributor_name = c.contributor.name if c.contributor else "Unknown"
-        results.append(resp)
-        
-    return results
+    access = access_of(admin)
+    return [
+        _to_response(c, admin) for c in contributions
+        if access.covers_skill("upload", contribution_departments(c, c.skill))
+    ]
 
 @router.get("/skill-contributions", response_model=List[SkillContributionResponse])
 async def list_skill_contributions(
@@ -166,10 +194,9 @@ async def list_skill_contributions(
     user: Employee = Depends(get_current_user),
 ):
     """List only the current user's skill contributions."""
-    from sqlalchemy import select
-    from sqlalchemy.orm import joinedload
-    
-    stmt = select(SkillContribution).options(joinedload(SkillContribution.contributor))
+    stmt = select(SkillContribution).options(
+        joinedload(SkillContribution.contributor), selectinload(SkillContribution.skill),
+    )
     
     if status:
         stmt = stmt.where(SkillContribution.status == status)
@@ -181,13 +208,8 @@ async def list_skill_contributions(
     res = await db.execute(stmt)
     contributions = res.scalars().unique().all()
     
-    results = []
-    for c in contributions:
-        resp = SkillContributionResponse.model_validate(c)
-        resp.contributor_name = c.contributor.name if c.contributor else "Unknown"
-        results.append(resp)
-        
-    return results
+    access = access_of(user)
+    return [_to_response(c, user) for c in contributions if covers_contribution(access, c, c.skill)]
 
 @router.get("/skill-contributions/{contribution_id}", response_model=SkillContributionResponse)
 async def get_skill_contribution(
@@ -196,37 +218,17 @@ async def get_skill_contribution(
     user: Employee = Depends(get_current_user),
 ):
     """Get details of a specific skill contribution."""
-    from sqlalchemy.orm import joinedload
-    contribution = await db.get(
-        SkillContribution, 
-        contribution_id,
-        options=[joinedload(SkillContribution.contributor)]
-    )
-    if not contribution:
-        raise HTTPException(404, "Contribution not found")
-    
-    if user.role != "admin" and str(contribution.contributor_id) != str(user.id) and "skill:contribution:review" not in _get_user_permissions(user):
-        logger.warning(f"[Auth] Access Denied for contribution {contribution_id}. Contributor: {contribution.contributor_id}, User: {user.id}")
-        raise HTTPException(403, "Access denied")
-    
-    resp = SkillContributionResponse.model_validate(contribution)
-    resp.contributor_name = contribution.contributor.name if contribution.contributor else "Unknown"
-    return resp
+    return _to_response(await _load(db, user, contribution_id), user)
 
 @router.delete("/skill-contributions/{contribution_id}")
 async def delete_skill_contribution(
     contribution_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Delete a skill contribution request and its storage."""
     from app.services.storage_service import storage_service
-    contribution = await db.get(SkillContribution, contribution_id)
-    if not contribution:
-        raise HTTPException(404, "Contribution not found")
-    
-    if user.role != "admin" and str(contribution.contributor_id) != str(user.id):
-        raise HTTPException(403, "Access denied")
+    contribution = await _load(db, user, contribution_id, edit=True)
     
     if user.role != "admin" and contribution.status == SkillContributionStatus.APPROVED.value:
         raise HTTPException(400, "Cannot delete an approved contribution")
@@ -246,12 +248,7 @@ async def list_skill_contribution_files(
 ):
     """List files in the temporary storage of a skill contribution."""
     from app.services.storage_service import storage_service
-    contribution = await db.get(SkillContribution, contribution_id)
-    if not contribution:
-        raise HTTPException(404, "Contribution not found")
-    
-    if user.role != "admin" and str(contribution.contributor_id) != str(user.id) and "skill:contribution:review" not in _get_user_permissions(user):
-        raise HTTPException(403, "Access denied")
+    contribution = await _load(db, user, contribution_id)
 
     if contribution.status == SkillContributionStatus.APPROVED.value:
         raise HTTPException(400, f"Cannot access contribution files in status: {contribution.status}")
@@ -284,12 +281,7 @@ async def get_skill_contribution_file_content(
 ):
     """Read content of a file in a skill contribution."""
     from app.services.storage_service import storage_service
-    contribution = await db.get(SkillContribution, contribution_id)
-    if not contribution:
-        raise HTTPException(404, "Contribution not found")
-    
-    if user.role != "admin" and str(contribution.contributor_id) != str(user.id) and "skill:contribution:review" not in _get_user_permissions(user):
-        raise HTTPException(403, "Access denied")
+    contribution = await _load(db, user, contribution_id)
         
     full_path = f"{contribution.storage_path}{path.lstrip('/')}"
     try:
@@ -304,16 +296,11 @@ async def rename_skill_contribution_file(
     old_path: str = Query(...),
     new_path: str = Query(...),
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Rename a file or folder in a skill contribution."""
     from app.services.storage_service import storage_service
-    contribution = await db.get(SkillContribution, contribution_id)
-    if not contribution:
-        raise HTTPException(404, "Contribution not found")
-    
-    if user.role != "admin" and str(contribution.contributor_id) != str(user.id):
-        raise HTTPException(403, "Access denied")
+    contribution = await _load(db, user, contribution_id, edit=True)
 
     _assert_editable(contribution)
 
@@ -336,16 +323,11 @@ async def delete_skill_contribution_file(
     contribution_id: uuid.UUID,
     path: str,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Delete a file or folder (prefix) from a skill contribution."""
     from app.services.storage_service import storage_service
-    contribution = await db.get(SkillContribution, contribution_id)
-    if not contribution:
-        raise HTTPException(404, "Contribution not found")
-    
-    if user.role != "admin" and str(contribution.contributor_id) != str(user.id):
-        raise HTTPException(403, "Access denied")
+    contribution = await _load(db, user, contribution_id, edit=True)
 
     _assert_editable(contribution)
 
@@ -361,16 +343,11 @@ async def upload_skill_contribution_file(
     file: UploadFile = File(...),
     path: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
-    current_user: Employee = Depends(get_current_user),
+    current_user: Employee = Depends(require_manager),
 ):
     """Upload a binary file to a skill contribution."""
     from app.services.storage_service import storage_service
-    contribution = await db.get(SkillContribution, contribution_id)
-    if not contribution:
-        raise HTTPException(404, "Contribution not found")
-    
-    if current_user.role != "admin" and str(contribution.contributor_id) != str(current_user.id):
-        raise HTTPException(403, "Access denied")
+    contribution = await _load(db, current_user, contribution_id, edit=True)
 
     _assert_editable(contribution)
 
@@ -422,16 +399,11 @@ async def put_skill_contribution_file(
     contribution_id: uuid.UUID,
     request: PutFileRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: Employee = Depends(get_current_user),
+    current_user: Employee = Depends(require_manager),
 ):
     """Create or update a text file in a skill contribution."""
     from app.services.storage_service import storage_service
-    contribution = await db.get(SkillContribution, contribution_id)
-    if not contribution:
-        raise HTTPException(404, "Contribution not found")
-    
-    if current_user.role != "admin" and str(contribution.contributor_id) != str(current_user.id):
-        raise HTTPException(403, "Access denied")
+    contribution = await _load(db, current_user, contribution_id, edit=True)
 
     _assert_editable(contribution)
 
@@ -478,15 +450,10 @@ async def put_skill_contribution_file(
 async def submit_skill_contribution(
     contribution_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Submit skill contribution for review."""
-    contribution = await db.get(SkillContribution, contribution_id)
-    if not contribution:
-        raise HTTPException(404, "Contribution not found")
-
-    if user.role != "admin" and str(contribution.contributor_id) != str(user.id):
-        raise HTTPException(403, "Access denied")
+    contribution = await _load(db, user, contribution_id, edit=True)
 
     if contribution.status not in (
         SkillContributionStatus.DRAFT.value,
@@ -506,43 +473,31 @@ async def approve_skill_contribution(
     contribution_id: uuid.UUID,
     req: Optional[SkillContributionApprove] = None,
     db: AsyncSession = Depends(get_db),
-    admin: Employee = require_permission("skill:contribution:review"),
+    admin: Employee = Depends(require_manager),
 ):
     """
     Approve and merge skill contribution into the main skill.
-    Enforces department-level review for non-admin users if scope is 'department'.
+    An existing skill keeps its departments unless the reviewer sets others.
     """
-    contribution = await db.get(SkillContribution, contribution_id)
-    if contribution.status in [SkillContributionStatus.APPROVED.value,SkillContributionStatus.REJECTED.value,]:
+    contribution = await _load(db, admin, contribution_id, review=True)
+    if contribution.status in [SkillContributionStatus.APPROVED.value, SkillContributionStatus.REJECTED.value]:
         raise HTTPException(400, "Contribution already approved")
-    
-    if not contribution:
-        raise HTTPException(404, "Contribution not found")
 
-    # Permission check: 
-    # 1. Global admins can approve anything.
-    # 2. If scope is 'global', any reviewer can approve.
-    # 3. If scope is 'department', reviewer must belong to one of the target departments.
-    if admin.role != "admin" and contribution.scope_type == "department":
-        target_dept_ids = {str(id) for id in (contribution.scope_ids or [])}
-        admin_dept_ids = {str(d) for d in admin.department_ids}
-        if not (target_dept_ids & admin_dept_ids):
-            raise HTTPException(
-                403,
-                "You do not have permission to approve contributions for these departments. "
-                "Reviewer must belong to one of the target departments."
-            )
-
-    # Use values from request if provided, otherwise default to None
-    final_scope_type = req.final_scope_type if req else None
-    final_scope_ids = req.final_scope_ids if req else None
+    final_departments = None
+    if req and (req.final_scope_type or req.final_scope_ids is not None):
+        if req.final_scope_type == "global":
+            final_departments = set()
+        elif req.final_scope_ids is not None:
+            final_departments = set(req.final_scope_ids)
+        else:
+            final_departments = contribution_departments(contribution, contribution.skill)
+        _require_departments(admin, final_departments)
 
     skill = await SkillService.approve_contribution(
         db,
         contribution_id,
         admin.id,
-        final_scope_type=final_scope_type,
-        final_scope_ids=final_scope_ids
+        final_department_ids=final_departments,
     )
     # Refresh and notify the contributor of the good news.
     contribution = await db.get(SkillContribution, contribution_id)
@@ -563,12 +518,13 @@ async def approve_skill_contribution(
 async def reject_skill_contribution(
     contribution_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    admin: Employee = require_permission("skill:contribution:review"),
+    admin: Employee = Depends(require_manager),
 ):
     """Reject a skill contribution request (moves back to draft)."""
-    contribution = await SkillService.reject_contribution(db, contribution_id)
+    contribution = await _load(db, admin, contribution_id, review=True)
     if contribution.status in [SkillContributionStatus.APPROVED.value, SkillContributionStatus.REJECTED.value]:
         raise HTTPException(400, "Contribution already approved")
+    contribution = await SkillService.reject_contribution(db, contribution_id)
     await contribution_service.notify_rejected(
         db, skill_contribution_adapter, contribution, admin,
     )
@@ -589,12 +545,10 @@ async def request_changes_on_skill_contribution(
     contribution_id: uuid.UUID,
     req: RequestChangesSkillRequest,
     db: AsyncSession = Depends(get_db),
-    admin: Employee = require_permission("skill:contribution:review"),
+    admin: Employee = Depends(require_manager),
 ):
     """Send a pending skill contribution back to its contributor for changes."""
-    contribution = await db.get(SkillContribution, contribution_id)
-    if not contribution:
-        raise HTTPException(404, "Contribution not found")
+    contribution = await _load(db, admin, contribution_id, review=True)
     try:
         await contribution_service.request_changes(
             db, skill_contribution_adapter, contribution, admin, req.reviewer_note,
@@ -609,12 +563,10 @@ async def request_changes_on_skill_contribution(
 async def resubmit_skill_contribution(
     contribution_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Contributor resubmits after changes. Flips status back to pending."""
-    contribution = await db.get(SkillContribution, contribution_id)
-    if not contribution:
-        raise HTTPException(404, "Contribution not found")
+    contribution = await _load(db, user, contribution_id, edit=True)
     try:
         await contribution_service.resubmit_skill_contribution(db, contribution, user)
     except InvalidTransition as e:
@@ -627,12 +579,10 @@ async def resubmit_skill_contribution(
 async def withdraw_skill_contribution(
     contribution_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(get_current_user),
+    user: Employee = Depends(require_manager),
 ):
     """Contributor withdraws a pending or needs_revision contribution."""
-    contribution = await db.get(SkillContribution, contribution_id)
-    if not contribution:
-        raise HTTPException(404, "Contribution not found")
+    contribution = await _load(db, user, contribution_id, edit=True)
     try:
         await contribution_service.withdraw(
             db, skill_contribution_adapter, contribution, user,
@@ -653,12 +603,7 @@ async def get_skill_contribution_diff_status(
     """
     from app.services.storage_service import storage_service
     
-    contribution = await db.get(SkillContribution, contribution_id)
-    if not contribution:
-        raise HTTPException(404, "Contribution not found")
-    
-    if user.role != "admin" and str(contribution.contributor_id) != str(user.id) and "skill:contribution:review" not in _get_user_permissions(user):
-        raise HTTPException(403, "Access denied")
+    contribution = await _load(db, user, contribution_id)
         
     contrib_files = storage_service.list_objects(contribution.storage_path, recursive=True)
     contrib_map = {f.object_name.replace(contribution.storage_path, "", 1).lstrip("/"): f for f in contrib_files}

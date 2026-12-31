@@ -1,6 +1,6 @@
 """
 Guards for running Arkon on a public address: no route may answer anonymously by
-accident, the OAuth page must not reflect input, and roles must not escalate.
+accident, and the OAuth page must not reflect input.
 
 These run without a DB or Redis.
 """
@@ -16,7 +16,6 @@ from urllib.parse import parse_qsl
 
 import httpx
 import pytest
-from fastapi import HTTPException
 from fastapi.routing import APIRoute
 
 from app.ai import registry as registry_module
@@ -25,10 +24,8 @@ from app.ai.providers.openai_provider import OpenAILLM
 from app.main import app
 from app.routers import oauth, rbac
 from app.routers.oauth import _is_allowed_redirect_uri, _login_form
-from app.routers import sources as sources_router
 from app.services import auth_service, kb_service
 from app.services.auth_service import get_current_user
-from app.services.permission_engine import can_access_skill
 from app.services.storage_service import safe_content_type
 
 # API routes that are public on purpose.
@@ -157,61 +154,6 @@ async def test_register_rejects_foreign_redirect():
             assert resp.status_code == 400
 
 
-# --- Roles -----------------------------------------------------------------
-
-def _person(role="employee", global_role="viewer"):
-    return SimpleNamespace(role=role, global_role=global_role)
-
-
-MANAGER = _person(global_role="knowledge_manager")
-
-
-@pytest.mark.parametrize("admin", [_person(role="admin"), _person(global_role="admin")])
-def test_only_admins_manage_admins(admin):
-    for kwargs in ({"target": admin}, {"target": MANAGER, "body": admin}, {"body": admin}):
-        with pytest.raises(HTTPException) as exc:
-            rbac._require_admin_for_admin(MANAGER, **kwargs)
-        assert exc.value.status_code == 403
-        rbac._require_admin_for_admin(admin, **kwargs)
-
-
-def test_manager_can_still_manage_employees():
-    rbac._require_admin_for_admin(MANAGER, _person(), _person(global_role="contributor"))
-
-
-class _FakeDb:
-    """Returns one employee and fails on any write."""
-
-    def __init__(self, employee):
-        self.employee = employee
-
-    async def get(self, *_):
-        return self.employee
-
-
-ADMIN_ID = "00000000-0000-0000-0000-000000000001"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("call", [
-    lambda db, body: rbac.create_employee(body, db, MANAGER),
-    lambda db, body: rbac.update_employee(ADMIN_ID, body, db, MANAGER),
-    lambda db, body: rbac.delete_employee(ADMIN_ID, db, MANAGER),
-    lambda db, body: rbac.add_employee_department(ADMIN_ID, None, db, MANAGER),
-    lambda db, body: rbac.remove_employee_department(ADMIN_ID, ADMIN_ID, db, MANAGER),
-    lambda db, body: rbac.toggle_employee(ADMIN_ID, db, MANAGER),
-    lambda db, body: rbac.generate_mcp_token(ADMIN_ID, db, MANAGER),
-    lambda db, body: rbac.revoke_mcp_token(ADMIN_ID, db, MANAGER),
-])
-async def test_every_employee_write_is_guarded(call):
-    body = rbac.EmployeeCreate(
-        name="x", email="x@example.org", password="long-enough", role="admin"
-    )
-    with pytest.raises(HTTPException) as exc:
-        await call(_FakeDb(_person(role="admin")), body)
-    assert exc.value.status_code == 403
-
-
 # --- URL sources -----------------------------------------------------------
 
 @pytest.mark.asyncio
@@ -304,36 +246,6 @@ def test_preview_types_are_kept(content_type):
     assert safe_content_type(content_type) == content_type
 
 
-# --- Object-level access ---------------------------------------------------
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("role,action,allowed", [
-    ("viewer", "read", True), ("viewer", "edit", False), ("viewer", "delete", False),
-    ("viewer", "create", False), ("contributor", "create", True), ("contributor", "delete", False),
-    ("knowledge_manager", "delete", True),
-])
-async def test_global_skill_needs_the_matching_permission(role, action, allowed):
-    user = SimpleNamespace(role="employee", global_role=role, department_ids=[])
-    assert await can_access_skill(None, user, SimpleNamespace(departments=[]), action) is allowed
-
-
-def test_contributor_cannot_file_into_another_department():
-    user = SimpleNamespace(role="employee", global_role="contributor", department_ids=["a"])
-    sources_router._require_own_departments(user, ["a"])
-    sources_router._require_own_departments(user, [])
-    with pytest.raises(HTTPException) as exc:
-        sources_router._require_own_departments(user, ["a", "b"])
-    assert exc.value.status_code == 403
-
-
-@pytest.mark.asyncio
-async def test_update_rejects_unknown_role():
-    body = rbac.EmployeeCreate(name="x", email="x@example.org", role="super_admin")
-    with pytest.raises(HTTPException) as exc:
-        await rbac.update_employee(ADMIN_ID, body, _FakeDb(_person()), MANAGER)
-    assert exc.value.status_code == 400
-
-
 def test_long_password_is_accepted():
     password = "ă" * 60
     assert auth_service.verify_password(password, auth_service.hash_password(password))
@@ -345,11 +257,7 @@ def test_every_internal_import_resolves():
     """Imports inside functions fail only when called, so check them all here."""
     missing = []
     root = Path(rbac.__file__).parents[2]
-    # Leftovers of the removed workspaces; nothing loads them
-    unused = {"scopes.py", "policy_engine.py"}
     for path in (root / "app").rglob("*.py"):
-        if path.name in unused:
-            continue
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if not isinstance(node, ast.ImportFrom) or node.level or not (node.module or "").startswith("app"):
                 continue

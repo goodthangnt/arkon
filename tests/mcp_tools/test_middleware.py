@@ -17,6 +17,7 @@ from typing import Optional
 import pytest
 
 from app.mcp.server import create_mcp_server
+from app.services.access import Access, Pair
 from app.services.mcp_auth_service import ResolvedIdentity
 
 # Tool tiers — keep this in sync with the @kb_tool decorations in
@@ -38,43 +39,30 @@ PUBLIC_TOOLS = {
     "get_knowledge_type_docs",
 }
 
-CONTRIBUTOR_TOOLS = {
+# Tools that need the right to upload somewhere
+CHANGE_TOOLS = {
     "propose_wiki_edit",
     "propose_wiki_create",
     "resubmit_draft",
     "withdraw_draft",
-}
-
-REVIEWER_TOOLS = {
     "list_pending_drafts",
     "review_draft",
     "approve_draft",
     "reject_draft",
     "request_changes_on_draft",
-}
-
-DIRECT_WRITE_TOOLS = {
     "edit_wiki_page",
     "create_wiki_page",
 }
 
-# `create_wiki_page` / `edit_wiki_page` ride the reviewer ladder
-# (see CAN_CREATE_WIKI_DIRECT = CAN_REVIEW_WIKI in app/mcp/permissions.py).
-ALL_TOOLS = PUBLIC_TOOLS | CONTRIBUTOR_TOOLS | REVIEWER_TOOLS | DIRECT_WRITE_TOOLS
+ALL_TOOLS = PUBLIC_TOOLS | CHANGE_TOOLS
+
+PAIR = Pair(uuid.uuid4(), uuid.uuid4(), "sop")
 
 
-def _identity(
-    *,
-    is_admin: bool = False,
-    permissions: Optional[list[str]] = None,
-) -> ResolvedIdentity:
+def _identity(**rights) -> ResolvedIdentity:
+    employee_id = uuid.uuid4()
     return ResolvedIdentity(
-        employee_id=uuid.uuid4(),
-        employee_name="Test User",
-        department_ids=[uuid.uuid4()],
-        department_names=["Test Dept"],
-        is_admin=is_admin,
-        permissions=permissions or [],
+        employee_id=employee_id, employee_name="Test User", access=Access(employee_id, **rights),
     )
 
 
@@ -104,35 +92,17 @@ async def test_admin_sees_every_tool(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_read_only_employee_sees_public_tools(monkeypatch):
+async def test_reader_sees_public_tools(monkeypatch):
     mcp = create_mcp_server()
-    _stub_identity(monkeypatch, _identity(
-        permissions=["wiki:read:own_dept", "doc:read:own_dept"],
-    ))
+    _stub_identity(monkeypatch, _identity(view=frozenset({PAIR})))
     assert await _visible(mcp) == PUBLIC_TOOLS
 
 
 @pytest.mark.asyncio
-async def test_wiki_write_own_dept_sees_contributor_plus_public(monkeypatch):
+async def test_right_to_upload_shows_every_tool(monkeypatch):
     mcp = create_mcp_server()
-    _stub_identity(monkeypatch, _identity(
-        permissions=["wiki:read:own_dept", "wiki:write:own_dept"],
-    ))
-    assert await _visible(mcp) == PUBLIC_TOOLS | CONTRIBUTOR_TOOLS
-
-
-@pytest.mark.asyncio
-async def test_wiki_write_all_sees_everything_short_of_admin_only(monkeypatch):
-    """wiki:write:all is the org-realm reviewer tier — covers reviewer and
-    direct-write tools as well."""
-    mcp = create_mcp_server()
-    _stub_identity(monkeypatch, _identity(
-        permissions=["wiki:read:own_dept", "wiki:write:all"],
-    ))
+    _stub_identity(monkeypatch, _identity(view=frozenset({PAIR}), upload=frozenset({PAIR})))
     assert await _visible(mcp) == ALL_TOOLS
-
-
-
 
 
 # ---------------------------------------------------------------------------

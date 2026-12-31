@@ -23,10 +23,10 @@ async def run(
     db: AsyncSession,
     content_md: str,
     self_page_id: Optional[uuid.UUID],
-    scope_type: str = "global",
-    scope_id: Optional[uuid.UUID] = None,
+    condition,
     draft_kind: str = "edit",
 ) -> list[dict]:
+    """`condition` limits the comparison to pages that every reviewer of the draft may see."""
     out: list[dict] = []
 
     # The duplicate check exists to catch contributors who propose a new page
@@ -63,8 +63,7 @@ async def run(
         }]
 
     pairs = await wiki_service.search_pages_semantic(
-        db, query_embedding=embedding, top_k=_DUP_LIMIT + 1,
-        scope_type=scope_type, scope_id=scope_id,
+        db, embedding, condition, top_k=_DUP_LIMIT + 1,
     )
     similar = []
     for page, sim in pairs:

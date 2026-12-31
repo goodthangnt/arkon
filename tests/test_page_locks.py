@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.ai.mrp import pipeline
+from app.services import wiki_service
 
 
 class FakeSession:
@@ -28,7 +28,7 @@ async def test_lock_order_does_not_depend_on_the_document():
     a, b = uuid.uuid4(), uuid.uuid4()
     keys = [(slug, "department", dep) for dep in (a, b) for slug in ("x", "y", "z")]
     first, second = FakeSession(), FakeSession()
-    await pipeline._lock_pages(first, keys)
-    await pipeline._lock_pages(second, keys[::-1])
+    await wiki_service.lock_pages(first, keys)
+    await wiki_service.lock_pages(second, keys[::-1])
     assert first.locks == second.locks == sorted(first.locks)
     assert len(first.locks) == 6 + 2  # the pages and the index of both departments

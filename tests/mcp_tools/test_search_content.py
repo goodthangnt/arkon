@@ -15,13 +15,14 @@ from app.mcp.search_content import (
     render_page_contents,
 )
 from app.mcp.server import create_mcp_server
+from app.services.access import Access
 from app.services.mcp_auth_service import ResolvedIdentity
 
 
 def _page(slug, content, summary="Short summary"):
     return SimpleNamespace(
         slug=slug, title=slug, summary=summary, content_md=content,
-        page_type="concept", knowledge_type_slugs=[],
+        page_type="concept", knowledge_type_slugs=[], id=uuid.uuid4(), scope_id=None,
     )
 
 
@@ -73,7 +74,7 @@ def search(monkeypatch):
 
     async def run(pages):
         identity = ResolvedIdentity(
-            employee_id=uuid.uuid4(), employee_name="Test User", is_admin=True,
+            employee_id=uuid.uuid4(), employee_name="Test User", access=Access(uuid.uuid4(), is_admin=True),
         )
 
         async def get_identity():
@@ -94,15 +95,11 @@ def search(monkeypatch):
         async def persist(**kwargs):
             logged.append(kwargs)
 
-        async def no_sources(*args, **kwargs):
-            return None
-
         @asynccontextmanager
         async def session():
             yield None
 
         monkeypatch.setattr("app.mcp.tools._get_identity", get_identity)
-        monkeypatch.setattr("app.mcp.tools._get_allowed_source_ids", no_sources)
         monkeypatch.setattr(database, "async_session_factory", session)
         monkeypatch.setattr(registry.ProviderRegistry, "get_embedding", get_embedding)
         monkeypatch.setattr(wiki_service, "search_pages_semantic", hits)

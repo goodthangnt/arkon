@@ -149,6 +149,18 @@
       "reason": {
         "OmniRoute: writing {0}, images {1}, address changed: {2}, key changed: {3}, saved although the quota is used up: {4}": "OmniRoute: mô hình viết {0}, mô hình đọc ảnh {1}, đổi địa chỉ: {2}, đổi khóa: {3}, lưu dù đã hết hạn mức: {4}"
       }
+    },
+    "update:access_grant": {
+      "reason": {
+        "Access removed: {0} / {1}": "Bỏ quyền: {0} / {1}",
+        "View allowed: {0} / {1}": "Cho xem: {0} / {1}",
+        "View and upload allowed: {0} / {1}": "Cho xem và tải lên: {0} / {1}"
+      }
+    },
+    "update:source": {
+      "reason": {
+        "{0} — text stays in: {1}": "{0} — nội dung còn lại trong: {1}"
+      }
     }
   }
 }

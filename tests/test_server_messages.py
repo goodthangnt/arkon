@@ -24,8 +24,7 @@ VI = FRONTEND / "lib" / "i18n" / "vi"
 
 pytestmark = pytest.mark.skipif(not VI.exists(), reason="needs the frontend source")
 
-# Answered to programs only, or not loaded at all
-SKIPPED_FILES = {"scopes.py", "policy_engine.py"}
+# Answered to programs only
 SKIPPED_FOLDERS = {"mcp", "scripts"}
 
 MESSAGE_FIELDS = {"progress_message", "error_message", "message", "notes", "warning", "instructions"}
@@ -201,7 +200,7 @@ def _sources():
     app = ROOT / "app"
     return [
         Messages(p) for p in sorted(app.rglob("*.py"))
-        if p.name not in SKIPPED_FILES and p.relative_to(app).parts[0] not in SKIPPED_FOLDERS
+        if p.relative_to(app).parts[0] not in SKIPPED_FOLDERS
     ]
 
 

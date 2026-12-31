@@ -7,8 +7,9 @@ upsert, refresh_links() re-parses the content and rewrites the wiki_links
 edge table so 1-2 hop graph queries (backlinks, neighborhood) stay fast in
 PostgreSQL — no separate graph DB needed.
 
-Scope support: every page belongs to a scope (global or workspace). Query
-functions accept scope_type/scope_id to isolate results. Default is global.
+Every page belongs to a scope, a department or global. Functions that answer a
+reader take an Access or a condition made from it (app/services/access.py);
+functions of the compiler take scope and knowledge type.
 """
 
 import re
@@ -17,11 +18,27 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from loguru import logger
-from sqlalchemy import and_, delete, func, or_, select, text
+from sqlalchemy import ARRAY, Text, and_, cast, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
-from app.database.models import WikiLink, WikiPage, WikiPageDraft, WikiPageRevision
+from app.database.models import (
+    KnowledgeType,
+    Source,
+    SourceDepartment,
+    WikiLink,
+    WikiPage,
+    WikiPageDraft,
+    WikiPageRevision,
+)
+from app.services.access import (
+    RESERVED_SLUGS,
+    UNTYPED,
+    Access,
+    page_clause,
+    types_within,
+)
 
 # Reserved page slugs — these are regular WikiPage rows but treated specially.
 INDEX_SLUG = "_index"
@@ -32,7 +49,7 @@ HOT_SLUG = "_hot"
 PAGE_TYPES = {"entity", "concept", "source", "topic", "index", "log", "hot"}
 
 # `[[slug]]` or `[[slug|display text]]` — captures the slug only.
-_WIKILINK_RE = re.compile(r"\[\[([^\]\|]+)(?:\|[^\]]*)?]]")
+WIKILINK_RE = re.compile(r"\[\[([^\]\|]+)(?:\|[^\]]*)?]]")
 
 
 # ---------------------------------------------------------------------------
@@ -46,74 +63,42 @@ def _scope_filter(scope_type: str = "global", scope_id: Optional[uuid.UUID] = No
     return and_(WikiPage.scope_type == scope_type, WikiPage.scope_id.is_(None))
 
 
-def _scope_filter_with_dept(department_ids: Optional[list[uuid.UUID]] = None):
-    """OR-filter: global pages + department pages visible to the given dept members.
+def fitting(scope_type: str, scope_id: Optional[uuid.UUID], type_slug: Optional[str]):
+    """Condition: pages of a scope that a document of this type may be compared and merged with."""
+    return and_(_scope_filter(scope_type, scope_id), types_within([type_slug or UNTYPED]))
 
-    DEPRECATED for MCP read paths — does NOT include project-scoped pages,
-    which made wiki pages of workspaces invisible to their own members. Use
-    `_scope_filter_for_identity` instead.
+
+def fits(type_slugs: list[str], type_slug: Optional[str]) -> bool:
+    """Equal to the type part of `fitting`, for a loaded page."""
+    return bool(type_slugs) and set(type_slugs) <= {type_slug or UNTYPED}
+
+
+async def lock_pages(session: AsyncSession, keys: list[tuple[str, str, Optional[uuid.UUID]]]) -> None:
+    """Lock pages (slug, scope type, scope id), and the index of their scopes, until the
+    transaction ends.
+
+    Everything that merges, retypes or detaches pages takes these locks in the same
+    order, so that two of them can never wait for each other. The lock on the index
+    lets only one of them work in a scope at a time.
     """
-    if department_ids:
-        return or_(
-            and_(WikiPage.scope_type == "global", WikiPage.scope_id.is_(None)),
-            and_(WikiPage.scope_type == "department", WikiPage.scope_id.in_(department_ids)),
-        )
-    return _scope_filter("global")
-
-
-def _scope_filter_for_identity(
-    department_ids: Optional[list[uuid.UUID]] = None,
-    project_ids: Optional[list[uuid.UUID]] = None,
-):
-    """OR-filter for the MCP read path: every wiki page the user can see.
-
-    Includes:
-      - All global pages.
-      - Department pages of every department the user belongs to.
-      - Project pages of every workspace the user is a member of.
-
-    Without the project branch, members of a workspace cannot find their own
-    workspace's wiki pages via search — they fall through to raw-source
-    drill-down and assume the page doesn't exist.
-    """
-    clauses = [and_(WikiPage.scope_type == "global", WikiPage.scope_id.is_(None))]
-    if department_ids:
-        clauses.append(
-            and_(WikiPage.scope_type == "department", WikiPage.scope_id.in_(department_ids))
-        )
-    if project_ids:
-        clauses.append(
-            and_(WikiPage.scope_type == "project", WikiPage.scope_id.in_(project_ids))
-        )
-    return or_(*clauses)
-
-
-def _inverse_scope_filter_for_identity(
-    department_ids: Optional[list[uuid.UUID]] = None,
-    project_ids: Optional[list[uuid.UUID]] = None,
-):
-    """Pages OUTSIDE the user's accessible scope — used by out-of-scope hints.
-
-    Excludes global pages (everyone sees those) so the inverse is just:
-      - Department pages of departments the user does NOT belong to.
-      - Project pages of workspaces the user is NOT a member of.
-    """
-    project_clause = (
-        and_(WikiPage.scope_type == "project", WikiPage.scope_id.notin_(project_ids))
-        if project_ids
-        else WikiPage.scope_type == "project"
-    )
-    dept_clause = (
-        and_(WikiPage.scope_type == "department", WikiPage.scope_id.notin_(department_ids))
-        if department_ids
-        else WikiPage.scope_type == "department"
-    )
-    return or_(dept_clause, project_clause)
+    names = {f"{slug}:{st}:{sid}" for slug, st, sid in keys} | {f"_index:{st}:{sid}" for _, st, sid in keys}
+    ids = (await session.execute(
+        select(func.hashtext(func.unnest(cast(sorted(names), ARRAY(Text)))))
+    )).scalars().all()
+    for lock_id in sorted(set(ids)):
+        await session.execute(select(func.pg_advisory_xact_lock(lock_id)))
 
 
 # ---------------------------------------------------------------------------
 # Wikilink parsing & graph maintenance
 # ---------------------------------------------------------------------------
+
+def check_new_slug(slug: str) -> None:
+    """Refuse a slug that a person chose for a new page and that has a special meaning."""
+    # "restricted/" marks links that a reader may not see
+    if not slug or slug in RESERVED_SLUGS or slug.startswith("restricted/") or any(c.isspace() for c in slug):
+        raise ValueError(f"Invalid slug for new page: '{slug}'")
+
 
 def extract_wikilinks(content_md: str) -> list[str]:
     """Return the list of slugs referenced by `[[slug]]` patterns, deduped."""
@@ -121,7 +106,7 @@ def extract_wikilinks(content_md: str) -> list[str]:
         return []
     seen: set[str] = set()
     out: list[str] = []
-    for match in _WIKILINK_RE.finditer(content_md):
+    for match in WIKILINK_RE.finditer(content_md):
         slug = match.group(1).strip()
         if slug and slug not in seen:
             seen.add(slug)
@@ -153,108 +138,73 @@ async def refresh_links(
     )
 
 
-async def get_backlinks(
-    session: AsyncSession,
-    slug: str,
-    scope_type: Optional[str] = None,
-    scope_id: Optional[uuid.UUID] = None,
-) -> list[str]:
-    """Slugs of pages that link to `slug`.
+def visible_edges(access: Access):
+    """Links between two pages that the reader may both see, as a subquery.
 
-    If scope filters are given, only return slugs of origin pages in the same
-    scope OR in global scope (global referrers are visible from any scope).
+    The target is the page with that slug in the scope of the origin, or a global one.
     """
-    stmt = (
-        select(WikiPage.slug)
-        .join(WikiLink, WikiLink.from_page_id == WikiPage.id)
-        .where(WikiLink.to_slug == slug)
-    )
-    if scope_type is not None:
-        stmt = stmt.where(
+    origin, target = aliased(WikiPage), aliased(WikiPage)
+    return (
+        select(
+            origin.id.label("from_id"), origin.slug.label("from_slug"),
+            target.id.label("to_id"), target.slug.label("to_slug"),
+        )
+        .select_from(WikiLink)
+        .join(origin, origin.id == WikiLink.from_page_id)
+        .join(target, and_(
+            target.slug == WikiLink.to_slug,
             or_(
-                and_(WikiPage.scope_type == scope_type, WikiPage.scope_id == scope_id) if scope_id is not None
-                else and_(WikiPage.scope_type == scope_type, WikiPage.scope_id.is_(None)),
-                and_(WikiPage.scope_type == "global", WikiPage.scope_id.is_(None)),
-            )
-        )
-    result = await session.execute(stmt.distinct())
-    return [row[0] for row in result.all()]
-
-
-async def get_outlinks(
-    session: AsyncSession,
-    slug: str,
-    scope_type: str = "global",
-    scope_id: Optional[uuid.UUID] = None,
-) -> list[str]:
-    """Slugs that the page (`slug`, scope) links to."""
-    page = await get_page_by_slug(session, slug, scope_type=scope_type, scope_id=scope_id)
-    if page is None:
-        return []
-    result = await session.execute(
-        select(WikiLink.to_slug).where(WikiLink.from_page_id == page.id)
+                and_(target.scope_type == origin.scope_type, target.scope_id.is_not_distinct_from(origin.scope_id)),
+                target.scope_type == "global",
+            ),
+        ))
+        .where(page_clause(access, "view", origin), page_clause(access, "view", target))
+        .distinct()
+        .subquery()
     )
-    return [row[0] for row in result.all()]
 
 
-async def get_neighborhood(
-    session: AsyncSession,
-    slug: str,
-    depth: int = 1,
-) -> dict:
+async def get_backlinks(session: AsyncSession, access: Access, page: WikiPage) -> list[str]:
+    """Slugs of visible pages that link to `page`."""
+    edges = visible_edges(access)
+    return sorted(set((await session.execute(
+        select(edges.c.from_slug).where(edges.c.to_id == page.id)
+    )).scalars()))
+
+
+async def get_outlinks(session: AsyncSession, access: Access, page: WikiPage) -> list[str]:
+    """Slugs of visible pages that `page` links to."""
+    edges = visible_edges(access)
+    return sorted(set((await session.execute(
+        select(edges.c.to_slug).where(edges.c.from_id == page.id)
+    )).scalars()))
+
+
+async def get_neighborhood(session: AsyncSession, access: Access, page: WikiPage, depth: int = 1) -> dict:
+    """Nodes (slug, title, page_type) and links within `depth` hops, in both directions.
+
+    Hidden pages are left out before walking, so they never connect two visible ones.
     """
-    Return nodes (slug, title, page_type) and edges within `depth` hops of `slug`.
-    Uses an undirected recursive CTE — useful for Obsidian-style graph view.
-    """
-    depth = max(1, min(depth, 3))  # cap at 3 hops to keep queries cheap
-    # Recursive CTE walking both directions over (origin_slug, target_slug)
-    # tuples derived from wiki_links joined with wiki_pages on from_page_id.
-    # WITH RECURSIVE is required because `walk` self-references inside its
-    # own definition. Without the RECURSIVE keyword Postgres treats `walk` as
-    # not-yet-defined when it parses the second arm of the UNION, raising
-    # `relation "walk" does not exist`. The `edges` non-recursive CTE is
-    # allowed in the same WITH clause as long as RECURSIVE is set once.
-    cte_sql = text(
-        """
-        WITH RECURSIVE edges AS (
-            SELECT wp.slug AS from_slug, wl.to_slug AS to_slug
-            FROM wiki_links wl
-            JOIN wiki_pages wp ON wp.id = wl.from_page_id
-        ),
-        walk(slug, dist) AS (
-            SELECT CAST(:start AS varchar), 0
-          UNION
-            SELECT
-              CASE WHEN e.from_slug = w.slug THEN e.to_slug ELSE e.from_slug END,
-              w.dist + 1
-            FROM walk w
-            JOIN edges e
-              ON e.from_slug = w.slug OR e.to_slug = w.slug
-            WHERE w.dist < :depth
+    edges = visible_edges(access)
+    found, new = {page.id}, {page.id}
+    for _ in range(max(1, min(depth, 3))):  # 3 hops keep the queries cheap
+        rows = await session.execute(
+            select(edges.c.from_id, edges.c.to_id).where(or_(edges.c.from_id.in_(new), edges.c.to_id.in_(new)))
         )
-        SELECT DISTINCT slug FROM walk
-        """
-    )
-    rows = await session.execute(cte_sql, {"start": slug, "depth": depth})
-    slugs = [r[0] for r in rows.all()]
-    if not slugs:
-        return {"nodes": [], "edges": []}
-
-    pages_result = await session.execute(
-        select(WikiPage.slug, WikiPage.title, WikiPage.page_type)
-        .where(WikiPage.slug.in_(slugs))
-    )
-    nodes = [
-        {"slug": r.slug, "title": r.title, "page_type": r.page_type}
-        for r in pages_result.all()
-    ]
-    edges_result = await session.execute(
-        select(WikiPage.slug.label("from_slug"), WikiLink.to_slug)
-        .join(WikiLink, WikiLink.from_page_id == WikiPage.id)
-        .where(and_(WikiPage.slug.in_(slugs), WikiLink.to_slug.in_(slugs)))
-    )
-    edges = [{"from": r.from_slug, "to": r.to_slug} for r in edges_result.all()]
-    return {"nodes": nodes, "edges": edges}
+        new = {id_ for row in rows for id_ in row} - found
+        if not new:
+            break
+        found |= new
+    nodes = (await session.execute(
+        select(WikiPage.slug, WikiPage.title, WikiPage.page_type).where(WikiPage.id.in_(found))
+    )).all()
+    links = (await session.execute(
+        select(edges.c.from_slug, edges.c.to_slug).where(edges.c.from_id.in_(found), edges.c.to_id.in_(found))
+    )).all()
+    return {
+        "nodes": [{"slug": n.slug, "title": n.title, "page_type": n.page_type} for n in nodes],
+        "edges": [{"from": e.from_slug, "to": e.to_slug} for e in links],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -264,135 +214,101 @@ async def get_neighborhood(
 async def get_page_by_slug(
     session: AsyncSession,
     slug: str,
-    allowed_kt_slugs: Optional[list[str]] = None,
     scope_type: str = "global",
     scope_id: Optional[uuid.UUID] = None,
 ) -> Optional[WikiPage]:
+    """Fetch a page by slug within one scope. No right is checked; readers use `access.find_page`."""
+    return (await session.execute(
+        select(WikiPage).where(WikiPage.slug == slug, _scope_filter(scope_type, scope_id))
+    )).scalars().first()
+
+
+async def type_slug_of(session: AsyncSession, source_id: uuid.UUID) -> Optional[str]:
+    """The slug of the document's knowledge type as it is stored now."""
+    return (await session.execute(
+        select(KnowledgeType.slug).join(Source, Source.knowledge_type_id == KnowledgeType.id)
+        .where(Source.id == source_id)
+    )).scalar()
+
+
+async def global_pages_for(session: AsyncSession, source_id: uuid.UUID):
+    """Condition for the global pages that may be read while a document is compiled.
+
+    None for a document with a department: global pages are for admins only, so
+    their text must not get into pages of a department.
     """
-    Fetch a page by slug within a specific scope. If `allowed_kt_slugs` is
-    given (RBAC), only return the page when it overlaps the allowed set or is
-    a reserved slug.
-    """
-    stmt = select(WikiPage).where(
-        WikiPage.slug == slug,
-        _scope_filter(scope_type, scope_id),
-    )
-    result = await session.execute(stmt)
-    page = result.scalars().first()
-    if page is None:
+    in_department = (await session.execute(
+        select(SourceDepartment.source_id).where(SourceDepartment.source_id == source_id).limit(1)
+    )).first()
+    if in_department:
         return None
-    if allowed_kt_slugs is None or slug in (INDEX_SLUG, LOG_SLUG, HOT_SLUG):
-        return page
-    if not page.knowledge_type_slugs:
-        return page
-    if any(s in allowed_kt_slugs for s in page.knowledge_type_slugs):
-        return page
-    return None
+    return fitting("global", None, await type_slug_of(session, source_id))
 
 
-async def get_page_by_slug_any_scope(
-    session: AsyncSession,
-    slug: str,
-) -> Optional[WikiPage]:
-    """
-    Fetch a page by slug across ALL scopes (no scope filtering).
-    Used as a fallback when no explicit scope is specified, e.g. global graph view
-    clicking on a workspace-scoped wiki page.
-    """
-    stmt = select(WikiPage).where(WikiPage.slug == slug).limit(1)
-    result = await session.execute(stmt)
-    return result.scalars().first()
+async def get_page_where(session: AsyncSession, slug: str, condition) -> Optional[WikiPage]:
+    """The page with this slug that meets `condition`; nothing without a condition."""
+    if condition is None:
+        return None
+    return (await session.execute(select(WikiPage).where(WikiPage.slug == slug, condition))).scalars().first()
 
 
 async def list_pages(
     session: AsyncSession,
+    access: Access,
     page_type: Optional[str] = None,
     knowledge_type_slug: Optional[str] = None,
-    allowed_kt_slugs: Optional[list[str]] = None,
     query: Optional[str] = None,
     limit: int = 50,
     offset: int = 0,
-    scope_type: str = "global",
-    scope_id: Optional[uuid.UUID] = None,
-    department_ids: Optional[list[uuid.UUID]] = None,
-    project_ids: Optional[list[uuid.UUID]] = None,
-    all_scopes: bool = False,
 ) -> list[WikiPage]:
-    """List pages with filtering within a scope.
-
-    Scope behaviour:
-      - `all_scopes=True`: no scope filter at all (admin bypass).
-      - `department_ids` (and optionally `project_ids`) given: union of global
-        + every department the user belongs to + every workspace the user is
-        a member of.
-      - Otherwise: exact `scope_type`/`scope_id` (pipeline write path).
-    """
-    if all_scopes:
-        scope_clause = None
-    elif department_ids or project_ids:
-        scope_clause = _scope_filter_for_identity(department_ids, project_ids)
-    else:
-        scope_clause = _scope_filter(scope_type, scope_id)
+    """Pages the reader may see, newest first."""
     stmt = (
         select(WikiPage)
-        .where(WikiPage.slug.notin_([INDEX_SLUG, LOG_SLUG, HOT_SLUG]))
+        .where(page_clause(access, "view"))
         .order_by(WikiPage.updated_at.desc())
         .limit(limit)
         .offset(offset)
     )
-    if scope_clause is not None:
-        stmt = stmt.where(scope_clause)
     if page_type:
         stmt = stmt.where(WikiPage.page_type == page_type)
     if knowledge_type_slug:
         stmt = stmt.where(WikiPage.knowledge_type_slugs.any(knowledge_type_slug))  # type: ignore[arg-type]
-    if allowed_kt_slugs:
-        stmt = stmt.where(
-            or_(
-                WikiPage.knowledge_type_slugs.overlap(allowed_kt_slugs),
-                func.cardinality(WikiPage.knowledge_type_slugs) == 0,
-            )
-        )
     if query:
-        stmt = stmt.where(
-            or_(
-                WikiPage.title.ilike(f"%{query}%"),
-                WikiPage.slug.ilike(f"%{query}%"),
-                WikiPage.content_md.ilike(f"%{query}%"),
-            )
-        )
-    result = await session.execute(stmt)
-    return list(result.scalars().all())
+        fields = [WikiPage.title.ilike(f"%{query}%"), WikiPage.slug.ilike(f"%{query}%")]
+        if access.is_admin:
+            # The stored text contains links that others get masked. A hit on one
+            # of those words would tell that a hidden page exists.
+            fields.append(WikiPage.content_md.ilike(f"%{query}%"))
+        stmt = stmt.where(or_(*fields))
+    return list((await session.execute(stmt)).scalars().all())
+
+
+def _exact_distance(embedding, query_embedding: list[float]):
+    """Distance in a form that the vector index does not match, so that every row is compared.
+
+    The index is searched first and the condition applied afterwards, and it does not
+    reach every row. A reader with few rights could get no hit although a good one
+    exists. Comparing only the rows that meet the condition is exact, and fast for
+    some ten thousand rows. Far above that, measure again.
+    """
+    return embedding.cosine_distance(query_embedding) + 0
 
 
 async def search_pages_semantic(
     session: AsyncSession,
     query_embedding: list[float],
+    condition,
     top_k: int = 10,
-    allowed_kt_slugs: Optional[list[str]] = None,
-    scope_type: str = "global",
-    scope_id: Optional[uuid.UUID] = None,
     spec_id: Optional[str] = None,
-    department_ids: Optional[list[uuid.UUID]] = None,
-    project_ids: Optional[list[uuid.UUID]] = None,
-    inverse_scope: bool = False,
-    all_scopes: bool = False,
 ) -> list[tuple[WikiPage, float]]:
     """
-    Cosine-similarity search over wiki page embeddings within a scope.
+    Cosine-similarity search over the wiki pages that meet `condition`: `page_clause`
+    for a reader, `fitting` for the compiler.
 
     Embeddings live in per-dimension tables (`wiki_page_embeddings_<dim>`).
     The active embedding model spec determines which table to query and which
     `model_spec_id` rows to filter to. Pass `spec_id` explicitly to override —
     only used by tests and internal tooling.
-
-    Scope behaviour:
-      - If `department_ids` or `project_ids` is given: returns pages from
-        global + user's departments + user's workspaces (MCP read path).
-      - If `inverse_scope=True`: returns pages OUTSIDE that scope (other
-        departments, workspaces the user isn't a member of). Used to surface
-        "you don't have access" hints.
-      - Otherwise uses exact scope_type/scope_id matching (pipeline write path).
 
     Returns (page, similarity) pairs sorted by similarity descending. Returns
     an empty list if no active embedding model is configured.
@@ -409,76 +325,40 @@ async def search_pages_semantic(
 
     spec = get_spec(spec_id)
     Emb = get_embedding_model_for_dim(spec.dimension)
-
-    if all_scopes and not inverse_scope:
-        scope_clause = None
-    elif inverse_scope:
-        scope_clause = _inverse_scope_filter_for_identity(department_ids, project_ids)
-    elif department_ids or project_ids:
-        scope_clause = _scope_filter_for_identity(department_ids, project_ids)
-    else:
-        scope_clause = _scope_filter(scope_type, scope_id)
-
-    where_clauses = [
-        Emb.model_spec_id == spec.id,
-        WikiPage.slug.notin_([INDEX_SLUG, LOG_SLUG, HOT_SLUG]),
-    ]
-    if scope_clause is not None:
-        where_clauses.append(scope_clause)
-
-    stmt = (
+    result = await session.execute(
         select(
             WikiPage,
             (1 - Emb.embedding.cosine_distance(query_embedding)).label("similarity"),
         )
         .join(Emb, Emb.page_id == WikiPage.id)
-        .where(and_(*where_clauses))
-        .order_by(Emb.embedding.cosine_distance(query_embedding))
+        .where(Emb.model_spec_id == spec.id, WikiPage.slug.not_in(RESERVED_SLUGS), condition)
+        .order_by(_exact_distance(Emb.embedding, query_embedding))
         .limit(top_k)
     )
-    if allowed_kt_slugs:
-        stmt = stmt.where(
-            or_(
-                WikiPage.knowledge_type_slugs.overlap(allowed_kt_slugs),
-                func.cardinality(WikiPage.knowledge_type_slugs) == 0,
-            )
-        )
-    result = await session.execute(stmt)
     return [(row[0], float(row[1])) for row in result.all()]
 
 
 async def search_source_chunks_semantic(
     session: AsyncSession,
     query_embedding: list[float],
+    condition,
     top_k: int = 10,
-    allowed_source_ids: Optional[set[str]] = None,
     spec_id: Optional[str] = None,
 ):
     """
-    Cosine-similarity search over verbatim source chunk embeddings.
+    Cosine-similarity search over verbatim source chunk embeddings of the documents
+    that meet `condition`, normally `document_clause`.
 
     Mirrors `search_pages_semantic` but over `source_chunk_embeddings_<dim>`
     (raw, never-rewritten slices of preserve_verbatim sources). Lets high-fidelity
     docs (decrees, gazettes) be retrieved in the same semantic pool as wiki pages.
 
-    RBAC: pass `allowed_source_ids` (the set returned by the MCP layer's
-    `_get_allowed_source_ids`). None means open access; an empty set means no
-    access (returns nothing).
-
     Returns (Source, chunk_row, similarity) tuples sorted by similarity desc.
     Returns [] if no active embedding model is configured.
     """
-    import uuid as _uuid
-
     from app.ai.embedding_catalog import get_spec
     from app.ai.registry import ProviderRegistry
-    from app.database.models import (
-        Source,
-        get_source_chunk_embedding_model_for_dim,
-    )
-
-    if allowed_source_ids is not None and len(allowed_source_ids) == 0:
-        return []
+    from app.database.models import get_source_chunk_embedding_model_for_dim
 
     if spec_id is None:
         registry = ProviderRegistry(session)
@@ -488,29 +368,22 @@ async def search_source_chunks_semantic(
 
     spec = get_spec(spec_id)
     Emb = get_source_chunk_embedding_model_for_dim(spec.dimension)
-
-    where_clauses = [
-        Emb.model_spec_id == spec.id,
-        Source.preserve_verbatim.is_(True),
-        Source.status == "ready",
-    ]
-    if allowed_source_ids is not None:
-        where_clauses.append(
-            Source.id.in_([_uuid.UUID(s) for s in allowed_source_ids])
-        )
-
-    stmt = (
+    result = await session.execute(
         select(
             Source,
             Emb,
             (1 - Emb.embedding.cosine_distance(query_embedding)).label("similarity"),
         )
         .join(Source, Source.id == Emb.source_id)
-        .where(and_(*where_clauses))
-        .order_by(Emb.embedding.cosine_distance(query_embedding))
+        .where(
+            Emb.model_spec_id == spec.id,
+            Source.preserve_verbatim.is_(True),
+            Source.status == "ready",
+            condition,
+        )
+        .order_by(_exact_distance(Emb.embedding, query_embedding))
         .limit(top_k)
     )
-    result = await session.execute(stmt)
     return [(row[0], row[1], float(row[2])) for row in result.all()]
 
 
@@ -527,82 +400,70 @@ async def apply_create(
     summary: str,
     knowledge_type_slugs: list[str],
     source_ids: list[uuid.UUID],
-    embedding: Optional[list[float]] = None,
     scope_type: str = "global",
     scope_id: Optional[uuid.UUID] = None,
     status: str = "seed",
+    change_type: str = "agent_compile",
+    changed_by_id: Optional[uuid.UUID] = None,
+    draft_id: Optional[uuid.UUID] = None,
+    change_note: Optional[str] = None,
 ) -> WikiPage:
-    """Insert a new page in the given scope. Conflicts raise — caller should use update."""
+    """Insert a new page in the given scope. Conflicts raise — caller should use update.
+
+    `change_type` must tell what a person wrote: such a page is never deleted or
+    shown to others because a document changes.
+    """
     page = WikiPage(
         slug=slug,
         title=title,
         status=status,
         content_md=content_md,
         summary=summary,
-        knowledge_type_slugs=list(knowledge_type_slugs or []),
+        knowledge_type_slugs=list(knowledge_type_slugs or [UNTYPED]),
         source_ids=list(source_ids or []),
-        # embedding intentionally omitted: stored in wiki_page_embeddings_<dim>
         scope_type=scope_type,
         scope_id=scope_id,
         version=1,
     )
-    _ = embedding  # backward-compat parameter, ignored
     session.add(page)
     await session.flush()
     await refresh_links(session, page.id, slug, content_md)
     session.add(WikiPageRevision(
         page_id=page.id, version=page.version,
-        content_md=content_md, change_type="agent_compile",
+        content_md=content_md, change_type=change_type,
+        changed_by_id=changed_by_id, draft_id=draft_id, change_note=change_note,
     ))
     return page
 
 
 async def apply_update(
     session: AsyncSession,
-    slug: str,
+    page: WikiPage,
     new_content_md: str,
-    summary: Optional[str] = None,
-    title: Optional[str] = None,
-    add_knowledge_type_slug: Optional[str] = None,
-    add_source_id: Optional[uuid.UUID] = None,
-    embedding: Optional[list[float]] = None,
-    scope_type: str = "global",
-    scope_id: Optional[uuid.UUID] = None,
+    summary: str,
+    title: str,
+    type_slug: Optional[str],
+    source_id: uuid.UUID,
     status: Optional[str] = None,
-) -> Optional[WikiPage]:
-    """
-    Update an existing page atomically within the given scope:
-      - Replace content_md with new_content_md.
-      - Optionally update title/summary.
-      - Union add_knowledge_type_slug into knowledge_type_slugs.
-      - Append add_source_id to source_ids if not present.
-      - Optionally update lifecycle status.
-      - Bump version, refresh updated_at, refresh embedding if supplied.
-    Returns None if the page does not exist.
-    """
-    page = await get_page_by_slug(session, slug, scope_type=scope_type, scope_id=scope_id)
-    if page is None:
-        return None
+) -> WikiPage:
+    """Write the text of a document into an existing page and raise its version.
 
+    The page must have the type of the document. Otherwise its readers would lose
+    it, or see text they have no right for.
+    """
+    if not fits(page.knowledge_type_slugs, type_slug):
+        raise ValueError(f"The wiki page '{page.slug}' belongs to another knowledge type")
     page.content_md = new_content_md
-    if title is not None:
-        page.title = title
-    if summary is not None:
-        page.summary = summary
+    page.title = title
+    page.summary = summary
     if status is not None:
         page.status = status
-    if add_knowledge_type_slug and add_knowledge_type_slug not in (page.knowledge_type_slugs or []):
-        page.knowledge_type_slugs = [*(page.knowledge_type_slugs or []), add_knowledge_type_slug]
-    if add_source_id and add_source_id not in (page.source_ids or []):
-        page.source_ids = [*(source_id for source_id in (page.source_ids or [])), add_source_id]
-    # Embeddings are no longer stored on WikiPage; the compiler calls
-    # _reembed_pages after this returns, which writes into the active
-    # wiki_page_embeddings_<dim> table. The `embedding` parameter is accepted
-    # only for backward compatibility and ignored here.
-    _ = embedding
+    if source_id not in (page.source_ids or []):
+        page.source_ids = [*(page.source_ids or []), source_id]
+    page.orphaned = False
     page.version = (page.version or 1) + 1
     await session.flush()
-    await refresh_links(session, page.id, slug, new_content_md)
+    await refresh_links(session, page.id, page.slug, new_content_md)
     session.add(WikiPageRevision(
         page_id=page.id, version=page.version,
         content_md=new_content_md, change_type="agent_compile",
@@ -610,70 +471,17 @@ async def apply_update(
     return page
 
 
-async def upsert_page(
-    session: AsyncSession,
-    slug: str,
-    title: str,
-    page_type: str,
-    content_md: str,
-    summary: str,
-    knowledge_type_slugs: list[str],
-    source_ids: list[uuid.UUID],
-    embedding: Optional[list[float]] = None,
-    scope_type: str = "global",
-    scope_id: Optional[uuid.UUID] = None,
-    status: Optional[str] = None,
-) -> WikiPage:
-    """Create-or-update by slug within a scope."""
-    # Acquire a transaction-level advisory lock based on the hash of the slug
-    # to serialize concurrent upserts for the exact same page.
-    lock_query = select(func.pg_advisory_xact_lock(func.hashtext(slug)))
-    await session.execute(lock_query)
-
-    existing = await get_page_by_slug(session, slug, scope_type=scope_type, scope_id=scope_id)
-    if existing is None:
-        return await apply_create(
-            session, slug, title, page_type, content_md, summary,
-            knowledge_type_slugs, source_ids, embedding,
-            scope_type=scope_type, scope_id=scope_id,
-            status=status or "seed",
-        )
-    return await apply_update(
-        session,
-        slug=slug,
-        new_content_md=content_md,
-        summary=summary,
-        title=title,
-        add_knowledge_type_slug=knowledge_type_slugs[0] if knowledge_type_slugs else None,
-        add_source_id=source_ids[0] if source_ids else None,
-        embedding=embedding,
-        scope_type=scope_type, scope_id=scope_id,
-        status=status,
-    ) or existing
-
-
 # ---------------------------------------------------------------------------
 # Reserved pages: _index and _log
 # ---------------------------------------------------------------------------
 
-async def regenerate_index(
-    session: AsyncSession,
-    scope_type: str = "global",
-    scope_id: Optional[uuid.UUID] = None,
-) -> WikiPage:
-    """
-    Rebuild the `_index` page within the given scope.
-    Grouped by page_type, alphabetical within group. Excludes reserved slugs.
-    """
-    stmt = (
+async def render_index(session: AsyncSession, condition) -> str:
+    """The catalog of all pages that meet `condition`, grouped by page type."""
+    rows = (await session.execute(
         select(WikiPage.slug, WikiPage.title, WikiPage.page_type, WikiPage.summary)
-        .where(
-            WikiPage.slug.notin_([INDEX_SLUG, LOG_SLUG, HOT_SLUG]),
-            _scope_filter(scope_type, scope_id),
-        )
+        .where(WikiPage.slug.not_in(RESERVED_SLUGS), condition)
         .order_by(WikiPage.page_type, WikiPage.title)
-    )
-    rows = (await session.execute(stmt)).all()
+    )).all()
 
     by_type: dict[str, list[tuple[str, str, str]]] = {}
     for r in rows:
@@ -690,8 +498,17 @@ async def regenerate_index(
                 summary_part = f" — {summary}" if summary else ""
                 lines.append(f"- [[{slug}|{title}]]{summary_part}")
             lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
 
-    new_md = "\n".join(lines).rstrip() + "\n"
+
+async def regenerate_index(
+    session: AsyncSession,
+    scope_type: str = "global",
+    scope_id: Optional[uuid.UUID] = None,
+) -> WikiPage:
+    """Rebuild the stored `_index` page of a scope. It names every page, so only
+    admins and the compiler may read it; others get `render_index`."""
+    new_md = await render_index(session, _scope_filter(scope_type, scope_id))
     page = await get_page_by_slug(session, INDEX_SLUG, scope_type=scope_type, scope_id=scope_id)
     if page is None:
         page = WikiPage(
@@ -747,114 +564,113 @@ async def append_log(
 
 
 # ---------------------------------------------------------------------------
-# Page deletion — cascade cleanup
+# Deleting pages, and pages whose documents change
 # ---------------------------------------------------------------------------
 
-async def delete_page_cascade(
-    session: AsyncSession,
-    page: WikiPage,
-) -> None:
-    """
-    Delete a wiki page and cascade-cleanup all references:
-    1. Delete all outgoing links from this page
-    2. Delete all incoming links pointing to this page
-    3. Remove [[slug]] and [[slug|text]] wikilinks from pages that reference this one
-    4. Delete the page itself
-
-    Caller passes the already-resolved page so we never accidentally fall back
-    to a different scope's copy of the same slug.
-    """
-    slug = page.slug
-    del_scope_type = page.scope_type or "global"
-    del_scope_id = page.scope_id
-
-    # 1+2: Remove edges. Outgoing edges from this page cascade via FK. Incoming
-    # edges (to this slug) are removed only from referrers in the same scope
-    # OR from global referrers (which logically point at the deleted page if
-    # it is global) — leave edges in other scopes intact because they target
-    # *that* scope's same-slug page, not the one we're deleting.
-    if del_scope_type == "global":
-        # Deleting a global page invalidates ALL [[slug]] references because
-        # those links resolve to global by default. Clear all incoming edges.
-        await session.execute(
-            delete(WikiLink).where(WikiLink.to_slug == slug)
-        )
-    else:
-        same_scope_pages = select(WikiPage.id).where(
-            WikiPage.scope_type == del_scope_type,
-            WikiPage.scope_id == del_scope_id,
-        )
-        await session.execute(
-            delete(WikiLink).where(
-                WikiLink.to_slug == slug,
-                WikiLink.from_page_id.in_(same_scope_pages),
-            )
-        )
-
-    # 3: Find pages that reference this slug in their content and clean up.
-    # Scope the scrub the same way: only rewrite same-scope pages (and globals
-    # when deleting a global page).
-    ref_stmt = select(WikiPage).where(
-        WikiPage.content_md.contains(f"[[{slug}]]")
-        | WikiPage.content_md.contains(f"[[{slug}|")
-    )
-    if del_scope_type != "global":
-        ref_stmt = ref_stmt.where(
-            WikiPage.scope_type == del_scope_type,
-            WikiPage.scope_id == del_scope_id,
-        )
-    referring_pages = (await session.execute(ref_stmt)).scalars().all()
-
-    for ref_page in referring_pages:
-        if ref_page.id == page.id:
-            continue
-        cleaned = ref_page.content_md or ""
-        # Replace [[slug|display]] with just display text
-        cleaned = re.sub(
-            rf"\[\[{re.escape(slug)}\|([^\]]+)]]",
-            r"\1",
-            cleaned,
-        )
-        # Replace [[slug]] with slug text
-        cleaned = cleaned.replace(f"[[{slug}]]", slug.split("/")[-1])
-        ref_page.content_md = cleaned
-
-    # 4: Delete the page itself
+async def delete_page(session: AsyncSession, page: WikiPage) -> None:
+    """Delete a page and its own links. The text of pages that link to it stays as it
+    is; their links are dead until a page with this slug exists again."""
     await session.delete(page)
-
     await session.flush()
-    logger.info(f"delete_page_cascade({slug}): deleted page + cleaned {len(referring_pages)} references")
 
 
-# ---------------------------------------------------------------------------
-# Source removal — used when deleting a source
-# ---------------------------------------------------------------------------
+async def _lock_pages_of(session: AsyncSession, source_id: uuid.UUID) -> list[WikiPage]:
+    """The pages with text of a document, locked and read again after the lock."""
+    pages = select(WikiPage).where(WikiPage.source_ids.any(source_id))  # type: ignore[arg-type]
+    keys = [(p.slug, p.scope_type, p.scope_id) for p in (await session.execute(pages)).scalars()]
+    if not keys:
+        return []
+    await lock_pages(session, keys)
+    return list((await session.execute(pages.execution_options(populate_existing=True))).scalars())
+
+
+async def _edited_by_people(session: AsyncSession, pages: list[WikiPage]) -> set[uuid.UUID]:
+    """Ids of the pages that contain more than compiled text."""
+    return set((await session.execute(
+        select(WikiPageRevision.page_id).where(
+            WikiPageRevision.page_id.in_([p.id for p in pages]),
+            WikiPageRevision.change_type != "agent_compile",
+        )
+    )).scalars())
+
 
 async def detach_source_from_wiki(
-    session: AsyncSession,
-    source_id: uuid.UUID,
+    session: AsyncSession, source_id: uuid.UUID, type_slug: Optional[str],
 ) -> int:
     """
-    Remove `source_id` from every WikiPage.source_ids.
-    - Pages that have other contributing sources: keep, just remove this source_id.
-    - Pages whose only source was this one: delete immediately.
+    Remove a document from every page. Returns the number of deleted pages.
 
-    Returns the number of pages deleted.
+    A page without another document is deleted, unless a person worked on it or it
+    has another knowledge type as well. Then it stays and is marked `orphaned`.
     """
-    stmt = select(WikiPage).where(WikiPage.source_ids.any(source_id))  # type: ignore[arg-type]
-    pages = list((await session.execute(stmt)).scalars().all())
-    deleted_count = 0
+    pages = await _lock_pages_of(session, source_id)
+    edited = await _edited_by_people(session, pages)
+    deleted = 0
     for page in pages:
-        remaining = [sid for sid in (page.source_ids or []) if sid != source_id]
-        if not remaining:
-            await session.delete(page)
-            deleted_count += 1
+        page.source_ids = [sid for sid in page.source_ids if sid != source_id]
+        if page.source_ids:
+            continue
+        if page.id in edited or not fits(page.knowledge_type_slugs, type_slug):
+            page.orphaned = True
         else:
-            page.source_ids = remaining
+            await session.delete(page)
+            deleted += 1
     await session.flush()
-    if deleted_count:
-        logger.info(f"detach_source_from_wiki({source_id}): deleted {deleted_count} single-source pages")
-    return deleted_count
+    if deleted:
+        logger.info(f"detach_source_from_wiki({source_id}): deleted {deleted} single-source pages")
+    return deleted
+
+
+async def pages_that_keep_text(
+    session: AsyncSession,
+    source_id: uuid.UUID,
+    type_slug: Optional[str],
+    department_ids: set[uuid.UUID],
+) -> list[WikiPage]:
+    """Pages of these departments that `detach_source_from_wiki` would not delete. The
+    text of the document stays readable there."""
+    pages = list((await session.execute(
+        select(WikiPage)
+        .where(
+            WikiPage.source_ids.any(source_id),  # type: ignore[arg-type]
+            WikiPage.scope_type == "department",
+            WikiPage.scope_id.in_(department_ids),
+        )
+        .order_by(WikiPage.title)
+    )).scalars())
+    edited = await _edited_by_people(session, pages)
+    return [
+        p for p in pages
+        if len(p.source_ids) > 1 or p.id in edited or not fits(p.knowledge_type_slugs, type_slug)
+    ]
+
+
+async def retype_source_pages(
+    session: AsyncSession, source_id: uuid.UUID, old_slug: Optional[str], new_slug: Optional[str],
+) -> None:
+    """
+    Give the pages of a document its new knowledge type. The document must be saved already.
+
+    The old type goes only when the page is made of nothing but documents that now
+    have the new one. Text of a person or of another document stays protected by it.
+    """
+    old, new = old_slug or UNTYPED, new_slug or UNTYPED
+    pages = await _lock_pages_of(session, source_id)
+    edited = await _edited_by_people(session, pages)
+    ids = {sid for p in pages for sid in p.source_ids}
+    types = {
+        id_: slug or UNTYPED for id_, slug in await session.execute(
+            select(Source.id, KnowledgeType.slug)
+            .outerjoin(KnowledgeType, KnowledgeType.id == Source.knowledge_type_id)
+            .where(Source.id.in_(ids))
+        )
+    }
+    for page in pages:
+        slugs = [*page.knowledge_type_slugs, *([] if new in page.knowledge_type_slugs else [new])]
+        if page.id not in edited and all(types.get(sid) == new for sid in page.source_ids):
+            slugs = [s for s in slugs if s != old or s == new]
+        page.knowledge_type_slugs = slugs
+    await session.flush()
 
 
 # ---------------------------------------------------------------------------
@@ -993,8 +809,7 @@ async def approve_draft(
             # shouldn't propagate downstream. Treat as missing scope.
             scope_id = None
 
-        if not slug or slug in (INDEX_SLUG, LOG_SLUG, HOT_SLUG):
-            raise ValueError(f"Invalid slug for new page: '{slug}'")
+        check_new_slug(slug)
         if not title:
             raise ValueError("Title is required to materialise a new page")
 
@@ -1008,17 +823,9 @@ async def approve_draft(
             content_md=final_content, summary="",
             knowledge_type_slugs=list(kt_slugs), source_ids=[],
             scope_type=scope_type, scope_id=scope_id,
+            change_type="draft_approved_create", changed_by_id=reviewer_id,
+            draft_id=draft.id, change_note=reviewer_note,
         )
-        # Tag the create-approval revision with reviewer context.
-        session.add(WikiPageRevision(
-            page_id=page.id,
-            version=page.version,
-            content_md=final_content,
-            change_type="draft_approved_create",
-            draft_id=draft.id,
-            changed_by_id=reviewer_id,
-            change_note=reviewer_note,
-        ))
         # Backfill draft.page_id so subsequent UI reads can join cleanly.
         draft.page_id = page.id
     else:
@@ -1137,27 +944,17 @@ async def rollback_to_revision(
     return page
 
 
-async def regenerate_hot_cache(
-    session: AsyncSession,
-    scope_type: str = "global",
-    scope_id: Optional[uuid.UUID] = None,
-) -> WikiPage:
+async def render_hot(session: AsyncSession, condition) -> str:
     """
-    Generate or rebuild the dynamic hot cache page (`_hot`) for the given scope.
-    It summarizes:
-      - The 10 most recently updated pages.
-      - A list of active 'seed' pages that need more knowledge.
-      - Any detected and unresolved contradictions (pages containing `[!contradiction]`).
-    It calls the active LLM to compile this into a dense, high-value briefing.
+    A briefing about the pages that meet `condition`: the 10 most recently updated,
+    'seed' pages that need more knowledge, and unresolved contradictions.
     """
-    from app.ai.registry import ProviderRegistry
-
     # 1. Fetch recent pages
     recent_stmt = (
         select(WikiPage.slug, WikiPage.title, WikiPage.status, WikiPage.updated_at)
         .where(
-            WikiPage.slug.notin_([INDEX_SLUG, LOG_SLUG, HOT_SLUG]),
-            _scope_filter(scope_type, scope_id),
+            WikiPage.slug.not_in(RESERVED_SLUGS),
+            condition,
         )
         .order_by(WikiPage.updated_at.desc())
         .limit(10)
@@ -1168,9 +965,9 @@ async def regenerate_hot_cache(
     seed_stmt = (
         select(WikiPage.slug, WikiPage.title)
         .where(
-            WikiPage.slug.notin_([INDEX_SLUG, LOG_SLUG, HOT_SLUG]),
+            WikiPage.slug.not_in(RESERVED_SLUGS),
             WikiPage.status == "seed",
-            _scope_filter(scope_type, scope_id),
+            condition,
         )
         .order_by(WikiPage.title)
         .limit(20)
@@ -1181,9 +978,9 @@ async def regenerate_hot_cache(
     contradiction_stmt = (
         select(WikiPage.slug, WikiPage.title, WikiPage.content_md)
         .where(
-            WikiPage.slug.notin_([INDEX_SLUG, LOG_SLUG, HOT_SLUG]),
+            WikiPage.slug.not_in(RESERVED_SLUGS),
             WikiPage.content_md.contains("[!contradiction]"),
-            _scope_filter(scope_type, scope_id),
+            condition,
         )
         .order_by(WikiPage.title)
     )
@@ -1200,7 +997,7 @@ async def regenerate_hot_cache(
         contradiction_items.append(f"- [[{r.slug}|{r.title}]]: {callout_desc}")
     contradiction_prose = "\n".join(contradiction_items) if contradiction_items else "- Không phát hiện mâu thuẫn tri thức nào."
 
-    new_md = f"""# ⚡ Arkon Briefing Tri Thức Nóng
+    return f"""# ⚡ Arkon Briefing Tri Thức Nóng
 
 *(Bản tin trạng thái tri thức tự động của hệ thống)*
 
@@ -1214,6 +1011,14 @@ async def regenerate_hot_cache(
 {seed_prose}
 """
 
+
+async def regenerate_hot_cache(
+    session: AsyncSession,
+    scope_type: str = "global",
+    scope_id: Optional[uuid.UUID] = None,
+) -> WikiPage:
+    """Rebuild the stored `_hot` page of a scope. Like the index it is for admins only."""
+    new_md = await render_hot(session, _scope_filter(scope_type, scope_id))
     page = await get_page_by_slug(session, HOT_SLUG, scope_type=scope_type, scope_id=scope_id)
     if page is None:
         page = WikiPage(

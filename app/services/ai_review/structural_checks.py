@@ -1,52 +1,34 @@
 """
 L2 structural checks — broken wikilinks, frontmatter sanity, malformed markdown.
 
-Sync, DB-aware (needs an AsyncSession to verify wikilink targets exist).
+Sync. The caller says which link targets exist.
 """
 
 import re
-import uuid
 from typing import Optional
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.database.models import WikiPage
 from app.services import wiki_service
+from app.services.wiki_links import PREFIX
 
 _HEADING_RE = re.compile(r"^(#{1,6})\s+\S", re.MULTILINE)
 
 
-async def run(
-    db: AsyncSession,
-    content_md: str,
-    self_slug: Optional[str],
-    scope_type: str = "global",
-    scope_id: Optional[uuid.UUID] = None,
-) -> list[dict]:
+def run(content_md: str, self_slug: Optional[str], existing: set[str]) -> list[dict]:
+    """`existing` holds the linked slugs that belong to a page the reviewer may see."""
     out: list[dict] = []
     if not content_md:
         return out
 
     # --- Broken wikilinks --------------------------------------------------
     targets = wiki_service.extract_wikilinks(content_md)
-    broken: list[str] = []
-    if targets:
-        # Same-scope OR global resolution: a wikilink resolves to the same
-        # scope first, then falls back to global. Anything that hits neither
-        # is broken.
-        rows = (await db.execute(
-            select(WikiPage.slug).where(WikiPage.slug.in_(targets))
-        )).all()
-        existing = {r[0] for r in rows}
-        broken = [t for t in targets if t not in existing and t != self_slug]
+    broken = [t for t in targets if t not in existing and t != self_slug and not t.startswith(PREFIX)]
     out.append({
         "id": "links.broken",
         "layer": "L2",
         "severity": "warn",
         "status": "warn" if broken else "pass",
         "message": (
-            f"{len(broken)} wikilink target(s) do not exist in any scope"
+            f"{len(broken)} linked page(s) do not exist in this department with this knowledge type"
             if broken else None
         ),
         "matches": broken[:20],

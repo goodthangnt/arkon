@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.database.models import AuditLog, Employee
-from app.services.auth_service import require_permission
+from app.services.auth_service import require_admin
 
 router = APIRouter(prefix="/audit", tags=["audit"])
 
@@ -56,7 +56,7 @@ async def get_audit_log(
     decision: Optional[str] = None,
     resource_type: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
-    _user: Employee = require_permission("audit.read"),
+    _user: Employee = Depends(require_admin),
 ):
     """
     Query audit log with pagination and filters.

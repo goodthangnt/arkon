@@ -23,7 +23,7 @@ async def seed_default_admin():
     from sqlalchemy import select
 
     from app.database import async_session_factory
-    from app.database.models import Department, Employee, EmployeeDepartment
+    from app.database.models import Employee
     from app.services.auth_service import hash_password
 
     try:
@@ -34,11 +34,6 @@ async def seed_default_admin():
             if result.scalar_one_or_none():
                 return  # Admin already exists, skip
 
-            # Create admin department
-            dept = Department(name="Administration", description="System administrators")
-            session.add(dept)
-            await session.flush()
-
             # Create admin user from .env
             admin = Employee(
                 name="Admin",
@@ -47,10 +42,6 @@ async def seed_default_admin():
                 role="admin",
             )
             session.add(admin)
-            await session.flush()
-            session.add(EmployeeDepartment(employee_id=admin.id, department_id=dept.id))
-            await session.flush()
-
             await session.commit()
             logger.success(f"Default admin created: {settings.default_admin_email}")
     except Exception as e:

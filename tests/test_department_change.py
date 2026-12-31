@@ -26,7 +26,7 @@ async def test_pages_are_written_again_after_the_change_is_saved(monkeypatch, ph
     now = datetime.now(timezone.utc)
     source = Source(
         id=uuid.uuid4(), title="a", status="ready", pipeline_phase=phase, progress=100,
-        scope_type="global", preserve_verbatim=False, created_at=now, updated_at=now,
+        scope_type="global", knowledge_type_id=uuid.uuid4(), preserve_verbatim=False, created_at=now, updated_at=now,
     )
     events = []
 
@@ -49,8 +49,17 @@ async def test_pages_are_written_again_after_the_change_is_saved(monkeypatch, ph
         async def commit(self):
             events.append("commit")
 
-    async def scopes(*_):
+    async def nothing(*_):
         return []
+
+    async def allowed(*_):
+        return source
+
+    async def departments(*_):
+        return {uuid.uuid4()}
+
+    async def type_slug(*_):
+        return "sop"
 
     async def detach(*_):
         events.append("detach")
@@ -66,12 +75,16 @@ async def test_pages_are_written_again_after_the_change_is_saved(monkeypatch, ph
     async def pool():
         return SimpleNamespace(enqueue_job=enqueue_job)
 
-    monkeypatch.setattr(pipeline, "_resolve_wiki_scopes", scopes)
+    monkeypatch.setattr(pipeline, "_resolve_wiki_scopes", nothing)
+    monkeypatch.setattr(sources_router, "require_document", allowed)
+    monkeypatch.setattr(sources_router, "document_departments", departments)
+    monkeypatch.setattr(wiki_service, "type_slug_of", type_slug)
+    monkeypatch.setattr(wiki_service, "pages_that_keep_text", nothing)
     monkeypatch.setattr(wiki_service, "detach_source_from_wiki", detach)
     monkeypatch.setattr(sources_router, "_wiki_page_count", count)
     monkeypatch.setattr(sources_router, "get_arq_pool", pool)
 
-    user = SimpleNamespace(id=uuid.uuid4(), role="admin", global_role="admin", department_ids=[])
+    user = SimpleNamespace(id=uuid.uuid4(), role="admin")
     body = sources_router.SourceUpdate(department_ids=[uuid.uuid4()])
     response = await sources_router.update_source(source.id, body, Db(), user)
 

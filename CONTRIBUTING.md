@@ -209,6 +209,51 @@ arkon/
 - **State:** Prefer local state (`useState`) over global state; use context only when needed
 - **Naming:** Components in PascalCase, files in kebab-case
 
+### Translations
+
+The portal has two languages: Vietnamese, the default, and English. Emails, webhooks, MCP
+answers and what the AI writes are not translated.
+
+**Add a text to the portal.** The English text is the key:
+
+```tsx
+const { t } = useI18n();
+t("Delete {name}?", { name });
+```
+
+Add the Vietnamese text to the matching file in `frontend/src/lib/i18n/vi/`. A text used in
+several areas belongs in `common.json`. In tables outside a component mark the text with
+`msg("…")` and translate it with `t()` when rendering. When one English text needs two
+translations, add the meaning after `||`: `t("Active||model in use")`. Take dates and numbers
+from `useI18n()`, names of fixed API values from `label()` and `labels.json`.
+
+**Add a message to the server.** Write it in English, as a literal or f-string, and add it to
+`server.json` with `{0}`, `{1}` for the inserted values. Texts of notifications and audit
+entries belong in `events.json`. The portal translates them when it shows them. A message that
+passes on another message ("Error: {0}") also belongs in `WRAPPERS` in `core.ts`.
+
+**Check.** `npm run check:i18n` finds texts without translation and unused translations; the
+build runs it. `python -m pytest tests/test_server_messages.py` does the same for the server.
+For a text that must stay as it is, write `// i18n-ignore: <reason>` on the line above.
+
+**Merge changes from upstream.** On a conflict take the upstream line, wrap its texts, add the
+translations, and run both checks.
+
+**Vietnamese wording.** Address the reader as "bạn", use sentence case and short button texts.
+
+| English | Vietnamese | English | Vietnamese |
+|---|---|---|---|
+| Document | tài liệu | Department | phòng ban |
+| Wiki page | trang wiki | Employee | nhân viên |
+| Draft | bản nháp | Knowledge type | loại tri thức |
+| Review | duyệt | Compilation plan | kế hoạch biên soạn |
+| Branch | nhánh | Skill | kỹ năng |
+| Merge | hợp nhất | Contribution | đóng góp |
+| Conflict | xung đột | Scope | phạm vi |
+| Model | mô hình | Global | toàn tổ chức |
+
+Wiki, MCP, token, API key and slug stay as they are.
+
 ### Database Migrations
 
 When changing models, **always** create a migration:

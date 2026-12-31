@@ -9,6 +9,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **The portal in Vietnamese and English.** Vietnamese is the default. Everyone
+  chooses the language in the menu below their name or on the sign-in page, and the browser
+  remembers it. Messages of the server, notifications, the audit log and the
+  sign-in page for MCP clients are translated too. Emails, webhooks, MCP answers
+  and the texts that the AI writes stay as they are.
+- **OmniRoute in Settings.** One card holds the address, the key and the models
+  for writing the wiki and for reading images. It lists the models that the
+  router offers, says why a model is unsuitable, and tests each change with real
+  calls before anything is saved.
 - **Upload several documents at once.** The Upload Document dialog accepts
   any number of files that share one knowledge type and the same
   departments. Files are sent one after another with a status for each file;
@@ -60,6 +69,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `PUT /api/settings` no longer accepts AI addresses, keys or active models; it
+  answers `400`. Use `PUT /api/settings/omniroute` or the `switch` endpoints
+  under `/api/settings/{llm,vision,embeddings}`, which test them first.
+- A saved API key is only used with the address or provider it was saved for. A
+  new address needs the key again.
+- A new search model takes over together with its key when the rebuild of the
+  search data is finished. Until then search keeps using the old model.
 - Documents that are already in progress go before newly uploaded files, and
   writing the wiki after an approved plan goes first. Scanned files are read four
   pages at a time and may take up to one hour. The status says when a document

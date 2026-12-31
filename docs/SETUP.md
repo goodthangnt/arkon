@@ -105,11 +105,17 @@ Open **http://your-server:3119** and log in with the credentials from `.env.dock
 
 ### 4. Configure AI providers
 
-Go to **Settings** and configure:
+Go to **Settings**. The portal starts in Vietnamese; switch to English in the menu below your name, or on the sign-in page.
+
+With an OmniRoute server, use the **OmniRoute** card: enter its address (for example
+`http://router.example/v1`) and API key, press **Load models**, choose the models for writing and
+for reading images, then **Test** and **Save**. Choose the search model in the card below. Without
+OmniRoute, open **Direct provider access** and enter the key of each provider.
+
 
 | Setting | Required | Notes |
 |---|---|---|
-| **Embedding model** | Yes | Used for semantic wiki search. E.g. `text-embedding-004` (Google) |
+| **Search model** (embedding) | Yes | Used for semantic wiki search. E.g. `text-embedding-004` (Google) |
 | **LLM** | Yes | Used for wiki compilation. Choose a large-context model. |
 | **Vision model** | No | Enables image captioning during PDF ingestion |
 
@@ -454,7 +460,7 @@ Open **http://localhost:3000**.
 ## First steps after setup
 
 ### 1. Configure AI providers
-Settings → configure embedding model, LLM, and vision model.
+Settings → OmniRoute, or Direct provider access: configure the models for writing, reading images, and search.
 
 ### 2. Create a department
 Admin Portal → Departments → New Department.

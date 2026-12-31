@@ -194,7 +194,11 @@ Use the `access_token` as `Authorization: Bearer <token>` for all admin API call
 ### Admin (requires `role=admin`)
 | Method | Path | Description |
 |---|---|---|
-| GET/PUT | `/api/settings` | Provider config (AI keys, models) |
+| GET/PUT | `/api/settings` | General settings. AI addresses, keys and models are read-only here |
+| GET/PUT | `/api/settings/omniroute` | OmniRoute address, key and models; saving tests them first |
+| POST | `/api/settings/omniroute/models` | Models that the router offers |
+| POST | `/api/settings/omniroute/test` | Test without saving |
+| POST | `/api/settings/{llm,vision,embeddings}/switch` | Test and use one catalog model |
 | CRUD | `/api/departments` | Manage departments |
 | CRUD | `/api/employees` | Manage employees |
 | POST/DELETE | `/api/employees/:id/token` | Generate/revoke MCP token |

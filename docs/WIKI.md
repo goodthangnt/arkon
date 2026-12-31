@@ -62,12 +62,12 @@ The plan is saved to `source_compilation_plans` with `status = pending_review`.
 
 ### Phase 2.5 — Human plan review
 
-Before any pages are written, an editor reviews the Compilation Plan:
+Before any pages are written, a person with the right to change the document reviews the Compilation Plan:
 
 - **Portal:** Knowledge Base → source row with "Review Plan" status → click to open the plan review dialog
 - **API:** `GET /api/sources/{id}/plan` → `POST /api/sources/{id}/plan/approve` or `/reject`
 
-The plan shows every page that will be created or updated, its type, and the entities it will cover. Editors can approve as-is, submit a modified plan (reorder, rename, remove pages), or reject with a note.
+The plan shows every page that will be created or updated, its type, and the entities it will cover. The reviewer can approve as-is, submit a modified plan (reorder, rename, remove pages), or reject with a note.
 
 **Auto-approve** is available for CI/CD or trusted pipelines: set `MRP_AUTO_APPROVE_PLAN=true` in your environment.
 
@@ -142,7 +142,7 @@ Each page is stored with:
 - `knowledge_type_slugs[]` — which knowledge types this page belongs to
 - `source_ids[]` — which source documents contributed to this page
 - `embedding` — vector for semantic search (pgvector)
-- `scope_type` + `scope_id` — global or project-scoped
+- `scope_type` + `scope_id` — the department, or `global` (administrators only)
 - `version` — current version number
 - `orphaned` — true if all contributing sources have been deleted
 
@@ -180,27 +180,24 @@ Rollback creates a new revision with `change_type=rollback` — the history is p
 
 ## Editing wiki pages
 
-Two paths depending on your role:
+Both paths need the right to upload every knowledge type of the page in its department, see [ACCESS-CONTROL.md](ACCESS-CONTROL.md).
 
-### Direct edit (Editor / Admin)
+### Direct edit
 
-Editors can edit a page directly — no review step. The change takes effect immediately and a revision is created.
+There is no review step. The change takes effect immediately and a revision is created.
 
 - **Portal:** Open wiki page → Edit button
 - **API:** `PUT /api/wiki/pages/{slug}`
 - **MCP:** `edit_wiki_page(slug, content_md, change_note)`
 
-Requires: **workspace editor+** for workspace-scoped pages, or **`wiki:write:all`** for global pages.
+### Propose a draft
 
-### Propose a draft (Contributor)
+For a change that another person should check first. The portal editor saves directly; proposals come from AI clients and the API.
 
-Contributors propose edits that go through editor review before being applied.
-
-- **Portal:** Open wiki page → Propose Edit
 - **API:** `POST /api/wiki/pages/{slug}/drafts`
 - **MCP:** `propose_wiki_edit(slug, content_md, note)`
 
-Requires: **workspace contributor+** for workspace-scoped pages, or **`wiki:write:own_dept`** for global pages.
+People who may upload there see the draft on the page and approve it, send it back or reject it. Only administrators can approve their own draft.
 
 ---
 
@@ -212,17 +209,17 @@ The full state machine, including the `needs_revision` loop:
                 ┌──────────────────────────────────────────┐
                 │                                          │
                 ▼                                          │
-   Contributor submits  ──────────►  pending               │
+   Author submits       ──────────►  pending               │
                                        │                   │
-                       Editor approve  │                   │
+                       Reviewer approve│                   │
                                        ▼                   │
                                    approved (terminal)     │
                                                            │
-                       Editor reject (note required)       │
+                       Reviewer reject (note required)     │
                                        ▼                   │
                                    rejected (terminal)     │
                                                            │
-                  Editor request_changes (note required)   │
+                  Reviewer request_changes (note required) │
                                        ▼                   │
                               needs_revision ──────────────┘
                                        │       (author resubmits content_md
@@ -235,7 +232,7 @@ The full state machine, including the `needs_revision` loop:
                                    withdrawn (terminal)
 ```
 
-Multiple drafts can be pending for the same page at the same time. Editors resolve them one by one — approving a draft applies its content. Sibling drafts on the same page are checked for version conflict (`base_version < page.version`); the reviewer can re-base, supply edited content, or pass `allow_conflict=true` to overwrite.
+Multiple drafts can be pending for the same page at the same time. Reviewers resolve them one by one — approving a draft applies its content. Sibling drafts on the same page are checked for version conflict (`base_version < page.version`); the reviewer can re-base, supply edited content, or pass `allow_conflict=true` to overwrite.
 
 ### Concurrency guards on approve
 
@@ -281,7 +278,7 @@ A cron (`sweep_stuck_ai_review_cron`, runs every 10 minutes) flips any draft stu
 
 ## Review console — `/wiki/review`
 
-For high-volume reviewers, the inline page banner is replaced by a dedicated 3-pane console at `/wiki/review`. URL state (`?draft=&status=&mine=`) is the source of truth — deep links, browser back/forward, and "share this draft" all work.
+`/wiki/review` is a 3-pane console for contribution branches (groups of drafts that are merged together). A draft without a branch is reviewed on its page or through MCP. URL state (`?draft=&status=&mine=`) is the source of truth — deep links, browser back/forward, and "share this draft" all work.
 
 | Pane | Width | Content |
 |---|---|---|
@@ -305,19 +302,19 @@ After any terminal action the draft is removed from the local list and the next 
 
 The existing `WikiDraftBanner` on `/wiki/[slug]` is intentionally kept for casual reviewers who land on a page; the console is the power-user surface.
 
-### Editor review actions
+### Review actions
 
-**Via portal:** Wiki Drafts queue → select draft → compare side-by-side → Approve or Reject.
+**Via portal:** the banner on the wiki page, or **Reviews** for contribution branches.
 
 **Via API:**
-- `GET /api/wiki/drafts` — list pending drafts (filtered to your scope)
+- `GET /api/wiki/drafts` — list pending drafts (those you may review)
 - `GET /api/wiki/pages/{slug}/drafts` — drafts for a specific page
 - `GET /api/wiki/drafts/{id}` — full draft with current page content
 - `POST /api/wiki/drafts/{id}/approve` — approve (optionally with edited content)
 - `POST /api/wiki/drafts/{id}/reject` — reject (reviewer_note required)
 
-**Via MCP (for Claude Desktop editors):**
-- `list_pending_drafts(workspace_id?)` — see pending drafts
+**Via MCP (for example Claude Desktop):**
+- `list_pending_drafts(workspace_id?)` — see pending drafts, optionally of one department
 - `review_draft(draft_id)` — read draft vs current content
 - `approve_draft(draft_id, reviewer_note?, edited_content_md?, allow_conflict?)`
 - `reject_draft(draft_id, reviewer_note)`
@@ -329,29 +326,25 @@ The existing `WikiDraftBanner` on `/wiki/[slug]` is intentionally kept for casua
 - `POST /api/wiki/drafts/bulk-approve` `{draft_ids: [...], allow_conflict?, reviewer_note?}` — per-draft savepoint, returns `{added, skipped, errored, results[]}`.
 
 **Create-kind drafts** (propose a brand-new page rather than editing one):
-- `POST /api/wiki/drafts/create` — contributor-level, becomes a `WikiPageDraft(draft_kind="create", page_id=NULL)` with `suggested_metadata` (slug, title, page_type, scope). The reviewer can override metadata before materialising the page on approve.
+- `POST /api/wiki/drafts/create` — becomes a `WikiPageDraft(draft_kind="create", page_id=NULL)` with `suggested_metadata` (slug, title, page_type, scope). The reviewer can override metadata before materialising the page on approve.
 - MCP: `propose_wiki_create(slug, title, content_md, ...)`
-- Direct create (editor+, no review): `create_wiki_page(slug, title, content_md, ...)`
+- Direct create (no review): `create_wiki_page(slug, title, content_md, ...)`
 
 ---
 
-## Scope: Global vs. Workspace
+## Scope and knowledge types
 
-Wiki pages are either global or workspace-scoped:
+A page belongs to one department (`scope_type = "department"`) and to one or more knowledge types. A reader needs a grant for **every** type of the page in this department, so no page shows text of a type that the reader may not see.
 
-**Global pages** — visible to all employees who have `wiki:read` permission.
-Compiled from global sources (documents not assigned to any specific workspace).
+The compiler gives each page the department and type of its document. It never writes a document into a page of another type; if the topic already has a page of another type, a second page is created with the type in its name.
 
-**Workspace-scoped pages** — visible only to workspace members.
-Compiled from workspace-owned sources. Accessible through the workspace wiki browser.
-
-When a source is uploaded directly into a workspace (via the workspace Sources tab), its compiled wiki pages are automatically scoped to that workspace.
+Global pages, and pages without a type, are visible to administrators only.
 
 ---
 
 ## Orphaned pages
 
-When all source documents contributing to a wiki page are deleted, the page is marked `orphaned = true`. It is NOT automatically deleted — editors can review orphaned pages and decide whether to keep, update, or remove them.
+When all source documents contributing to a wiki page are deleted, the page is marked `orphaned = true`. It is NOT automatically deleted — an administrator can review orphaned pages and decide whether to keep, update, or remove them.
 
 - **API:** `GET /api/wiki/orphaned` (admin only)
 
@@ -365,17 +358,17 @@ Wiki pages are linked via `[[wikilinks]]` in their content. Arkon extracts these
 - **Outlinks** — which pages this one links to
 - **Graph visualization** — interactive node/edge graph in the portal
 
-The full graph is available at `/wiki/graph`. Each workspace also has a scoped graph at `GET /api/projects/{id}/wiki/graph`.
+The graph is available at `/wiki/graph`. Like the lists of links, it contains only pages that the reader can see.
 
 ---
 
 ## Wiki index and log
 
-Two reserved pages are maintained automatically:
+Two reserved pages of each scope are maintained automatically:
 
-- `_index` — a catalog of all wiki pages, updated after each compilation
-- `_log` — a chronological log of ingestion and compilation events
+- `_index` — a catalog of the wiki pages, made for each reader from the pages this person can see
+- `_log` — a chronological log of ingestion and compilation events, for administrators only
 
-These are visible in the wiki browser and accessible via:
+They are accessible via:
 - `GET /api/wiki/index`
 - `GET /api/wiki/log`

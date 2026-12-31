@@ -55,11 +55,7 @@ Click **Add** — Claude.ai will discover the OAuth endpoints and redirect you t
 
 ## Authentication
 
-Every MCP request is authenticated via bearer token resolved from the OAuth flow. The token is tied to an employee identity that determines:
-- Which knowledge types the employee can access
-- Which departments' documents are visible
-- Which workspaces they are a member of
-- Whether they have write/review permissions
+Every MCP request is authenticated via bearer token resolved from the OAuth flow. The token is tied to an employee identity and has exactly the rights of this person, see [Rights in MCP](#rights-in-mcp).
 
 Tokens can be revoked at any time from the Admin Portal (**Employees → [employee] → Revoke Token**).
 
@@ -123,7 +119,7 @@ in your answer so the user can verify.
 
 ## MCP Tool Reference
 
-Tools are organized in four tiers by permission level.
+Every employee has the tools for reading. The tools for changing and reviewing need the right to upload.
 
 ### Tool visibility by identity
 
@@ -131,30 +127,26 @@ Tools are organized in four tiers by permission level.
 if the caller's `ResolvedIdentity` could actually use it. This is enforced by
 `ScopedToolsMiddleware` ([app/mcp/middleware.py](../app/mcp/middleware.py)).
 
-| Caller | Visible tiers |
+| Caller | Visible tools |
 |---|---|
-| Admin (`role = admin`) | All tiers |
-| Org perm `wiki:write:all` | Read + Contribute + Review + Direct-write |
-| Workspace editor (in any workspace) | Read + Contribute + Review + Direct-write |
-| Org perm `wiki:write:own_dept` | Read + Contribute |
-| Workspace contributor (in any workspace) | Read + Contribute |
-| Workspace viewer only / read-only employee | Read |
+| Administrator | All |
+| Knowledge manager with at least one "View and upload" grant | All |
+| Viewer, or knowledge manager without such a grant | Read |
 | Unauthenticated / invalid token | Read, with an "Authenticate to use" hint prepended to every description |
 
 **Visibility is a UX gate, not a security boundary.** A client may still invoke
 any tool by name regardless of whether it appeared in the catalog. Per-tool
-permission checks inside tool bodies (e.g. `_can_review_page` for a specific
-draft's parent page) remain authoritative and MUST NOT be removed.
+permission checks inside tool bodies (`app/services/access.py`) remain authoritative and MUST NOT be removed.
 
-Role / token changes are not pushed mid-session. To pick up a new role, the
-client should reconnect to the MCP server.
+A changed right applies to the next call. Only the list of offered tools can be old
+until the client reconnects.
 
 ---
 
 ### Tier 1 — Read (all authenticated employees)
 
 #### `search_wiki`
-Semantic search across the knowledge wiki. Results are filtered to the employee's permission scope.
+Semantic search across the knowledge wiki. The results contain only what the employee may see.
 
 ```
 search_wiki(query: str, top_k: int = 10) → list of pages with similarity scores,
@@ -214,15 +206,8 @@ Read raw text from specific pages of a source document. Useful for exact citatio
 get_source_pages(source_id: str, pages: str) → raw text (e.g. pages="5-7")
 ```
 
-#### `find_contacts`
-Search the internal people directory.
-
-```
-find_contacts(query: str) → matching contacts with name, role, contact info
-```
-
 #### `list_knowledge_types`
-List all knowledge type categories defined in the system.
+List the knowledge types that the employee may see.
 
 ```
 list_knowledge_types() → name, slug, description for each type
@@ -237,21 +222,21 @@ get_knowledge_type_docs(knowledge_type_slug: str) → documents in this category
 
 ---
 
-### Tier 2 — Contribute (workspace contributor+, or `wiki:write:own_dept`)
+### Tier 2 — Propose (right to upload)
 
 #### `propose_wiki_edit`
-Propose an edit to an existing wiki page. Creates a pending draft that goes through editor review before being applied.
+Propose an edit to an existing wiki page. Creates a pending draft that another person reviews before it is applied.
 
 ```
 propose_wiki_edit(slug: str, content_md: str, note?: str)
-→ "Draft submitted. An editor will review it. Draft ID: ..."
+→ "Draft submitted. Another person will review it. Draft ID: ..."
 ```
 
 Use `search_wiki()` or `read_wiki_index()` to find the right slug first.
 
 ---
 
-### Tier 3 — Direct Edit (workspace editor+, or `wiki:write:all` for global pages)
+### Tier 3 — Direct edit (right to upload)
 
 #### `edit_wiki_page`
 Directly edit a wiki page. The change takes effect immediately — no review step. A revision is created in history.
@@ -261,14 +246,14 @@ edit_wiki_page(slug: str, content_md: str, change_note?: str)
 → "Page '{slug}' updated to v{version}."
 ```
 
-Use `propose_wiki_edit()` instead if you only have contributor access.
+Use `propose_wiki_edit()` instead when another person should check the change.
 
 ---
 
-### Tier 4 — Review (workspace editor+, or `wiki:write:all`)
+### Tier 4 — Review (right to upload)
 
 #### `list_pending_drafts`
-List pending wiki drafts awaiting your review. Optionally filter by workspace.
+List pending wiki drafts awaiting your review. `workspace_id` limits the list to one department.
 
 ```
 list_pending_drafts(workspace_id?: str)
@@ -292,7 +277,7 @@ approve_draft(draft_id: str, reviewer_note?: str, edited_content_md?: str)
 ```
 
 #### `reject_draft`
-Reject a pending draft. `reviewer_note` is required — the contributor needs to know why.
+Reject a pending draft. `reviewer_note` is required — the author needs to know why.
 
 ```
 reject_draft(draft_id: str, reviewer_note: str)
@@ -301,7 +286,7 @@ reject_draft(draft_id: str, reviewer_note: str)
 
 ---
 
-### Tier 5 — needs_revision flow (workspace editor+ / author)
+### Tier 5 — needs_revision flow (reviewer / author)
 
 #### `request_changes_on_draft`
 Send a pending draft back to the author for revisions without rejecting it. The draft is kept and its `revision_round` will bump on resubmit.
@@ -332,67 +317,43 @@ withdraw_draft(draft_id: str)
 ### Tier 6 — Create new pages
 
 #### `propose_wiki_create`
-Propose a brand-new wiki page (contributor+). The page is materialised when an editor approves the draft — the reviewer can override the suggested slug / title / page_type / tags before commit.
+Propose a brand-new wiki page. The page is created when another person approves the draft — the reviewer can override the suggested slug / title / page_type / tags before commit.
 
 ```
 propose_wiki_create(
   slug, title, content_md,
   page_type="concept",
-  knowledge_type_slugs=[],
-  scope_type="global", scope_id?,
+  knowledge_type_slugs=["policy"],
+  scope_type="department", scope_id="<department uuid>",
   note?,
-) → "Create draft submitted (Draft ID: ...). An editor will review."
+) → "Create draft submitted (Draft ID: ...). Another person will review."
 ```
 
+Only administrators can use `scope_type="global"` or leave out the knowledge types.
+
 #### `create_wiki_page`
-Directly create a new wiki page (editor / admin — no review).
+Directly create a new wiki page without review.
 
 ```
 create_wiki_page(
   slug, title, content_md,
   page_type="concept",
-  knowledge_type_slugs=[],
-  scope_type="global", scope_id?,
+  knowledge_type_slugs=["policy"],
+  scope_type="department", scope_id="<department uuid>",
 ) → "Page '{slug}' created at v1."
 ```
 
 ---
 
-## Out-of-scope discovery hint
+## Rights in MCP
 
-When a non-admin caller searches or reads a slug that exists in a scope they cannot access (a different department, a workspace they aren't a member of), the tools return a hint rather than silently hiding it:
+A key has the role and the grants of its employee, see [ACCESS-CONTROL.md](ACCESS-CONTROL.md). They are read from the database with every call, so a change needs no new key and no new connection. A deactivated account can no longer use its key.
 
-```
-search_wiki → response appends:
-   **Out-of-scope matches** — matching page(s) exist outside your access:
-   - 3 page(s) in department **HR** — contact the HR department admin to request access.
-   - 1 page(s) in workspace **Marketing** — contact the workspace admin to be added as a member.
+The tools give the same answers as the portal:
 
-read_wiki_page → returns:
-   Wiki page `slug` exists in department **HR** but you don't have access.
-   Contact the scope's admin to request access.
-```
-
-The hint deliberately leaks **only** the scope label + count. Page titles, summaries, and content are never surfaced across a permission boundary. Admins bypass the hint because they already see everything.
-
----
-
-## Permission scope in MCP
-
-When an employee connects via MCP, their token resolves to a `ResolvedIdentity` that carries:
-
-| Field | Meaning |
-|---|---|
-| `employee_id`, `employee_name` | Authenticated identity |
-| `department_id`, `department_name` | The employee's department |
-| `allowed_knowledge_types` | KT slugs the employee can access (`None` = unrestricted) |
-| `allowed_source_ids` | Source IDs reachable via department / KT scope (`None` = unrestricted) |
-| `project_ids` | UUIDs of active workspaces the employee is a member of |
-| `project_source_ids` | Source IDs linked to those workspaces |
-| `permissions` | Effective permission strings (e.g. `wiki:write:all`) |
-| `is_admin` | System-admin override — bypasses all scope filters |
-
-The wiki layer ORs three branches when filtering pages: global + own_dept + every workspace in `project_ids`. Workspace-scoped pages are now visible to their members via `search_wiki` / `list_wiki_pages` / `read_wiki_page` — this used to be a blindspot prior to commit `7676df5`.
+- A page, document or draft outside the grants is reported as not found, in the same words as something that does not exist. No answer names a hidden department, title or number of hidden results.
+- Links to pages that the employee cannot see are written as `[[restricted/…]]`. A client that edits a page must keep these marks; saving puts the original links back.
+- A visible object that the employee may not change answers with "you do not have the right".
 
 ### Tokens are hashed at rest
 
@@ -433,7 +394,7 @@ URL: https://your-arkon-server/mcp
 Header: Authorization: Bearer ark_xxxxxxxxxxxxxxxxxxxx
 ```
 
-The same tools and permission scoping apply.
+The same tools and rights apply.
 
 ---
 
@@ -476,7 +437,7 @@ Self-service: employees can also manage their own token at **Profile → MCP Tok
 | "Couldn't connect" after login | Token exchange failed — check server logs for errors in `/oauth/token` |
 | Tools don't appear in Claude | Restart Claude Desktop after config changes |
 | "Invalid or inactive token" | Token revoked — reconnect via OAuth to get a new one |
-| Tools return empty results | Employee has no accessible knowledge types — check their role in the Admin Portal |
+| Tools return empty results | The person has no grant yet — see **Employees → [employee] → Edit → Access rights** |
 | Connection refused | Arkon API not running or not reachable from the client network |
 | HTTPS certificate errors | Configure a valid TLS certificate on your Arkon server |
 | Claude doesn't use Arkon tools | Add instructions in Claude Desktop Custom Instructions or Project Instructions (see above) |

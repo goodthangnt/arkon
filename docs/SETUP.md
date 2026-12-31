@@ -474,7 +474,7 @@ Knowledge Base → Upload → select file or paste URL → choose knowledge type
 Watch the progress indicator. Once complete, click Wiki to browse the compiled pages.
 
 ### 5. Create employees
-Admin Portal → Employees → New Employee → assign department and role.
+Admin Portal → Employees → New Employee → choose the role and, under **Access rights**, what the person may see or upload in each department ([ACCESS-CONTROL.md](ACCESS-CONTROL.md)).
 
 Employees connect to Arkon via OAuth — no manual token generation needed. They sign in through the browser when they first connect Claude Desktop or Claude.ai.
 

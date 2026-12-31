@@ -1,6 +1,6 @@
 # AI Skills
 
-AI Skills are versioned agent packages that employees can access through Claude via MCP. Upload a skill package, assign it to departments or workspaces, and it becomes available in Claude's tool context for employees with the right permissions.
+AI Skills are versioned agent packages that employees can access through Claude via MCP. Upload a skill package, assign it to departments, and it becomes available to employees with access to one of them.
 
 ---
 
@@ -14,7 +14,7 @@ Examples:
 - A **customer profile builder** that pulls from your CRM data format
 - A **translation agent** calibrated to your industry's terminology
 
-Skills are uploaded as packages, versioned, and scoped to specific departments or workspaces. When a scoped employee connects via MCP, their permitted skills are available to Claude automatically.
+Skills are uploaded as packages, versioned, and assigned to departments. When a scoped employee connects via MCP, their permitted skills are available to Claude automatically.
 
 ---
 
@@ -29,7 +29,7 @@ Required:
 - **Description** — what this skill does
 
 Optional:
-- **Department scope** — restrict to specific departments (no departments = global, visible to all)
+- **Department scope** — restrict to specific departments (no departments = visible to everybody, administrators only)
 - **Knowledge type** — associate the skill with a knowledge category
 
 The background skill worker processes the uploaded package. Status progresses: `pending` → `processing` → `active`.
@@ -52,35 +52,19 @@ Old versions are preserved. Rolling back to a previous version is available from
 
 ## Access control
 
-Skills follow the same dual-realm permission model as documents and wiki:
+Skills have no knowledge type. The grants of a person decide ([ACCESS-CONTROL.md](ACCESS-CONTROL.md)):
 
-**Global realm (department-based):**
-- No departments assigned → **Global skill** — visible to all employees with `skill:read:own_dept` or higher
-- Departments assigned → visible only to employees whose department matches
-
-**Workspace realm:**
-- Skills can be scoped to a specific workspace (`scope_type = project`)
-- Only workspace members can access workspace-scoped skills
-
-**Permission levels:**
-| Permission | What it grants |
-|---|---|
-| `skill:read:own_dept` | View and use skills in your department + global skills |
-| `skill:read:all` | View and use all skills across all departments |
-| `skill:create:own_dept` | Upload skills to your department |
-| `skill:create:all` | Upload skills to any department |
-| `skill:edit:own_dept` | Edit skill metadata in your department |
-| `skill:edit:all` | Edit any skill |
-| `skill:delete:own_dept` | Delete skills in your department |
-| `skill:delete:all` | Delete any skill |
+- **See and use:** any grant in one of the departments of the skill. A skill without department is visible to everybody.
+- **Upload, change, delete, review contributions:** "View and upload" for at least one type in **every** department of the skill, and the role knowledge manager. Only administrators change a skill without department.
+- A contribution to an existing skill never changes its departments.
 
 ---
 
 ## Skill visibility in MCP
 
 When an employee connects Claude via MCP:
-1. Arkon resolves their identity and permission scope
-2. Skills accessible to this employee (based on department + workspace membership) are included in the MCP context
+1. Arkon reads their role and grants
+2. Skills accessible to this employee are included in the MCP context
 3. Claude can reference and use these skills in conversation
 
 Skills that are `processing`, `deprecated`, or `archived` are not surfaced in MCP.
@@ -114,10 +98,9 @@ status: active  ──→  available in MCP for scoped employees
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/api/skills` | List skills (filtered to user's scope) |
+| `GET` | `/api/skills` | List skills (those the user may see) |
 | `POST` | `/api/skills/upload` | Upload a new skill package |
 | `GET` | `/api/skills/{id}` | Get skill details |
 | `PATCH` | `/api/skills/{id}` | Update skill metadata |
 | `DELETE` | `/api/skills` | Delete skills (bulk) |
 | `GET` | `/api/skills/{id}/versions` | List version history |
-| `POST` | `/api/skills/bulk-visibility` | Set department/scope for multiple skills |

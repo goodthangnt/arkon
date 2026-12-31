@@ -42,9 +42,8 @@
 Next.js application. Provides the UI for:
 - Knowledge base and document management
 - Wiki browser (three-panel: page tree, content, backlinks/outlinks)
-- Workspace management and member roles
-- RBAC configuration (departments, roles, permissions)
-- Employee accounts and MCP token management
+- Departments and knowledge types
+- Employee accounts with their role, access grants and MCP tokens
 - AI Skills library
 - Audit log
 
@@ -55,15 +54,14 @@ FastAPI application serving two protocols simultaneously:
 - Auth: JWT-based session for portal users
 - Sources: document upload, URL ingestion, recompilation
 - Wiki: page CRUD, drafts, revisions, graph
-- Projects (Workspaces): member management, scoped sources and wiki
-- RBAC: departments, employees, roles, permissions
+- Access: departments, employees, grants
 - Skills: upload, version management, scope assignment
 - Audit: activity log
 
 **MCP Server** (`/mcp`) — used by Claude Desktop and other MCP clients:
 - Auth: bearer token (MCP token per employee)
 - Tools: wiki search/read, source drill-down, skill access
-- All responses are filtered by the employee's permission scope
+- All responses contain only what the employee may see
 
 ### Background Workers (`app/worker.py`)
 Two arq (Redis-based) worker pools:
@@ -95,7 +93,7 @@ The core compilation pipeline — MAP-REDUCE-PLAN-REFINE-VERIFY:
 
 2. **REDUCE** (`reducer.py`) — merges all chunk extracts: exact entity dedup → embedding cosine similarity dedup (auto-merge > 0.90, LLM disambiguates 0.75–0.90) → KB reconciliation via semantic search → single planning LLM call → `SourceCompilationPlan` saved with `status=pending_review`.
 
-3. **Human review (Phase 2.5)** — editor approves/modifies/rejects the plan via portal or API. Controlled by `mrp_auto_approve_plan` config for automated pipelines.
+3. **Human review (Phase 2.5)** — a person with the right to change the document approves/modifies/rejects the plan via portal or API. Controlled by `mrp_auto_approve_plan` config for automated pipelines.
 
 4. **REFINE** (`writer.py`) — parallel page writers (up to 4 concurrent). Simple writer (≤ 8 evidence items): 1 LLM call. Complex writer: mini agent loop (max 10 steps, `read_kb_page` / `read_source_excerpt` / `finish` tools). All claims cited with `[^N]` footnotes.
 
@@ -126,17 +124,14 @@ knowledge_types            → categories (SOP, Product, HR Policy, ...)
 departments                → org units for access scoping
 employees                  → user accounts
   │   └── mcp_token_hash / _prefix / _rotated_at  (plaintext never stored)
-  └── roles                → custom RBAC role with permission list
-
-projects                   → workspaces (cross-functional contexts)
-  ├── project_members      → workspace members with roles (viewer/contributor/editor/admin)
-  └── project_sources      → sources linked to a workspace
+  ├── access_grants        → (department, knowledge type) pairs, each view or view and upload
+  └── employee_departments → membership, as information only
 
 notifications              → in-app notifications (draft submitted/approved/rejected, etc.)
 
 skills                     → AI skill packages
   ├── skill_departments    → department scoping for skills
-  ├── skill_contributions  → contributor uploads pending admin review
+  ├── skill_contributions  → proposed changes waiting for review
   └── skill_versions       → version history with storage paths
 
 stats_daily_metrics        → admin Statistics rollups (one row per day per metric per dim hash)
@@ -150,13 +145,9 @@ audit_log                  → immutable activity log
 - `pipeline_phase` — `map | reduce | plan_review | refine | verify | commit` (drives crash resume)
 - `status` — includes `plan_ready` (waiting for human review) in addition to `pending | processing | ready | error`
 
-### Permission scoping
+### Access
 
-Every resource has a scope:
-- `scope_type = "global"` — visible to anyone with the appropriate global permission
-- `scope_type = "project", scope_id = <project_id>` — restricted to workspace members
-
-This applies to: `sources`, `wiki_pages`, `skills`.
+`access_grants` and the role of the employee decide about `sources`, `wiki_pages`, `skills` and everything that belongs to them. `app/services/access.py` turns them into decisions for one object and into SQL conditions for lists. The REST API, the MCP tools, notifications and draft reviews all use it. The rules are in [ACCESS-CONTROL.md](ACCESS-CONTROL.md).
 
 ---
 
@@ -204,9 +195,9 @@ Worker: ingest_refine_task   [Phase 3-5]
 
 ```
 Claude Desktop → POST /mcp (Bearer ark_xxx)
-  → MCPAuthService.verify_token() → resolve employee identity + scope
+  → MCPAuthService.verify_token() → resolve employee, role and grants
   → Tool called (e.g. search_wiki)
-      → filter wiki pages by employee's allowed knowledge types + dept
+      → filter wiki pages by the employee's grants (app/services/access.py)
       → semantic search via pgvector
   → Return ranked results
 ```
@@ -214,9 +205,9 @@ Claude Desktop → POST /mcp (Bearer ark_xxx)
 ### Wiki draft workflow
 
 ```
-Contributor → POST /api/wiki/pages/{slug}/drafts
+Author → POST /api/wiki/pages/{slug}/drafts
   → WikiPageDraft(status=pending, ai_check_status=queued) created
-  → notify_submitted: insert Notification rows for every reviewer-in-scope
+  → notify_submitted: insert Notification rows for everyone who may approve the draft
   → enqueue ai_pre_review_draft_task(draft_id, revision_round)
 
 Worker: ai_pre_review_draft_task
@@ -224,16 +215,16 @@ Worker: ai_pre_review_draft_task
   → refresh(draft) and bail if revision_round bumped (resubmit race guard)
   → write ai_check_results, ai_check_status ∈ {passed, warned, failed}
 
-Editor → GET /api/wiki/drafts (lists pending in their scope)
+Reviewer → GET /api/wiki/drafts (lists pending in their scope)
        → /wiki/review console (3-pane) for high-volume review
 
-Editor → POST /api/wiki/drafts/{id}/approve     (advisory lock on hashtext(slug))
+Reviewer → POST /api/wiki/drafts/{id}/approve     (advisory lock on hashtext(slug))
   → page row refreshed inside critical section
   → WikiPage.content_md updated, version++
   → WikiPageRevision(change_type=draft_approved) created
   → notify_approved: author + every sibling-draft author on the same page
 
-Editor → POST /api/wiki/drafts/{id}/reject       (reviewer_note required)
+Reviewer → POST /api/wiki/drafts/{id}/reject       (reviewer_note required)
        → POST /api/wiki/drafts/{id}/request-changes  (reviewer_note required)
                 → status=needs_revision
 
@@ -263,19 +254,16 @@ arkon/
 │   │   ├── sources.py        # Document upload, ingestion, retry
 │   │   ├── wiki.py           # Wiki page CRUD, revisions, graph
 │   │   ├── wiki_drafts.py    # Draft propose/approve/reject
-│   │   ├── projects.py       # Workspace CRUD, members, sources, wiki
 │   │   ├── skills.py         # AI skill upload and management
-│   │   ├── rbac.py           # Departments, employees
-│   │   ├── roles.py          # Role and permission management
+│   │   ├── rbac.py           # Departments, employees, grants
 │   │   ├── knowledge_types.py
 │   │   ├── admin_settings.py # AI provider config
 │   │   ├── audit.py          # Audit log
 │   │   └── notes.py
 │   ├── services/
-│   │   ├── auth_service.py       # JWT, get_current_user, require_permission
+│   │   ├── auth_service.py       # JWT, get_current_user, require_manager, require_admin
 │   │   ├── mcp_auth_service.py   # MCP token resolution
-│   │   ├── permission_engine.py  # RBAC logic, scope resolution
-│   │   ├── permissions.py        # Permission string constants
+│   │   ├── access.py             # Every decision about who may see and change what
 │   │   ├── wiki_service.py       # Wiki CRUD, draft/revision operations
 │   │   ├── skill_service.py      # Skill CRUD, versioning
 │   │   ├── storage_service.py    # MinIO wrapper
@@ -288,8 +276,6 @@ arkon/
 │   │   │   ├── writer.py         # Phase 3 (REFINE: simple + complex page writers)
 │   │   │   ├── verifier.py       # Phase 4 (VERIFY: citation, coverage, conflict checks)
 │   │   │   └── pipeline.py       # Phase 5 (COMMIT) + pipeline orchestrators
-│   │   ├── wiki_agent.py         # Legacy agent loop (kept for reference)
-│   │   ├── wiki_agent_tools.py   # Legacy tool catalog
 │   │   ├── wiki_analyzer.py      # Legacy pre-analysis call
 │   │   └── providers/            # Provider-agnostic LLM/embedding/vision wrappers
 │   └── mcp/
@@ -297,7 +283,7 @@ arkon/
 │       └── tools.py              # All MCP tools (register_tools)
 ├── frontend/
 │   └── src/
-│       ├── app/(portal)/         # Page routes (wiki, workspaces, knowledge, ...)
+│       ├── app/(portal)/         # Page routes (wiki, knowledge, employees, ...)
 │       └── components/           # UI components
 ├── alembic/
 │   └── versions/                 # Migration files (001 → 020)

@@ -16,7 +16,7 @@
 
 In most organizations, AI adoption is fragmented. Employees copy-paste documents into chatbots, producing inconsistent context, security risks, and duplicated work.
 
-**Arkon treats AI as a managed organizational resource.** Every employee gets the right context, automatically and securely - filtered by their department and role.
+**Arkon treats AI as a managed organizational resource.** Every employee gets the right context, automatically and securely - filtered by what an administrator allows for each department and knowledge type.
 
 <p align="center">
   <img src="docs/assets/how-arkon-works.png" alt="How Arkon Works" width="720">
@@ -28,7 +28,7 @@ In most organizations, AI adoption is fragmented. Employees copy-paste documents
 
 ### 🧠 Intelligent Knowledge Wiki - the MRP Pipeline
 Unlike a vector database that just chunks and indexes, Arkon's **MRP pipeline** (**M**ap → **R**educe → **P**lan-review → **R**efine → **V**erify → Commit) actually compiles documents into a coherent wiki of interlinked pages.
-- **Plan review before write:** every ingestion produces a human-reviewable plan listing which wiki pages will be created or updated. Editors can regenerate the plan with feedback before any page is written.
+- **Plan review before write:** every ingestion produces a human-reviewable plan listing which wiki pages will be created or updated. Reviewers can regenerate the plan with feedback before any page is written.
 - **Page merge instead of overwrite:** when a new source touches an existing wiki page, content is LLM-merged so prior knowledge is never lost.
 - **Traceable claims:** every page records the source documents it was compiled from.
 - **Image-aware:** vision captions are baked into source text before compilation, so wiki pages reference the right images in the right places.
@@ -37,26 +37,27 @@ Unlike a vector database that just chunks and indexes, Arkon's **MRP pipeline** 
 ### 📚 Wiki Browser & Knowledge Graph
 - Three-panel layout: page tree, content, backlinks & outlinks.
 - Full-text + semantic (pgvector) search.
-- Interactive knowledge graph visualization (per-scope or global).
+- Interactive knowledge graph visualization.
 - Wikilink-style cross-references between pages.
 - Version history and rollback on every page.
-- Draft proposal → editor review → approval workflow.
+- Draft proposal → review → approval workflow.
 
 <p align="center">
   <img src="docs/assets/arkon-wiki-ui.png" alt="Arkon Wiki Browser UI — three-panel knowledge base with page tree, content viewer, and knowledge graph" width="720">
 </p>
 
-### 🏢 Department & Global Scopes
+### 🏢 Departments
 Precise context boundaries with their own scoped wiki, document set, and department rosters.
 - **Department-level isolation** for HR, Legal, Engineering, etc.
-- **Global scope** for company-wide SOPs, policies, and general knowledge.
-- **Hard scope enforcement:** members only see knowledge from their assigned departments or the global realm - at the API, MCP, and search layers.
+- **Knowledge types** divide a department further, for example into policies and price lists. Their contents never mix in one wiki page.
+- **Hard enforcement:** people only see what they were granted - at the API, MCP, and search layers.
 
 ### 🛂 Fine-Grained RBAC
-Role-based access control at the department and global levels.
-- Built-in roles: **Viewer · Contributor · Editor · Admin** to control draft, edit, and setting access.
-- Granular permissions (`doc:read:own_dept`, `wiki:edit:all`, `org:settings:manage`, ...).
-- **Audit log** for every privileged action - settings changes, plan approvals, and role updates.
+One table per person: *View* or *View and upload* for each pair of department and knowledge type.
+- Three roles: **Viewer · Knowledge manager · Administrator**.
+- An MCP key always has exactly the rights of its owner; changes apply at once.
+- Details: [Access Control](docs/ACCESS-CONTROL.md).
+- **Audit log** for every privileged action - settings changes, plan approvals, and changed rights.
 
 ### 🔌 MCP Server for Claude & Other AI Clients
 Employees connect Claude Desktop or Claude.ai to Arkon via **OAuth 2.1 + PKCE** — just add the server URL and sign in through the browser. No manual token copying required. The MCP server exposes:
@@ -65,7 +66,7 @@ Employees connect Claude Desktop or Claude.ai to Arkon via **OAuth 2.1 + PKCE** 
 - **Edit workflow** - `propose_wiki_edit`, `edit_wiki_page`, `list_pending_drafts`, `review_draft`, `approve_draft`, `reject_draft`.
 - **Discovery** - `list_knowledge_types`, `get_knowledge_type_docs`.
 
-All tools enforce per-token scope (department, knowledge type, source list).
+All tools enforce the grants of the employee (department and knowledge type).
 
 ### 🧰 AI Skills Distribution
 Upload custom agent packages once and distribute them across the org.
@@ -183,7 +184,7 @@ For stronger enforcement, create a **Project** in Claude Desktop, attach Arkon a
 
 - [x] **MRP Pipeline** - deterministic compilation with plan review, page merge, and resume-on-crash.
 - [x] **MCP Server** - scoped wiki + source + draft tools.
-- [x] **Department & Global Scopes** - department isolation with RBAC.
+- [x] **Access grants** - rights per person, department and knowledge type.
 - [x] **Wiki draft & revision workflow** - propose, review, approve, rollback.
 - [x] **AI Skills** - versioned, department-scoped agent packages.
 - [x] **Catalog-driven model selection** - LLM, embedding, and vision picked from a curated list with cost/context-window metadata.

@@ -154,20 +154,20 @@ Arkon exposes a FastMCP server for Claude Desktop and Claude Code to query the e
 }
 ```
 
-Get a token from an Arkon admin. Tokens are scoped to specific knowledge types — what you can read depends on your token.
+Get a token from an Arkon admin. A token has exactly the rights of its owner: a role, and "view" or "view and upload" for pairs of department and knowledge type ([docs/ACCESS-CONTROL.md](docs/ACCESS-CONTROL.md)).
 
 ## Skills
 
 | Skill | Trigger | Role needed |
 |-------|---------|------------|
-| `/arkon-query` | "what do we know about X", "find in KB", "query:" | Any (scoped by token) |
-| `/arkon-edit` | "update wiki", "propose edit", "fix this page" | Contributor+ |
-| `/arkon-review` | "review drafts", "approve draft", "check queue" | Editor/Admin |
+| `/arkon-query` | "what do we know about X", "find in KB", "query:" | Any (sees what the owner may see) |
+| `/arkon-edit` | "update wiki", "propose edit", "fix this page" | Knowledge manager with an upload right, or admin |
+| `/arkon-review` | "review drafts", "approve draft", "check queue" | Knowledge manager with an upload right, or admin |
 
 Skills live in `skills/`. Claude Code picks them up automatically when working in this repo.
 
 ## Key Principles
 
 - **Wiki first, sources second.** `search_wiki` → `read_wiki_page` → source drill-down only for precise citations.
-- **Your token is your scope.** RBAC is enforced server-side; "access denied" means contact an admin.
+- **Your token is your scope.** The server enforces it. "Not found" can also mean that the owner has no right; an admin can give it.
 - **Always confirm before writing.** `propose_wiki_edit` and `edit_wiki_page` modify the live KB — get user approval first.

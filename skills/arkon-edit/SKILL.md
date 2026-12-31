@@ -1,6 +1,6 @@
 ---
 name: arkon-edit
-description: "Propose or directly apply edits to Arkon wiki pages, including proposing brand new pages. Contributors create drafts for review; editors/admins can edit/create directly. Triggers on: update wiki, fix this page, propose edit, edit wiki page, correct the KB, improve wiki, resubmit my draft, withdraw my draft, create new wiki page, propose new page."
+description: "Propose or directly apply edits to Arkon wiki pages, including proposing brand new pages. Needs the right to upload in the department. Changes can be made directly or sent as a draft for review. Triggers on: update wiki, fix this page, propose edit, edit wiki page, correct the KB, improve wiki, resubmit my draft, withdraw my draft, create new wiki page, propose new page."
 allowed-tools: mcp__arkon__search_wiki mcp__arkon__read_wiki_index mcp__arkon__read_wiki_page mcp__arkon__propose_wiki_edit mcp__arkon__edit_wiki_page mcp__arkon__propose_wiki_create mcp__arkon__create_wiki_page mcp__arkon__resubmit_draft mcp__arkon__withdraw_draft
 ---
 
@@ -12,17 +12,20 @@ Always read the current page before proposing changes. Always confirm with the u
 
 ## Permission Tiers
 
-| Role | Tool to use | Review required |
-|------|------------|----------------|
-| Contributor | `propose_wiki_edit` | Yes — goes to editor queue |
-| Editor | `edit_wiki_page` | No — writes directly |
-| Admin | `edit_wiki_page` | No — writes directly |
+Every change needs a role as knowledge manager or admin, and "View and upload" for
+all knowledge types of the page in its department.
 
-If you try `edit_wiki_page` and get a permission error, fall back to `propose_wiki_edit`.
+| Tool | When | Review |
+|------|------|--------|
+| `edit_wiki_page` | The user decides alone | No — writes directly |
+| `propose_wiki_edit` | Another person should check it | Yes — people with the same right see the draft |
+
+If a tool answers that you do not have the right, tell the user to ask an admin.
+Another tool does not help.
 
 ---
 
-## Workflow: Propose an Edit (Contributor)
+## Workflow: Propose an Edit (another person checks it)
 
 1. **Find the page** — `search_wiki(query)` or `read_wiki_index()` to locate the slug.
 2. **Read current content** — `read_wiki_page(slug)`. Never propose without reading first.
@@ -31,11 +34,11 @@ If you try `edit_wiki_page` and get a permission error, fall back to `propose_wi
 5. **Submit** — `propose_wiki_edit(slug, content_md, note="one-line explanation")`.
 6. Report the draft ID to the user so they can track it.
 
-Do not submit a draft without user confirmation. The note field is important — editors need context.
+Do not submit a draft without user confirmation. The note field is important — reviewers need context.
 
 ---
 
-## Workflow: Direct Edit (Editor/Admin)
+## Workflow: Direct Edit
 
 Same steps 1-4 above, then:
 
@@ -50,6 +53,7 @@ Same steps 1-4 above, then:
 - Max 50,000 characters per submission.
 - Cannot edit reserved pages: `_index`, `_log`.
 - Preserve existing wikilinks `[[slug]]` unless intentionally removing them.
+- Keep marks such as `[[restricted/…]]` unchanged. They stand for links to pages the user cannot see; saving restores them.
 - Keep the page's existing frontmatter fields (title, type, knowledge_type_slugs, etc.) unless the change specifically needs to update them.
 
 ---
@@ -57,8 +61,7 @@ Same steps 1-4 above, then:
 ## When NOT to edit
 
 - Do not edit without user instruction — even if you spot an error while querying.
-- Do not create new pages via these tools (they only update existing pages).
-- If the target slug doesn't exist, tell the user — new page creation is an admin/pipeline operation.
+- If the target slug doesn't exist, tell the user. It may also be a page they have no right to see.
 
 ---
 
@@ -92,7 +95,7 @@ the user before withdrawing — it cannot be reversed via MCP.
 ## Scope disambiguation
 
 When `propose_wiki_edit` or `edit_wiki_page` finds the same slug in multiple
-scopes (global + project, for example), the call fails with a list of the
+departments, the call fails with a list of the
 candidate scopes. Re-call with `scope_type` and `scope_id` to target the
 specific page the user means.
 
@@ -104,19 +107,19 @@ specific page the user means.
 and inspect the top hits before proposing a new page — duplicates waste
 reviewer time and trigger the AI duplicate check.
 
-| Role | Tool | What happens |
-|------|------|-------------|
-| Contributor+ | `propose_wiki_create` | Draft enters reviewer queue; page materialised on approve |
-| Editor+ (workspace) or `wiki:write:all` (global) | `create_wiki_page` | Page created immediately |
+| Tool | What happens |
+|------|-------------|
+| `propose_wiki_create` | Another person reviews the draft; page created on approval |
+| `create_wiki_page` | Page created immediately |
 
 Required fields for both tools:
 - `slug` — unique inside the chosen scope, no whitespace, not `_index`/`_log`
 - `title` — display title
 - `content_md` — full Markdown
 - `page_type` — one of `entity` | `concept` | `source` | `topic`
-- `scope_type` — `global` | `department` | `project` (with `scope_id` for the latter two)
-- `knowledge_type_slugs` — taxonomy tags that drive RBAC visibility; ask the
-  user which categories apply rather than guessing
+- `scope_type` — `department` with its `scope_id` (`global` is for admins only)
+- `knowledge_type_slugs` — at least one. Only people with a right for all of them can see
+  the page; ask the user which apply rather than guessing
 
 Workflow:
 1. `search_wiki` to confirm nothing similar exists.
@@ -124,8 +127,8 @@ Workflow:
 3. Call the appropriate tool. Report the returned draft ID (propose path) or
    the created page version (direct path).
 
-If approve later returns a slug conflict, the reviewer or the contributor must
-override `final_slug` (reviewer side) or rename and resubmit (contributor side).
+If approve later returns a slug conflict, the reviewer or the author must
+override `final_slug` (reviewer side) or rename and resubmit (author side).
 
 ---
 

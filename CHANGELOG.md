@@ -9,6 +9,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Access rights per person.** An administrator gives each account View, or View
+  and upload, for pairs of department and knowledge type. The portal, the MCP
+  tools, notifications and reviews show and allow only that. The MCP key has the
+  same rights, and a change applies at once. See `docs/ACCESS-CONTROL.md`.
+- `python -m app.scripts.preview_access` shows what the upgrade does with each
+  account, and `python -m app.scripts.restore_admin` helps when no administrator
+  can sign in.
 - **The portal in Vietnamese and English.** Vietnamese is the default. Everyone
   chooses the language in the menu below their name or on the sign-in page, and the browser
   remembers it. Messages of the server, notifications, the audit log and the
@@ -29,6 +36,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Text of one knowledge type no longer gets into wiki pages of another type.
+- Links, backlinks, the graph, the index, search results and messages no longer
+  name pages that the reader may not open.
 - The OmniRoute card can test and save while the router's list leaves out a
   model that is in use. The test call decides whether the model works.
 - Text, Markdown and CSV files open with correct Vietnamese characters. The
@@ -68,11 +78,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Removed
 
+- Permission strings, custom roles, the contributor role and access through
+  department membership.
+- The buttons for proposing an edit in the portal. Everyone who sees Edit may save
+  directly; proposals still work through MCP and the API.
 - The Visibility field in the upload and edit dialogs. Its only other choice,
   Workspace, no longer exists; departments decide who can read a document.
 
 ### Changed
 
+- **Before upgrading, look at the output of `preview_access`.** Migration
+  `037_access_grants` creates grants from department membership, for the knowledge
+  types that each department uses. Knowledge managers are limited to their grants.
+- Documents and wiki pages without department or knowledge type are visible to
+  administrators only. They used to be visible to everybody.
+- Uploading needs a department and a knowledge type, except for administrators.
 - `PUT /api/settings` no longer accepts AI addresses, keys or active models; it
   answers `400`. Use `PUT /api/settings/omniroute` or the `switch` endpoints
   under `/api/settings/{llm,vision,embeddings}`, which test them first.

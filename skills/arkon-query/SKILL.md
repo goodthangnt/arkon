@@ -90,7 +90,8 @@ Never read more than 6 wiki pages for a standard query. For deep mode, cap at 15
 
 ## RBAC Notes
 
-- Your MCP token determines which knowledge types you can access.
-- `search_wiki`, `read_wiki_page`, and `list_wiki_pages` automatically filter to your allowed types.
+- Your MCP token has the rights of its owner: pairs of department and knowledge type.
+- `search_wiki`, `read_wiki_page`, and `list_wiki_pages` automatically filter to these rights.
 - `list_sources` and `get_source_pages` enforce per-source scope.
-- If you get "Access denied" or "out of scope", the content exists but is outside your token's permissions — tell the user and suggest they contact an admin.
+- "Not found" can mean that something does not exist or that the user may not see it; the server does not say which. Tell the user, and mention that an admin can give access.
+- `[[restricted/…]]` in a page is a link to a page the user cannot see. Do not guess its title.

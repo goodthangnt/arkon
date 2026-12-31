@@ -157,8 +157,13 @@ client should reconnect to the MCP server.
 Semantic search across the knowledge wiki. Results are filtered to the employee's permission scope.
 
 ```
-search_wiki(query: str, top_k: int = 5) → list of pages with similarity scores
+search_wiki(query: str, top_k: int = 10) → list of pages with similarity scores,
+                                           then the text of the 3 best wiki pages
 ```
+
+The page text is limited to 24,000 characters in total. A page that does not fit is
+cut at a section boundary, and the answer names the sections left out, so the client
+can fetch them with `read_wiki_page`.
 
 #### `read_wiki_page`
 Read the full markdown content of a specific wiki page.

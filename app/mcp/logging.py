@@ -24,6 +24,7 @@ from typing import Any, Awaitable, Callable, Optional
 from loguru import logger
 
 from app.ai.connection_check import is_provider_error, safe_error
+from app.mcp.search_content import CONTENT_MARKER
 
 
 # Set inside _get_identity() once the token resolves to an Employee.
@@ -160,9 +161,12 @@ def logged_tool(
             status = "ok"
             error_message: Optional[str] = None
             result: Any = None
+            head: Any = None
             try:
                 result = await fn(*args, **kwargs)
-                status = _classify_status(result) if isinstance(result, str) else "ok"
+                # Words inside appended page text say nothing about the call itself
+                head = result.split(CONTENT_MARKER, 1)[0] if isinstance(result, str) else result
+                status = _classify_status(head)
                 return result
             except Exception as exc:  # noqa: BLE001
                 status = "error"
@@ -182,7 +186,7 @@ def logged_tool(
                 # Resolve identity from ContextVar set inside _get_identity().
                 identity = current_identity.get()
                 employee_id = getattr(identity, "employee_id", None) if identity else None
-                result_count = _estimate_result_count(result, tool_name) if status == "ok" else None
+                result_count = _estimate_result_count(head, tool_name) if status == "ok" else None
                 asyncio.create_task(
                     _persist_log(
                         tool_name=tool_name,

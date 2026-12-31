@@ -25,6 +25,7 @@ from app.mcp.permissions import (
     CAN_REVIEW_WIKI,
     kb_tool,
 )
+from app.mcp.search_content import render_page_contents
 
 # ---------------------------------------------------------------------------
 # Auth helpers
@@ -220,16 +221,26 @@ def register_tools(mcp: FastMCP):
             original text with `get_source_pages(source_id, "<page>")` and cite the
             portal link shown so the user can open or download the original.
 
+        The full text of the best matching wiki pages follows the list. Answer from
+        that text and include every figure and condition that belongs to the
+        question (for a service or sales policy: prices, fees, new-installation
+        terms, prepayment offers, area and validity dates). The summaries in the
+        list are not enough to answer from. When a page is marked as shortened,
+        or another listed page fits better, call `read_wiki_page(slug)` before
+        answering.
+
         If the response includes an "Out-of-scope matches" section, pages matching
         the query exist but live in a department or workspace the caller is not a
         member of — tell the user to request access instead of assuming it's missing.
 
         Args:
-            query: Natural language search query.
+            query: Natural language search query. Keep the user's full question and
+                write abbreviations out next to their short form.
             top_k: Maximum number of results to return (default: 10, max: 50).
 
         Returns:
-            A ranked list of wiki pages and source matches with similarity scores.
+            A ranked list of wiki pages and source matches with similarity scores,
+            then the text of the best matching wiki pages.
         """
         identity, err = await _get_identity()
         if err:
@@ -343,7 +354,8 @@ def register_tools(mcp: FastMCP):
         if oos_hint:
             lines.append("")
             lines.append(oos_hint)
-        return "\n".join(lines)
+        matched_pages = [obj for kind, _, obj in ranked if kind == "wiki"]
+        return "\n".join(lines) + render_page_contents(matched_pages)
 
     @kb_tool(mcp, requires=ANY_AUTHENTICATED)
     @logged_tool("read_wiki_index")

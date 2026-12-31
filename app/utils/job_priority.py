@@ -23,3 +23,8 @@ def queue_time(task: str) -> Optional[datetime]:
     """Value for `_defer_until` in `enqueue_job`; None keeps the normal order."""
     days = _DAYS_AHEAD.get(task)
     return datetime.now(timezone.utc) - timedelta(days=days) if days else None
+
+
+def resume_time(task: str, after: datetime) -> datetime:
+    """When to run a job again that has to wait until `after`; later steps go first."""
+    return after + timedelta(seconds=30 - _DAYS_AHEAD.get(task, 0))

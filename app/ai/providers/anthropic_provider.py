@@ -6,6 +6,7 @@ Supports: Claude Sonnet, Claude Haiku, Claude Opus, etc.
 
 from typing import Optional
 
+from app.ai import quota
 from app.ai.agent_protocol import (
     AssistantTurn,
     ToolCall,
@@ -48,7 +49,8 @@ class AnthropicLLM(LLMProvider):
         if system:
             kwargs["system"] = system
 
-        response = await self.client.messages.create(**kwargs)
+        with quota.watch():
+            response = await self.client.messages.create(**kwargs)
         return response.content[0].text if response.content else ""
 
     async def generate_with_tools(
@@ -72,7 +74,8 @@ class AnthropicLLM(LLMProvider):
         if system:
             kwargs["system"] = system
 
-        response = await self.client.messages.create(**kwargs)
+        with quota.watch():
+            response = await self.client.messages.create(**kwargs)
 
         text_parts: list[str] = []
         tool_calls: list[ToolCall] = []

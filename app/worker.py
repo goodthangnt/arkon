@@ -9,8 +9,10 @@ Start with:
 """
 
 import asyncio
+import functools
 import uuid
 import zipfile
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from arq import cron
@@ -20,8 +22,9 @@ from loguru import logger
 from sqlalchemy import delete as sql_delete
 from sqlalchemy import select
 
+from app.ai import quota
 from app.config import settings
-from app.utils.job_priority import queue_time
+from app.utils.job_priority import queue_time, resume_time
 
 
 def _get_redis_settings() -> RedisSettings:
@@ -54,6 +57,68 @@ async def get_arq_pool() -> ArqRedis:
 # ---------------------------------------------------------------------------
 
 from app.utils.progress import ProgressTracker  # noqa: E402
+
+# ---------------------------------------------------------------------------
+# Waiting for the AI quota
+# ---------------------------------------------------------------------------
+
+# Try again at least this often, because a new key or a higher quota may come earlier
+# than the announced time. A refused attempt costs one call.
+QUOTA_MAX_WAIT = timedelta(minutes=30)
+
+
+def waits_for_quota(task):
+    """Queue a document job again, instead of failing, when the AI quota is used up."""
+
+    @functools.wraps(task)
+    async def run(ctx: dict, source_id: str):
+        job_id = ctx.get("job_id") or ""
+        if job_id.startswith("quota-") and job_id != await _current_job_id(source_id):
+            logger.info(f"Source {source_id}: skipping outdated job {job_id}")
+            return None
+        with quota.job_scope() as scope:
+            try:
+                return await task(ctx, source_id)
+            except Exception:
+                if scope.blocked is None:
+                    raise
+        return await _wait_for_quota(task.__name__, source_id, scope.blocked.reset_at)
+
+    return run
+
+
+async def _current_job_id(source_id: str) -> Optional[str]:
+    from app.database import async_session_factory
+    from app.database.models import Source
+
+    async with async_session_factory() as session:
+        return (await session.execute(
+            select(Source.job_id).where(Source.id == uuid.UUID(source_id))
+        )).scalar_one_or_none()
+
+
+async def _wait_for_quota(task_name: str, source_id: str, reset_at: datetime) -> Optional[dict]:
+    from app.database import async_session_factory
+    from app.database.models import Source
+
+    resume_at = resume_time(task_name, min(reset_at, datetime.now(timezone.utc) + QUOTA_MAX_WAIT))
+    job_id = f"quota-{source_id}-{uuid.uuid4().hex[:8]}"
+
+    async with async_session_factory() as session:
+        source = await session.get(Source, uuid.UUID(source_id))
+        if not source:
+            return None
+        source.status = "pending"
+        source.error_message = None
+        source.progress_message = f"AI quota used up. Continues by itself after {reset_at:%Y-%m-%dT%H:%MZ}"
+        source.job_id = job_id
+        await session.commit()
+
+    pool = await get_arq_pool()
+    await pool.enqueue_job(task_name, source_id, _job_id=job_id, _defer_until=resume_at)
+    logger.warning(f"Source {source_id}: AI quota used up until {reset_at}, {task_name} runs again at {resume_at}")
+    return {"status": "waiting_for_quota", "resume_at": resume_at.isoformat()}
+
 
 # ---------------------------------------------------------------------------
 # Ingestion tasks
@@ -94,6 +159,7 @@ async def finalize_verbatim_source(session, source, tracker) -> dict:
     return {"status": "ready", "verbatim_chunks": n_chunks}
 
 
+@waits_for_quota
 async def ingest_file_task(ctx: dict, source_id: str):
     """
     arq task: full file ingestion → wiki compilation.
@@ -153,6 +219,7 @@ async def ingest_file_task(ctx: dict, source_id: str):
             except Exception:
                 pass  # OCR fallback unavailable — continue without it
             pages_data = await _extract_text_from_file(file_data, file_name, vision_provider=vision_provider)
+            quota.check()  # scanned pages that could not be read are empty
 
             if not pages_data or not any((p.get("content") or "").strip() for p in pages_data):
                 source.status = "error"
@@ -264,6 +331,7 @@ async def ingest_file_task(ctx: dict, source_id: str):
             raise
 
 
+@waits_for_quota
 async def ingest_url_task(ctx: dict, source_id: str):
     """arq task: URL ingestion → wiki compilation."""
     from app.database import async_session_factory
@@ -735,6 +803,7 @@ async def reembed_all_pages_task(ctx: dict, job_id: str) -> None:
 # MRP arq tasks
 # ---------------------------------------------------------------------------
 
+@waits_for_quota
 async def ingest_map_reduce_task(ctx: dict, source_id: str):
     """
     arq task: Phase 0-2 of MRP pipeline (Triage + MAP + REDUCE).
@@ -839,6 +908,7 @@ async def ingest_map_reduce_task(ctx: dict, source_id: str):
             raise
 
 
+@waits_for_quota
 async def ingest_refine_task(ctx: dict, source_id: str):
     """
     arq task: Phase 3-5 of MRP pipeline (REFINE + VERIFY + COMMIT).
@@ -1022,7 +1092,7 @@ async def sweep_stuck_ai_review_cron(ctx: dict):
     """
     from datetime import datetime, timedelta, timezone
 
-    from sqlalchemy import or_, select, update
+    from sqlalchemy import or_, update
 
     from app.database import async_session_factory
     from app.database.models import WikiPageDraft
@@ -1223,6 +1293,7 @@ async def daily_stats_rollup_cron(ctx: dict):
     logger.info(f"daily_stats_rollup_cron: {target} -> {result}")
 
 
+@waits_for_quota
 async def caption_images_task(ctx: dict, source_id: str):
     """
     arq task: vision-caption all SourceImage rows for a source.
@@ -1262,9 +1333,10 @@ async def caption_images_task(ctx: dict, source_id: str):
         )).scalars().all()
 
         # Snapshot only the fields we need — session closes after this block.
-        image_records = [(row.id, row.minio_key, row.content_type) for row in rows]
+        # Images that an interrupted attempt already described are kept.
+        image_records = [(row.id, row.minio_key, row.content_type) for row in rows if not row.caption]
 
-    if not image_records:
+    if not rows:
         return
 
     logger.info(f"caption_images_task: captioning {len(image_records)} images for {source_id}")
@@ -1304,6 +1376,7 @@ async def caption_images_task(ctx: dict, source_id: str):
         _caption_one(img_id, mkey, ctype, idx)
         for idx, (img_id, mkey, ctype) in enumerate(image_records, 1)
     ])
+    quota.check()
     logger.success(f"caption_images_task: {total} images processed for {source_id}")
 
     # Bake captions into source.full_text so MAP-phase LLM sees ![<caption>](image://uuid)

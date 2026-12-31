@@ -22,6 +22,7 @@ from loguru import logger
 from sqlalchemy import ARRAY, Text, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai import quota
 from app.ai.mrp.mapper import run_map_phase
 from app.ai.mrp.reducer import run_reduce_phase
 from app.ai.mrp.verifier import run_verify_phase
@@ -177,6 +178,8 @@ async def run_commit_phase(
             if embedding_provider is not None and embedding_spec is not None:
                 try:
                     vector = await embedding_provider.embed(embedding_input_text(pr.title, pr.summary, final))
+                except quota.QuotaExhausted:
+                    raise
                 except Exception as exc:
                     logger.warning(f"MRP COMMIT embed failed for '{pr.slug}' scope={key[1]}: {exc}")
         prepared[key] = (existing, final, vector)
@@ -483,63 +486,30 @@ async def run_refine_pipeline(
     except Exception:
         pass
 
-    page_results: list[PageWriteResult] = []
-
+    # Phase 3: REFINE. Resuming later phases also passes here: written pages are reused.
     if current_phase not in ("verify", "commit"):
-        # Phase 3: REFINE
         src = await session.get(Source, source_id)
         if src:
             src.pipeline_phase = "refine"
         plan.status = "in_progress"
         await session.commit()
 
-        page_results = await run_refine_phase(
-            session=session,
-            source=source,
-            plan=plan,
-            chunk_extracts=chunk_extracts,
-            full_text=full_text,
-            llm=llm,
-            embedding_provider=embedding_provider,
-            kt_slug=kt_slug,
-            tracker=tracker,
-        )
+    page_results = await run_refine_phase(
+        session=session,
+        source=source,
+        plan=plan,
+        chunk_extracts=chunk_extracts,
+        full_text=full_text,
+        llm=llm,
+        embedding_provider=embedding_provider,
+        kt_slug=kt_slug,
+        tracker=tracker,
+    )
 
-        src = await session.get(Source, source_id)
-        if src:
-            src.pipeline_phase = "verify"
-        await session.commit()
-    else:
-        logger.info(f"MRP: source={source_id} resuming at {current_phase} phase — loading persisted drafts")
-        drafts = (plan.plan_json or {}).get("_page_drafts") or []
-        if drafts:
-            page_results = [PageWriteResult.from_dict(d) for d in drafts]
-            logger.info(f"MRP: loaded {len(page_results)} persisted page drafts for source={source_id}")
-        else:
-            logger.warning(
-                f"MRP: source={source_id} at {current_phase} phase but no drafts persisted — re-running REFINE"
-            )
-            src = await session.get(Source, source_id)
-            if src:
-                src.pipeline_phase = "refine"
-            await session.commit()
-
-            page_results = await run_refine_phase(
-                session=session,
-                source=source,
-                plan=plan,
-                chunk_extracts=chunk_extracts,
-                full_text=full_text,
-                llm=llm,
-                embedding_provider=embedding_provider,
-                kt_slug=kt_slug,
-                tracker=tracker,
-            )
-
-        src = await session.get(Source, source_id)
-        if src:
-            src.pipeline_phase = "verify"
-        await session.commit()
+    src = await session.get(Source, source_id)
+    if src:
+        src.pipeline_phase = "verify"
+    await session.commit()
 
     # Phase 4: VERIFY
     page_results = await run_verify_phase(
@@ -552,6 +522,8 @@ async def run_refine_pipeline(
         embedding_provider=embedding_provider,
         tracker=tracker,
     )
+
+    quota.check()  # the checks above skip pages whose AI call failed
 
     # Phase 5: COMMIT
     return await run_commit_phase(

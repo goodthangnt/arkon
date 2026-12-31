@@ -13,6 +13,7 @@ from typing import Optional
 
 from loguru import logger
 
+from app.ai import quota
 from app.ai.agent_protocol import (
     AssistantTurn,
     ToolCall,
@@ -45,13 +46,14 @@ class GoogleEmbedding(EmbeddingProvider):
         from google.genai import types
 
         formatted = self._format_for_task(text)
-        result = self.client.models.embed_content(
-            model=self.config.model_id,
-            contents=formatted,
-            config=types.EmbedContentConfig(
-                output_dimensionality=self.dimensions,
-            ),
-        )
+        with quota.watch():
+            result = self.client.models.embed_content(
+                model=self.config.model_id,
+                contents=formatted,
+                config=types.EmbedContentConfig(
+                    output_dimensionality=self.dimensions,
+                ),
+            )
         return list(result.embeddings[0].values)  # type: ignore[index,union-attr]
 
     async def embed_batch(
@@ -134,15 +136,16 @@ class GoogleLLM(LLMProvider):
     ) -> str:
         from google.genai import types
 
-        response = self.client.models.generate_content(
-            model=self.config.model_id,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system,
-                max_output_tokens=max_tokens,
-                temperature=temperature,
-            ),
-        )
+        with quota.watch():
+            response = self.client.models.generate_content(
+                model=self.config.model_id,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system,
+                    max_output_tokens=max_tokens,
+                    temperature=temperature,
+                ),
+            )
         return response.text or ""
 
     async def generate_with_tools(
@@ -168,11 +171,12 @@ class GoogleLLM(LLMProvider):
             ),
         )
 
-        response = await self.client.aio.models.generate_content(
-            model=self.config.model_id,
-            contents=contents,
-            config=config,
-        )
+        with quota.watch():
+            response = await self.client.aio.models.generate_content(
+                model=self.config.model_id,
+                contents=contents,
+                config=config,
+            )
 
         text_parts: list[str] = []
         tool_calls: list[ToolCall] = []
@@ -245,17 +249,20 @@ class GoogleVision(VisionProvider):
         # Retry logic for transient network errors
         for attempt in range(3):
             try:
-                response = await self.client.aio.models.generate_content(
-                    model=self.config.model_id,
-                    contents=[
-                        types.Part.from_bytes(data=image_data, mime_type=mime_type),
-                        prompt,
-                    ],
-                    config=types.GenerateContentConfig(
-                        temperature=0.2,
-                    ),
-                )
+                with quota.watch():
+                    response = await self.client.aio.models.generate_content(
+                        model=self.config.model_id,
+                        contents=[
+                            types.Part.from_bytes(data=image_data, mime_type=mime_type),
+                            prompt,
+                        ],
+                        config=types.GenerateContentConfig(
+                            temperature=0.2,
+                        ),
+                    )
                 return response.text.strip() if response.text else ""
+            except quota.QuotaExhausted:
+                raise
             except Exception as e:
                 logger.warning(f"Google Vision attempt {attempt + 1} failed: {e}")
                 if attempt < 2:

@@ -1,6 +1,13 @@
 import React from "react";
 import { Source } from "./types";
 
+/** Times in messages of the server are in UTC. */
+function withLocalTimes(message: string) {
+  return message.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z/g, (time) =>
+    new Date(time).toLocaleString([], { dateStyle: "short", timeStyle: "short" }),
+  );
+}
+
 export function StatusDot({ source }: { source: Source }) {
   const colors: Record<string, string> = {
     ready: "bg-green-500",
@@ -31,13 +38,13 @@ export function StatusDot({ source }: { source: Source }) {
         )}
       </div>
       {(status === "processing" || status === "pending") && source.progress_message && (
-        <span className="text-[10px] text-muted-foreground truncate max-w-[150px]" title={source.progress_message}>
-          {source.progress_message}
+        <span className="text-[10px] text-muted-foreground truncate max-w-[150px]" title={withLocalTimes(source.progress_message)}>
+          {withLocalTimes(source.progress_message)}
         </span>
       )}
       {status === "error" && source.progress_message && (
-        <span className="text-[10px] text-destructive truncate max-w-[150px]" title={source.progress_message}>
-          {source.progress_message}
+        <span className="text-[10px] text-destructive truncate max-w-[150px]" title={withLocalTimes(source.progress_message)}>
+          {withLocalTimes(source.progress_message)}
         </span>
       )}
     </div>

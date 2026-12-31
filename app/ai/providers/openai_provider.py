@@ -17,6 +17,7 @@ from typing import Optional
 
 from loguru import logger
 
+from app.ai import quota
 from app.ai.agent_protocol import (
     AssistantTurn,
     ToolCall,
@@ -56,7 +57,8 @@ class OpenAIEmbedding(EmbeddingProvider):
         if self.config.dimensions:
             kwargs["dimensions"] = self.dimensions
 
-        response = await self.client.embeddings.create(**kwargs)
+        with quota.watch():
+            response = await self.client.embeddings.create(**kwargs)
         return response.data[0].embedding
 
     async def embed_batch(
@@ -76,7 +78,8 @@ class OpenAIEmbedding(EmbeddingProvider):
             if self.config.dimensions:
                 kwargs["dimensions"] = self.dimensions
 
-            response = await self.client.embeddings.create(**kwargs)
+            with quota.watch():
+                response = await self.client.embeddings.create(**kwargs)
             # Sort by index to maintain order
             sorted_data = sorted(response.data, key=lambda x: x.index)
             all_embeddings.extend([d.embedding for d in sorted_data])
@@ -135,7 +138,8 @@ class OpenAILLM(LLMProvider):
         if max_tokens is not None:
             kwargs["max_tokens"] = max_tokens
 
-        response = await self.client.chat.completions.create(**kwargs)
+        with quota.watch():
+            response = await self.client.chat.completions.create(**kwargs)
         return response.choices[0].message.content or ""
 
     async def generate_with_tools(
@@ -160,7 +164,8 @@ class OpenAILLM(LLMProvider):
         if max_tokens is not None:
             kwargs["max_tokens"] = max_tokens
 
-        response = await self.client.chat.completions.create(**kwargs)
+        with quota.watch():
+            response = await self.client.chat.completions.create(**kwargs)
 
         choice = response.choices[0]
         message = choice.message
@@ -228,23 +233,26 @@ class OpenAIVision(VisionProvider):
 
         for attempt in range(3):
             try:
-                response = await self.client.chat.completions.create(
-                    model=self.config.model_id,
-                    messages=[
-                        {
-                            "role": "user",
-                            "content": [
-                                {"type": "text", "text": prompt},
-                                {
-                                    "type": "image_url",
-                                    "image_url": {"url": data_url, "detail": "low"},
-                                },
-                            ],
-                        }
-                    ],
-                    temperature=0.2,
-                )
+                with quota.watch():
+                    response = await self.client.chat.completions.create(
+                        model=self.config.model_id,
+                        messages=[
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": prompt},
+                                    {
+                                        "type": "image_url",
+                                        "image_url": {"url": data_url, "detail": "low"},
+                                    },
+                                ],
+                            }
+                        ],
+                        temperature=0.2,
+                    )
                 return response.choices[0].message.content or ""
+            except quota.QuotaExhausted:
+                raise
             except Exception as e:
                 logger.warning(f"OpenAI Vision attempt {attempt + 1} failed: {e}")
                 if attempt < 2:

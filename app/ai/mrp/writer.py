@@ -21,6 +21,7 @@ from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.providers.base import EmbeddingProvider, LLMProvider
+from app.ai.quota import QuotaExhausted
 from app.config import settings
 from app.utils.progress import ProgressTracker
 
@@ -36,6 +37,9 @@ WRITER_COMPLEX_THRESHOLD_EVIDENCE = 8
 WRITER_COMPLEX_THRESHOLD_EXISTING_CHARS = 3_000
 WRITER_AGENT_MAX_STEPS = 10
 WRITER_AGENT_TIMEOUT = 300  # seconds per LLM call in complex writer
+
+# Earlier versions stored this note as the content of a page that could not be written
+FAILED_PAGE_NOTE = "(Page generation failed: "
 
 # Multi-pass writer
 _EXTEND_SHRINK_THRESHOLD = 0.9
@@ -1204,6 +1208,8 @@ async def _write_page_multipass(
                 new_draft = await _writer_pass_extend(
                     llm, attempt_draft, batch, all_plan_slugs, own_slug,
                 )
+            except QuotaExhausted:
+                raise
             except Exception as exc:
                 logger.warning(f"MRP MULTIPASS extend pass {i} failed for '{own_slug}': {exc}")
                 break
@@ -1235,6 +1241,8 @@ async def _write_page_multipass(
                     f"MRP MULTIPASS polish shrunk {len(draft)}→{len(polished)} "
                     f"for '{own_slug}', keeping pre-polish draft"
                 )
+        except QuotaExhausted:
+            raise
         except Exception as exc:
             logger.warning(f"MRP MULTIPASS polish failed for '{own_slug}': {exc}")
 
@@ -1267,6 +1275,10 @@ async def run_refine_phase(
     """
     Run Phase 3 (REFINE): write all pages in the compilation plan in parallel.
     Returns list of PageWriteResult objects ready for Phase 4 (VERIFY).
+
+    Pages written by an earlier attempt at the same plan are reused. If a page cannot
+    be written, the others are stored and the phase fails, so that the wiki never
+    receives a page without content.
     """
     from app.services import wiki_service
 
@@ -1283,13 +1295,29 @@ async def run_refine_phase(
     scope_type = source.scope_type or "global"
     scope_id = source.scope_id
 
-    await tracker.update(78, f"Writing {len(pages_spec)} wiki pages...")
+    # A plan may name a slug twice, so every draft is used for one page only
+    drafts: dict[str, list[PageWriteResult]] = {}
+    for stored in plan_dict.get("_page_drafts") or []:
+        if FAILED_PAGE_NOTE not in stored["content_md"]:
+            drafts.setdefault(stored["slug"], []).append(PageWriteResult.from_dict(stored))
+    results: list[Optional[PageWriteResult]] = [
+        drafts[p["slug"]].pop(0) if drafts.get(p.get("slug", "")) else None for p in pages_spec
+    ]
+    missing = [i for i, result in enumerate(results) if result is None]
+    if not missing:
+        logger.info(f"MRP REFINE: all {len(results)} pages are already written for source={source.id}")
+        return [r for r in results if r is not None]
+
+    await tracker.update(78, f"Writing {len(missing)} wiki pages...")
 
     from app.database import async_session_factory
 
     semaphore = asyncio.Semaphore(MAX_WRITER_CONCURRENCY)
 
-    async def _write_one(plan_item: dict) -> Optional[PageWriteResult]:
+    errors: dict[int, str] = {}
+
+    async def _write_one(index: int) -> None:
+        plan_item = pages_spec[index]
         async with semaphore:
             action = plan_item.get("action", "CREATE").upper()
             slug = plan_item.get("slug", "")
@@ -1361,13 +1389,11 @@ async def run_refine_phase(
                                 image_markers=image_markers,
                             )
                 except Exception as e:
-                    err_msg = f"{type(e).__name__}: {str(e)}"
-                    logger.error(f"MRP REFINE writer failed for '{slug}': {err_msg}")
-                    content_md = f"# {title}\n\n(Page generation failed: {err_msg[:200]})"
-                    summary = title
-                    citations = []
+                    errors[index] = f"{type(e).__name__}: {e}"
+                    logger.warning(f"MRP REFINE writer failed for '{slug}': {errors[index]}")
+                    return
 
-                return PageWriteResult(
+                results[index] = PageWriteResult(
                     slug=slug,
                     title=title,
                     page_type=page_type,
@@ -1379,7 +1405,11 @@ async def run_refine_phase(
                     related_kb_pages=related_kb_pages,
                 )
 
-    results = await asyncio.gather(*[_write_one(p) for p in pages_spec])
+    await asyncio.gather(*[_write_one(i) for i in missing])
+    failed = [i for i in missing if results[i] is None]
+    if failed:
+        logger.info(f"MRP REFINE: retrying {len(failed)} failed pages for source={source.id}")
+        await asyncio.gather(*[_write_one(i) for i in failed])
     page_results = [r for r in results if r is not None]
 
     # Persist drafts into plan_json so VERIFY/COMMIT can resume without re-running REFINE.
@@ -1390,6 +1420,13 @@ async def run_refine_phase(
         await session.commit()
     except Exception as exc:
         logger.warning(f"MRP REFINE failed to persist page drafts: {exc}")
+
+    failed = [i for i in missing if results[i] is None]
+    if failed:
+        raise ValueError(
+            f"{len(failed)} of {len(results)} wiki pages could not be written "
+            f"({errors[failed[0]][:200]}). Retry writes only the missing pages."
+        )
 
     logger.info(f"MRP REFINE complete: {len(page_results)} pages written for source={source.id}")
     return page_results

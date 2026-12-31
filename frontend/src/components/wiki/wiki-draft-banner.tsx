@@ -7,6 +7,7 @@ import { WikiContent } from "./wiki-content";
 import { WikiDraftDiff } from "./wiki-draft-diff";
 import { WikiAiCheckPanel } from "./wiki-ai-check-panel";
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/lib/i18n/provider";
 
 type Props = {
   drafts: DraftResponse[];
@@ -39,6 +40,7 @@ export function WikiDraftBanner({
   onResubmitDraft,
   onWithdrawn,
 }: Props) {
+  const { t, label, formatDate } = useI18n();
   const [idx, setIdx] = React.useState(0);
   const [tab, setTab] = React.useState<BannerTab>("diff");
   const [actionMode, setActionMode] = React.useState<ReviewerAction | null>(null);
@@ -63,7 +65,7 @@ export function WikiDraftBanner({
   const isOwnDraft = !!currentUserId && draft.author_id === currentUserId;
 
   const handleWithdraw = async () => {
-    if (!window.confirm("Withdraw this draft? It will be removed from the review queue.")) return;
+    if (!window.confirm(t("Withdraw this draft? It will be removed from the review queue."))) return;
     setBusy(true);
     setError(null);
     try {
@@ -71,7 +73,7 @@ export function WikiDraftBanner({
       onWithdrawn?.(draft.id);
       setIdx((i) => Math.max(0, i - 1));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Withdraw failed");
+      setError(err instanceof Error ? err.message : t("Withdraw failed"));
     } finally {
       setBusy(false);
     }
@@ -121,7 +123,7 @@ export function WikiDraftBanner({
       setIdx((i) => Math.max(0, i - 1));
       resetForm();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Approve failed");
+      setError(err instanceof Error ? err.message : t("Approve failed"));
     } finally {
       setBusy(false);
     }
@@ -129,7 +131,7 @@ export function WikiDraftBanner({
 
   const handleNoteSubmit = async () => {
     if (note.trim().length < MIN_NOTE_LENGTH) {
-      setError(`Please write at least ${MIN_NOTE_LENGTH} characters explaining your decision.`);
+      setError(t("Please write at least {n} characters explaining your decision.", { n: MIN_NOTE_LENGTH }));
       return;
     }
     setBusy(true);
@@ -151,18 +153,14 @@ export function WikiDraftBanner({
       resetForm();
       setIdx((i) => Math.max(0, i - 1));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Action failed");
+      setError(err instanceof Error ? err.message : t("Action failed"));
     } finally {
       setBusy(false);
     }
   };
 
-  const authorLabel = draft.author_name ?? "Unknown";
-  const dateLabel = new Date(draft.created_at).toLocaleDateString(undefined, {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
+  const authorLabel = draft.author_name ?? t("Unknown");
+  const dateLabel = formatDate(draft.created_at);
 
   // Color palette differs by draft state so reviewers can scan the queue.
   const palette = isNeedsRevision
@@ -194,20 +192,20 @@ export function WikiDraftBanner({
       };
 
   const headlineLabel = isNeedsRevision
-    ? `Waiting for ${authorLabel} to revise`
+    ? t("Waiting for {name} to revise", { name: authorLabel })
     : isWithdrawn
-    ? `Withdrawn by ${authorLabel}`
-    : `Pending draft by ${authorLabel}`;
+    ? t("Withdrawn by {name}", { name: authorLabel })
+    : t("Pending draft by {name}", { name: authorLabel });
 
   const notePrompt =
     actionMode === "request_changes"
-      ? "Explain what the author should change before resubmitting…"
-      : "Tell the contributor why this draft was rejected…";
+      ? t("Explain what the author should change before resubmitting…")
+      : t("Tell the contributor why this draft was rejected…");
 
   const noteLabel =
     actionMode === "request_changes"
-      ? "Request changes — note to author (required)"
-      : "Rejection reason (required)";
+      ? t("Request changes — note to author (required)")
+      : t("Rejection reason (required)");
 
   return (
     <div className={`rounded-xl border ${palette.wrap} overflow-hidden shadow-sm`}>
@@ -222,12 +220,15 @@ export function WikiDraftBanner({
             <span className={`font-normal ${palette.muted}`}>· {dateLabel}</span>
             {draft.revision_round > 0 && (
               <span className={`text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded ${palette.chip}`}>
-                round {draft.revision_round}
+                {t("round {n}", { n: draft.revision_round })}
               </span>
             )}
             {hasConflict && (
               <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-destructive/15 text-destructive">
-                conflict — page advanced past v{draft.base_version ?? "?"} to v{draft.page_version}
+                {t("conflict — page advanced past v{base} to v{current}", {
+                  base: draft.base_version ?? "?",
+                  current: draft.page_version,
+                })}
               </span>
             )}
             {draft.author_stats && draft.author_stats.total_reviewed > 0 && (() => {
@@ -250,8 +251,16 @@ export function WikiDraftBanner({
                 <span
                   className={`text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded tabular-nums ${cls}`}
                   title={
-                    `${s.approved} approved · ${s.rejected} rejected` +
-                    (s.needs_revision ? ` · ${s.needs_revision} returned` : "")
+                    s.needs_revision
+                      ? t("{approved} approved · {rejected} rejected · {returned} returned", {
+                          approved: s.approved,
+                          rejected: s.rejected,
+                          returned: s.needs_revision,
+                        })
+                      : t("{approved} approved · {rejected} rejected", {
+                          approved: s.approved,
+                          rejected: s.rejected,
+                        })
                   }
                 >
                   {s.approved}✓ · {pct}%
@@ -264,12 +273,12 @@ export function WikiDraftBanner({
           )}
           {isNeedsRevision && draft.last_returned_note && (
             <p className={`text-xs ${palette.muted} mt-1`}>
-              <span className="font-medium">Reviewer asked:</span> {draft.last_returned_note}
+              <span className="font-medium">{t("Reviewer asked:")}</span> {draft.last_returned_note}
             </p>
           )}
           {draft.suggested_reviewers && draft.suggested_reviewers.length > 0 && (
             <p className={`text-xs ${palette.muted} mt-1`}>
-              <span className="font-medium">Suggested reviewers:</span>{" "}
+              <span className="font-medium">{t("Suggested reviewers:")}</span>{" "}
               {draft.suggested_reviewers
                 .map((r) => `${r.name || r.email || "?"} (${r.score})`)
                 .join(", ")}
@@ -305,13 +314,13 @@ export function WikiDraftBanner({
       {isCreate && draft.suggested_metadata && (
         <div className={`px-4 pt-3 text-xs ${palette.muted} space-y-0.5`}>
           <p>
-            <span className="font-medium">Slug:</span> <code>{draft.suggested_metadata.slug}</code> ·{" "}
-            <span className="font-medium">Type:</span> {draft.suggested_metadata.page_type} ·{" "}
-            <span className="font-medium">Scope:</span> {draft.suggested_metadata.scope_type}
+            <span className="font-medium">{t("Slug")}:</span> <code>{draft.suggested_metadata.slug}</code> ·{" "}
+            <span className="font-medium">{t("Type")}:</span> {label("wikiPageType", draft.suggested_metadata.page_type)} ·{" "}
+            <span className="font-medium">{t("Scope")}:</span> {label("scope", draft.suggested_metadata.scope_type)}
           </p>
           {!!draft.suggested_metadata.knowledge_type_slugs?.length && (
             <p>
-              <span className="font-medium">Tags:</span>{" "}
+              <span className="font-medium">{t("Tags")}:</span>{" "}
               {draft.suggested_metadata.knowledge_type_slugs.join(", ")}
             </p>
           )}
@@ -323,16 +332,16 @@ export function WikiDraftBanner({
         {(isCreate
           ? (["proposed"] as const)
           : (["diff", "proposed", "current"] as const)
-        ).map((t) => (
+        ).map((view) => (
           <button
-            key={t}
+            key={view}
             type="button"
-            onClick={() => setTab(t)}
-            className={`px-3 py-1 rounded-md text-xs font-medium transition-colors capitalize ${
-              tab === t ? palette.chip : palette.chipHover
+            onClick={() => setTab(view)}
+            className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+              tab === view ? palette.chip : palette.chipHover
             }`}
           >
-            {t === "proposed" ? "Proposed" : t === "current" ? "Current page" : "Diff"}
+            {view === "proposed" ? t("Proposed") : view === "current" ? t("Current page") : t("Diff")}
           </button>
         ))}
       </div>
@@ -343,19 +352,23 @@ export function WikiDraftBanner({
           page, so concurrent contributions are easier to reconcile. */}
       {tab === "diff" && !isCreate && drafts.length > 1 && (
         <div className={`px-4 pt-2 text-[11px] ${palette.muted} flex items-center gap-2`}>
-          <span>Compare with:</span>
+          <span>{t("Compare with:")}</span>
           <select
             value={compareWithDraftId}
             onChange={(e) => setCompareWithDraftId(e.target.value)}
             className="h-6 rounded border border-current/20 bg-white/60 dark:bg-black/20 px-1.5 text-[11px] focus:outline-none"
           >
-            <option value="">Current page</option>
+            <option value="">{t("Current page")}</option>
             {drafts
               .filter((d) => d.id !== draft.id && d.draft_kind !== "create")
               .map((d) => (
                 <option key={d.id} value={d.id}>
-                  Draft by {d.author_name || "unknown"}
-                  {d.revision_round > 0 ? ` (round ${d.revision_round + 1})` : ""}
+                  {d.revision_round > 0
+                    ? t("Draft by {name} (round {n})", {
+                        name: d.author_name || t("Unknown"),
+                        n: d.revision_round + 1,
+                      })
+                    : t("Draft by {name}", { name: d.author_name || t("Unknown") })}
                 </option>
               ))}
           </select>
@@ -379,11 +392,11 @@ export function WikiDraftBanner({
           draft.content_md.trim() ? (
             <WikiContent markdown={draft.content_md} />
           ) : (
-            <p className={`text-sm ${palette.muted} italic`}>Empty content.</p>
+            <p className={`text-sm ${palette.muted} italic`}>{t("Empty content.")}</p>
           )
         ) : (
           <div className="text-xs">
-            <WikiContent markdown={currentContent || "_(empty page)_"} />
+            <WikiContent markdown={currentContent || `_${t("(empty page)")}_`} />
           </div>
         )}
       </div>
@@ -406,7 +419,7 @@ export function WikiDraftBanner({
             className={`w-full rounded-lg border ${palette.tabBorder} bg-white/70 dark:bg-black/20 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-current/20 resize-none placeholder:opacity-60`}
           />
           <p className={`text-[11px] ${palette.muted} mt-1`}>
-            {note.trim().length}/{MIN_NOTE_LENGTH} characters minimum
+            {t("{n}/{min} characters minimum", { n: note.trim().length, min: MIN_NOTE_LENGTH })}
           </p>
         </div>
       ) : null}
@@ -426,7 +439,7 @@ export function WikiDraftBanner({
               disabled={busy}
               className={`border ${palette.tabBorder}`}
             >
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button
               size="sm"
@@ -442,7 +455,7 @@ export function WikiDraftBanner({
                   {actionMode === "reject" ? "cancel" : "edit_note"}
                 </span>
               )}
-              {actionMode === "reject" ? "Confirm Reject" : "Send back"}
+              {actionMode === "reject" ? t("Confirm Reject") : t("Send back")}
             </Button>
           </>
         ) : isOwnDraft ? (
@@ -458,7 +471,7 @@ export function WikiDraftBanner({
                 className={`gap-1.5 ${palette.primaryBtn}`}
               >
                 <span className="material-symbols-outlined text-sm">edit</span>
-                Edit & resubmit
+                {t("Edit & resubmit")}
               </Button>
             )}
             {!isWithdrawn && (
@@ -474,20 +487,20 @@ export function WikiDraftBanner({
                 ) : (
                   <span className="material-symbols-outlined text-sm mr-1">remove_circle</span>
                 )}
-                Withdraw
+                {t("Withdraw")}
               </Button>
             )}
             {isWithdrawn && (
               <p className={`text-xs ${palette.muted} italic`}>
-                You withdrew this draft.
+                {t("You withdrew this draft.")}
               </p>
             )}
           </>
         ) : isNeedsRevision || isWithdrawn ? (
           <p className={`text-xs ${palette.muted} italic`}>
             {isNeedsRevision
-              ? "Waiting for the author to resubmit."
-              : "This draft is no longer in review."}
+              ? t("Waiting for the author to resubmit.")
+              : t("This draft is no longer in review.")}
           </p>
         ) : (
           <>
@@ -499,7 +512,7 @@ export function WikiDraftBanner({
               className={`border ${palette.tabBorder} ${palette.text} ${palette.hover}`}
             >
               <span className="material-symbols-outlined text-sm mr-1">edit_note</span>
-              Request changes
+              {t("Request changes")}
             </Button>
             <Button
               variant="outline"
@@ -509,7 +522,7 @@ export function WikiDraftBanner({
               className={`border ${palette.tabBorder} ${palette.text} ${palette.hover}`}
             >
               <span className="material-symbols-outlined text-sm mr-1">cancel</span>
-              Reject
+              {t("Reject")}
             </Button>
             <Button
               size="sm"
@@ -522,7 +535,7 @@ export function WikiDraftBanner({
               ) : (
                 <span className="material-symbols-outlined text-sm">check_circle</span>
               )}
-              Approve
+              {t("Approve")}
             </Button>
           </>
         )}

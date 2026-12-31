@@ -6,6 +6,7 @@ import {
   DialogContent,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { useI18n } from "@/lib/i18n/provider";
 
 type Status = "ok" | "loading" | "denied" | "missing";
 
@@ -18,10 +19,12 @@ export function WikiImage({
   alt?: string;
   status: Status;
 }) {
+  const { t } = useI18n();
+
   if (status === "loading") {
     return (
       <span className="block my-4 rounded-lg border border-border bg-surface-variant/40 px-4 py-8 text-center text-xs text-muted-foreground">
-        Đang tải hình ảnh…
+        {t("Loading image…")}
       </span>
     );
   }
@@ -32,7 +35,7 @@ export function WikiImage({
         <span className="material-symbols-outlined align-middle mr-1" style={{ fontSize: 16 }}>
           lock
         </span>
-        Hình ảnh bị giới hạn quyền truy cập
+        {t("You do not have access to this image")}
         {alt ? <span className="block mt-1 italic">{alt}</span> : null}
       </span>
     );
@@ -44,7 +47,7 @@ export function WikiImage({
         <span className="material-symbols-outlined align-middle mr-1" style={{ fontSize: 16 }}>
           broken_image
         </span>
-        Không tìm thấy hình ảnh
+        {t("Image not found")}
         {alt ? <span className="block mt-1 italic">{alt}</span> : null}
       </span>
     );
@@ -57,7 +60,7 @@ export function WikiImage({
           <button
             type="button"
             className="block my-4 group/wiki-img w-full text-left"
-            aria-label={alt || "Hình ảnh wiki"}
+            aria-label={alt || t("Wiki image")}
           />
         }
       >
@@ -96,7 +99,7 @@ export function WikiImage({
               download
               className="text-primary underline underline-offset-2 hover:text-primary/80 shrink-0"
             >
-              Tải xuống
+              {t("Download")}
             </a>
           </div>
         </div>

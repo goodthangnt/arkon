@@ -7,6 +7,9 @@ import { usePathname, useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { api } from "@/lib/api";
+import { msg, type Message } from "@/lib/i18n/dictionary";
+import { useI18n } from "@/lib/i18n/provider";
+import { LANGUAGES, useLanguageChange } from "@/components/layout/language-switch";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,7 +22,7 @@ import { NotificationBell } from "@/components/notifications/notification-bell";
 /* ─── Types ─── */
 
 type NavItem = {
-  label: string;
+  label: Message;
   href: string;
   icon: string;
   requiredPermissions?: string[];
@@ -27,7 +30,7 @@ type NavItem = {
 
 type NavSection = {
   id: string;
-  label: string;
+  label: Message;
   requiredPermissions?: string[];
   items: NavItem[];
 };
@@ -39,30 +42,30 @@ type NavSection = {
 const navSections: NavSection[] = [
   {
     id: "org-knowledge",
-    label: "Org Knowledge",
+    label: msg("Org Knowledge"),
     items: [
-      { label: "Documents", href: "/knowledge", icon: "description", requiredPermissions: ["doc:read:own_dept", "doc:read:all"] },
-      { label: "Wiki", href: "/wiki", icon: "auto_stories", requiredPermissions: ["wiki:read:own_dept", "wiki:read:all"] },
-      { label: "Reviews", href: "/wiki/review", icon: "fact_check", requiredPermissions: ["wiki:read:own_dept", "wiki:read:all"] },
-      { label: "AI Skills", href: "/skills", icon: "bolt", requiredPermissions: ["skill:read:own_dept", "skill:read:all"] },
+      { label: msg("Documents"), href: "/knowledge", icon: "description", requiredPermissions: ["doc:read:own_dept", "doc:read:all"] },
+      { label: msg("Wiki"), href: "/wiki", icon: "auto_stories", requiredPermissions: ["wiki:read:own_dept", "wiki:read:all"] },
+      { label: msg("Reviews"), href: "/wiki/review", icon: "fact_check", requiredPermissions: ["wiki:read:own_dept", "wiki:read:all"] },
+      { label: msg("AI Skills"), href: "/skills", icon: "bolt", requiredPermissions: ["skill:read:own_dept", "skill:read:all"] },
     ],
   },
   {
     id: "organization",
-    label: "Organization",
+    label: msg("Organization"),
     requiredPermissions: ["org:departments:read", "org:employees:read"],
     items: [
-      { label: "Departments", href: "/departments", icon: "domain", requiredPermissions: ["org:departments:read"] },
-      { label: "Employees", href: "/employees", icon: "group", requiredPermissions: ["org:employees:read"] },
+      { label: msg("Departments"), href: "/departments", icon: "domain", requiredPermissions: ["org:departments:read"] },
+      { label: msg("Employees"), href: "/employees", icon: "group", requiredPermissions: ["org:employees:read"] },
     ],
   },
   {
     id: "system",
-    label: "System",
+    label: msg("System"),
     requiredPermissions: ["org:audit:read", "org:settings:read", "org:settings:manage"],
     items: [
-      { label: "Audit Log", href: "/audit", icon: "policy", requiredPermissions: ["org:audit:read"] },
-      { label: "Settings", href: "/settings", icon: "settings", requiredPermissions: ["org:settings:read"] },
+      { label: msg("Audit Log"), href: "/audit", icon: "policy", requiredPermissions: ["org:audit:read"] },
+      { label: msg("Settings"), href: "/settings", icon: "settings", requiredPermissions: ["org:settings:read"] },
     ],
   },
 ];
@@ -119,6 +122,7 @@ function SidebarNavItem({
   indented?: boolean;
 }) {
   const { user } = useAuth();
+  const { t } = useI18n();
   const active = isActive(item.href, pathname) || (item.href === "/wiki" && pathname === "/" && user?.role !== "admin");
 
   return (
@@ -141,7 +145,7 @@ function SidebarNavItem({
       >
         {item.icon}
       </span>
-      <span className="truncate">{item.label}</span>
+      <span className="truncate">{t(item.label)}</span>
     </Link>
   );
 }
@@ -156,6 +160,7 @@ function SidebarStaticSection({
   hasPermission: (perm: string) => boolean;
   pathname: string;
 }) {
+  const { t } = useI18n();
   const visibleItems = section.items.filter((i) => {
     if (!i.requiredPermissions) return true;
     return i.requiredPermissions.some((p) => hasPermission(p));
@@ -166,7 +171,7 @@ function SidebarStaticSection({
     <div className="mt-4 first:mt-0">
       {/* Section label */}
       <div className="px-2 py-[3px] text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/60">
-        {section.label}
+        {t(section.label)}
       </div>
 
       {/* Items — always visible */}
@@ -188,6 +193,8 @@ function OrgHeader({
 }) {
   const router = useRouter();
   const { logout } = useAuth();
+  const { language, t, label } = useI18n();
+  const { change, failed } = useLanguageChange();
 
   const handleLogout = () => {
     logout();
@@ -211,7 +218,7 @@ function OrgHeader({
             </span>
             {user && (
               <span className="text-[10px] text-muted-foreground/70 truncate leading-tight">
-                {user.name} · {user.role}
+                {user.name} · {label("role", user.role)}
               </span>
             )}
           </div>
@@ -224,18 +231,27 @@ function OrgHeader({
             <>
               <div className="px-3 py-2">
                 <p className="text-sm font-medium">{user.name}</p>
-                <p className="text-xs text-muted-foreground capitalize">{user.role}</p>
+                <p className="text-xs text-muted-foreground">{label("role", user.role)}</p>
               </div>
               <DropdownMenuSeparator />
             </>
           )}
           <DropdownMenuItem onClick={() => router.push("/profile")}>
             <span className="material-symbols-outlined mr-2 text-base">person</span>
-            Profile
+            {t("Profile")}
           </DropdownMenuItem>
+          {LANGUAGES.filter(({ code }) => code !== language).map(({ code, name }) => (
+            <DropdownMenuItem key={code} lang={code} closeOnClick={false} onClick={() => change(code)}>
+              <span className="material-symbols-outlined mr-2 text-base">language</span>
+              {name}
+            </DropdownMenuItem>
+          ))}
+          {failed && (
+            <p role="alert" className="px-3 py-1 text-xs text-destructive">{t("The language could not be changed.")}</p>
+          )}
           <DropdownMenuItem onClick={handleLogout} className="text-destructive">
             <span className="material-symbols-outlined mr-2 text-base">logout</span>
-            Sign out
+            {t("Sign out")}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -251,6 +267,7 @@ function OrgHeader({
 export function Sidebar() {
   const pathname = usePathname();
   const { user, hasPermission } = useAuth();
+  const { t } = useI18n();
 
   const visibleSections = navSections.filter((s) => {
     if (!s.requiredPermissions) return true;
@@ -272,7 +289,7 @@ export function Sidebar() {
         {/* Dashboard */}
         {user?.role === "admin" && (
           <SidebarNavItem
-            item={{ label: "Dashboard", href: "/", icon: "dashboard" }}
+            item={{ label: msg("Dashboard"), href: "/", icon: "dashboard" }}
             pathname={pathname}
           />
         )}
@@ -293,7 +310,7 @@ export function Sidebar() {
       {/* Bottom meta */}
       <div className="px-3 py-2 border-t border-black/[0.04]">
         <span className="text-[10px] text-muted-foreground/40 font-medium">
-          On-Premise · Internal
+          {t("On-Premise · Internal")}
         </span>
       </div>
     </nav>

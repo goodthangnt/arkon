@@ -4,10 +4,12 @@ import React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
 import { DraftResponse } from "@/types/wiki";
 import { Button } from "@/components/ui/button";
 
 export default function WikiBranchRebasePage() {
+  const { t } = useI18n();
   const params = useParams();
   const router = useRouter();
   const branchId = params.id as string;
@@ -50,6 +52,12 @@ export default function WikiBranchRebasePage() {
     loadBranch();
   }, [loadBranch]);
 
+  // An effect event, so that changing the language does not load the page again
+  // and overwrite the resolution being written.
+  const withConflictMarkers = React.useEffectEvent((live: string, mine: string) =>
+    `<<<<<<< ${t("MAIN WIKI (latest version)")}\n${live}\n=======\n${mine}\n>>>>>>> ${t("YOUR BRANCH (your changes)")}`
+  );
+
   // Load the current live content of the main page in conflict
   React.useEffect(() => {
     if (!selectedDraft || !selectedDraft.page_slug || selectedDraft.draft_kind === "create") {
@@ -68,9 +76,7 @@ export default function WikiBranchRebasePage() {
 
         // Pre-fill resolved workspace with conflict markers or live content as helper
         if (selectedDraft.has_conflict) {
-          setResolvedContent(
-            `<<<<<<< MAIN WIKI (Phiên bản mới nhất)\n${live}\n=======\n${selectedDraft.content_md}\n>>>>>>> NHÁNH CỦA BẠN (Bản thay đổi)`
-          );
+          setResolvedContent(withConflictMarkers(live, selectedDraft.content_md));
         } else {
           setResolvedContent(selectedDraft.content_md);
         }
@@ -99,7 +105,7 @@ export default function WikiBranchRebasePage() {
       // Reload branch details
       await loadBranch();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Xử lý xung đột thất bại");
+      setError(err instanceof Error ? err.message : t("Failed to resolve the conflict"));
     } finally {
       setBusy(false);
     }
@@ -108,7 +114,7 @@ export default function WikiBranchRebasePage() {
   if (loading) {
     return (
       <div className="flex-1 flex items-center justify-center p-8">
-        <p className="text-sm text-muted-foreground italic">Đang tải thông tin nhánh đóng góp…</p>
+        <p className="text-sm text-muted-foreground italic">{t("Loading contribution branch…")}</p>
       </div>
     );
   }
@@ -126,26 +132,26 @@ export default function WikiBranchRebasePage() {
               className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
             >
               <span className="material-symbols-outlined text-[14px]">arrow_back</span>
-              Quay lại danh sách nháp
+              {t("Back to drafts")}
             </Link>
           </div>
           <h1 className="text-base font-semibold mt-1 flex items-center gap-2">
             <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-medium">
-              Giải quyết xung đột
+              {t("Resolve conflicts")}
             </span>
             <span>{branch?.name}</span>
           </h1>
-          <p className="text-xs text-muted-foreground mt-0.5 font-mono">ID Nhánh: {branchId}</p>
+          <p className="text-xs text-muted-foreground mt-0.5 font-mono">{t("Branch ID: {id}", { id: branchId })}</p>
         </div>
 
         {conflictingDrafts.length === 0 && (
           <div className="flex items-center gap-2">
             <span className="text-xs text-emerald-600 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1 font-medium flex items-center gap-1">
               <span className="material-symbols-outlined text-sm">check_circle</span>
-              Đã xử lý hết xung đột!
+              {t("All conflicts are resolved!")}
             </span>
             <Link href={`/wiki/review?mine=true&draft=${branchId}`}>
-              <Button size="sm">Gửi duyệt hợp nhất</Button>
+              <Button size="sm">{t("Submit for merge")}</Button>
             </Link>
           </div>
         )}
@@ -156,7 +162,7 @@ export default function WikiBranchRebasePage() {
         {/* Left Sidebar: List of files changed in branch */}
         <aside className="border-r border-border bg-card/20 flex flex-col min-h-0">
           <div className="p-3 border-b border-border">
-            <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Danh sách tập tin</h2>
+            <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">{t("Files in this branch")}</h2>
           </div>
           <div className="flex-1 overflow-y-auto p-2 space-y-1">
             {drafts.map((d) => (
@@ -174,7 +180,7 @@ export default function WikiBranchRebasePage() {
                 </span>
                 <span className="truncate flex-1">{d.page_title || d.page_slug}</span>
                 {d.has_conflict && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-destructive animate-pulse" title="Có xung đột" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-destructive animate-pulse" title={t("Has a conflict")} />
                 )}
               </button>
             ))}
@@ -192,11 +198,14 @@ export default function WikiBranchRebasePage() {
               </div>
               {selectedDraft.has_conflict ? (
                 <span className="text-[10px] text-rose-600 bg-rose-50 border border-rose-100 px-2 py-0.5 rounded-full font-medium">
-                  Đang có xung đột (base v{selectedDraft.base_version} vs main v{selectedDraft.page_version})
+                  {t("Conflict (base v{base} vs main v{main})", {
+                    base: selectedDraft.base_version ?? "",
+                    main: selectedDraft.page_version ?? "",
+                  })}
                 </span>
               ) : (
                 <span className="text-[10px] text-emerald-600 bg-emerald-50 border border-emerald-100 px-2 py-0.5 rounded-full font-medium">
-                  Không có xung đột
+                  {t("No conflict")}
                 </span>
               )}
             </div>
@@ -205,32 +214,32 @@ export default function WikiBranchRebasePage() {
             <div className="flex-1 min-h-0 grid grid-cols-3 gap-0 divide-x divide-border">
               {/* Col 1: Live Main Wiki Content */}
               <div className="flex flex-col min-h-0 p-4 space-y-2">
-                <h4 className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">1. Bản trên Main Wiki</h4>
+                <h4 className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">{t("1. Main wiki version")}</h4>
                 {mainContentLoading ? (
-                  <p className="text-xs text-muted-foreground italic">Đang tải trang chính…</p>
+                  <p className="text-xs text-muted-foreground italic">{t("Loading main page…")}</p>
                 ) : (
                   <pre className="flex-1 overflow-auto p-3 rounded-lg border bg-muted/30 text-xs font-mono whitespace-pre-wrap">
-                    {mainContent || "_(Trang trống)_"}
+                    {mainContent || t("(empty page)")}
                   </pre>
                 )}
               </div>
 
               {/* Col 2: Your proposed changes */}
               <div className="flex flex-col min-h-0 p-4 space-y-2">
-                <h4 className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">2. Bản nháp của bạn</h4>
+                <h4 className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">{t("2. Your draft")}</h4>
                 <pre className="flex-1 overflow-auto p-3 rounded-lg border bg-muted/30 text-xs font-mono whitespace-pre-wrap">
-                  {selectedDraft.content_md || "_(Trang nháp trống)_"}
+                  {selectedDraft.content_md || t("(empty draft)")}
                 </pre>
               </div>
 
               {/* Col 3: Resolution Workspace Editor */}
               <div className="flex flex-col min-h-0 p-4 space-y-2">
-                <h4 className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider text-primary">3. Kết quả hợp nhất (Kết quả sửa đổi)</h4>
+                <h4 className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider text-primary">{t("3. Merged result (editable)")}</h4>
                 <textarea
                   value={resolvedContent}
                   onChange={(e) => setResolvedContent(e.target.value)}
                   className="flex-1 p-3 rounded-lg border border-input bg-background text-xs font-mono outline-none focus:border-primary resize-none text-foreground"
-                  placeholder="Hợp nhất thủ công nội dung tại đây..."
+                  placeholder={t("Merge the content by hand here...")}
                 />
                 {error && <p className="text-xs text-destructive">{error}</p>}
                 <Button
@@ -238,14 +247,14 @@ export default function WikiBranchRebasePage() {
                   disabled={busy || !selectedDraft.has_conflict}
                   className="w-full justify-center"
                 >
-                  {busy ? "Đang xử lý…" : "Xác nhận giải quyết xung đột"}
+                  {busy ? t("Processing…") : t("Confirm the resolution")}
                 </Button>
               </div>
             </div>
           </div>
         ) : (
           <div className="flex-1 flex items-center justify-center p-8">
-            <p className="text-sm text-muted-foreground italic">Vui lòng chọn tập tin để xử lý.</p>
+            <p className="text-sm text-muted-foreground italic">{t("Select a file to resolve.")}</p>
           </div>
         )}
       </div>

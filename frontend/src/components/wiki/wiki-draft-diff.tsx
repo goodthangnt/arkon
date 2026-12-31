@@ -2,6 +2,7 @@
 
 import React from "react";
 import { diffLines, diffWordsWithSpace } from "diff";
+import { useI18n } from "@/lib/i18n/provider";
 
 type Props = {
   oldText: string;
@@ -54,6 +55,8 @@ function groupBySection(changes: LineChange[]): DiffSection[] {
 type LineChange = {
   kind: "add" | "remove" | "equal";
   text: string;
+  /** Set on the entry that stands for this many hidden unchanged lines. */
+  hidden?: number;
 };
 
 function buildLineChanges(oldText: string, newText: string): LineChange[] {
@@ -91,20 +94,20 @@ function collapseEqualRuns(changes: LineChange[], context: number): LineChange[]
       // Leading equals: show only last `context`.
       const tail = run.slice(Math.max(0, run.length - context));
       if (run.length > tail.length) {
-        out.push({ kind: "equal", text: `··· ${run.length - tail.length} unchanged line(s) ···` });
+        out.push({ kind: "equal", text: "", hidden: run.length - tail.length });
       }
       out.push(...tail);
     } else if (j === changes.length) {
       // Trailing equals: show only first `context`.
       out.push(...run.slice(0, context));
       if (run.length > context) {
-        out.push({ kind: "equal", text: `··· ${run.length - context} unchanged line(s) ···` });
+        out.push({ kind: "equal", text: "", hidden: run.length - context });
       }
     } else if (run.length <= 2 * context) {
       out.push(...run);
     } else {
       out.push(...run.slice(0, context));
-      out.push({ kind: "equal", text: `··· ${run.length - 2 * context} unchanged line(s) ···` });
+      out.push({ kind: "equal", text: "", hidden: run.length - 2 * context });
       out.push(...run.slice(run.length - context));
     }
     i = j;
@@ -133,6 +136,15 @@ function renderWordDiff(oldLine: string, newLine: string): React.ReactNode {
   });
 }
 
+function HiddenLines({ count }: { count: number }) {
+  const { t } = useI18n();
+  return (
+    <div className="text-muted-foreground/60 text-center py-1 select-none">
+      ··· {count === 1 ? t("{n} unchanged line", { n: count }) : t("{n} unchanged lines", { n: count })} ···
+    </div>
+  );
+}
+
 export function WikiDraftDiff({
   oldText,
   newText,
@@ -140,6 +152,7 @@ export function WikiDraftDiff({
   contextLines = 3,
   groupByHeading = true,
 }: Props) {
+  const { t } = useI18n();
   const changes = React.useMemo(() => buildLineChanges(oldText, newText), [oldText, newText]);
   const visible = React.useMemo(() => collapseEqualRuns(changes, contextLines), [changes, contextLines]);
   const sections = React.useMemo(
@@ -150,7 +163,7 @@ export function WikiDraftDiff({
   if (oldText === newText) {
     return (
       <p className="text-xs text-muted-foreground italic px-2 py-3">
-        No changes between the current page and the proposed content.
+        {t("No changes between the current page and the proposed content.")}
       </p>
     );
   }
@@ -167,13 +180,7 @@ export function WikiDraftDiff({
     <div className="font-mono text-xs leading-relaxed">
       {visible.map((c, i) => {
         if (c.kind === "equal") {
-          if (c.text.startsWith("···")) {
-            return (
-              <div key={i} className="text-muted-foreground/60 text-center py-1 select-none">
-                {c.text}
-              </div>
-            );
-          }
+          if (c.hidden) return <HiddenLines key={i} count={c.hidden} />;
           return (
             <div key={i} className="text-muted-foreground/70 px-2 whitespace-pre-wrap">
               <span className="text-muted-foreground/40 mr-2 select-none">·</span>
@@ -207,6 +214,7 @@ export function WikiDraftDiff({
 }
 
 function SplitDiff({ oldText, newText }: { oldText: string; newText: string }) {
+  const { t } = useI18n();
   // Pair lines naively — for short diffs this is fine; for long ones we still
   // render but the eye will scan the unified mode.
   const oldLines = oldText.split(/\r?\n/);
@@ -216,7 +224,7 @@ function SplitDiff({ oldText, newText }: { oldText: string; newText: string }) {
   return (
     <div className="grid grid-cols-2 gap-0 font-mono text-xs leading-relaxed">
       <div className="border-r border-border">
-        <div className="px-2 py-1 text-[10px] uppercase tracking-wide bg-muted/50 sticky top-0">Current</div>
+        <div className="px-2 py-1 text-[10px] uppercase tracking-wide bg-muted/50 sticky top-0">{t("Current")}</div>
         {Array.from({ length: max }).map((_, i) => {
           const o = oldLines[i] ?? "";
           const n = newLines[i] ?? "";
@@ -234,7 +242,7 @@ function SplitDiff({ oldText, newText }: { oldText: string; newText: string }) {
         })}
       </div>
       <div>
-        <div className="px-2 py-1 text-[10px] uppercase tracking-wide bg-muted/50 sticky top-0">Proposed</div>
+        <div className="px-2 py-1 text-[10px] uppercase tracking-wide bg-muted/50 sticky top-0">{t("Proposed")}</div>
         {Array.from({ length: max }).map((_, i) => {
           const o = oldLines[i] ?? "";
           const n = newLines[i] ?? "";
@@ -257,13 +265,7 @@ function SplitDiff({ oldText, newText }: { oldText: string; newText: string }) {
 
 function renderHunkLine(c: LineChange, key: number) {
   if (c.kind === "equal") {
-    if (c.text.startsWith("···")) {
-      return (
-        <div key={key} className="text-muted-foreground/60 text-center py-1 select-none">
-          {c.text}
-        </div>
-      );
-    }
+    if (c.hidden) return <HiddenLines key={key} count={c.hidden} />;
     return (
       <div key={key} className="text-muted-foreground/70 px-2 whitespace-pre-wrap">
         <span className="text-muted-foreground/40 mr-2 select-none">·</span>
@@ -294,6 +296,7 @@ function renderHunkLine(c: LineChange, key: number) {
 }
 
 function SectionedDiff({ sections }: { sections: DiffSection[] }) {
+  const { t } = useI18n();
   const [openIdx, setOpenIdx] = React.useState<Set<number>>(() => {
     const s = new Set<number>();
     sections.forEach((sec, i) => {
@@ -351,11 +354,11 @@ function SectionedDiff({ sections }: { sections: DiffSection[] }) {
               </span>
               {sec.hasChanges ? (
                 <span className="text-[10px] uppercase tracking-wide text-amber-700 dark:text-amber-300">
-                  changed
+                  {t("changed")}
                 </span>
               ) : (
                 <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                  unchanged
+                  {t("unchanged")}
                 </span>
               )}
             </button>

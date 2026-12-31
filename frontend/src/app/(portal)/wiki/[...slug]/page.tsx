@@ -4,6 +4,7 @@ import React from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useI18n } from "@/lib/i18n/provider";
 import { WikiPageDetail, DraftResponse } from "@/types/wiki";
 import { WikiPageTree } from "@/components/wiki/wiki-page-tree";
 import { WikiContent } from "@/components/wiki/wiki-content";
@@ -43,6 +44,9 @@ export default function WikiPageViewer() {
   const params = useParams();
   const searchParams = useSearchParams();
   const { user, hasPermission } = useAuth();
+  const { t, rich, label, formatDate, formatNumber } = useI18n();
+  const megabytes = (bytes?: number | null) =>
+    formatNumber((bytes || 0) / 1024 / 1024, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   const slugParts = Array.isArray(params.slug) ? params.slug : [params.slug ?? ""];
   const fullSlug = slugParts.join("/");
@@ -82,10 +86,10 @@ export default function WikiPageViewer() {
         (s) => s.scope_type === scopeType && s.scope_id === scopeId,
       );
       if (match) return match;
-      return { scope_type: scopeType, scope_id: scopeId, name: scopeType };
+      return { scope_type: scopeType, scope_id: scopeId, name: label("scope", scopeType) };
     }
-    return { scope_type: "global", scope_id: null, name: "Global" };
-  }, [isScoped, scopeType, scopeId, scopes]);
+    return { scope_type: "global", scope_id: null, name: label("scope", "global") };
+  }, [isScoped, scopeType, scopeId, scopes, label]);
 
   const [page, setPage] = React.useState<WikiPageDetail | null>(null);
   const [sourceData, setSourceData] = React.useState<any | null>(null);
@@ -111,37 +115,14 @@ export default function WikiPageViewer() {
   const [newBranchName, setNewBranchName] = React.useState("");
   const [newBranchDesc, setNewBranchDesc] = React.useState("");
 
-  const loadBranches = React.useCallback(async () => {
-    if (!user) return;
-    setBranchesLoading(true);
-    try {
-      const scopeQs = isScoped ? `&scope_type=${scopeType}&scope_id=${scopeId}` : "";
-      const list = await api<any[]>(`/api/wiki/branches?mine=true&status=draft${scopeQs}`);
-      setBranches(list);
-      if (list.length > 0) {
-        setActiveBranch(list[0]);
-      } else {
-        const today = new Date().toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" });
-        const defaultName = `Đóng góp ngày ${today}`;
-        const newB = await api<any>("/api/wiki/branches", {
-          method: "POST",
-          body: {
-            name: defaultName,
-            description: "Nhánh đóng góp tự động được tạo khi chỉnh sửa tài liệu.",
-            scope_type: isScoped ? scopeType : "global",
-            scope_id: isScoped ? scopeId : undefined,
-          },
-        });
-        setBranches([newB]);
-        setActiveBranch(newB);
-      }
-    } catch {
-      setBranches([]);
-      setActiveBranch(null);
-    } finally {
-      setBranchesLoading(false);
-    }
-  }, [user, isScoped, scopeType, scopeId]);
+  // An effect event, so that changing the language does not load the branches again
+  // and drop the branch the user has chosen.
+  const defaultBranchTexts = React.useEffectEvent(() => ({
+    name: t("Contribution of {date}", {
+      date: formatDate(new Date(), { day: "2-digit", month: "2-digit", year: "numeric" }),
+    }),
+    description: t("Contribution branch created automatically when editing a document."),
+  }));
 
   // Pending drafts (for editors/admins)
   const [drafts, setDrafts] = React.useState<DraftResponse[]>([]);
@@ -185,10 +166,36 @@ export default function WikiPageViewer() {
   const canReview: boolean = canEdit;
 
   React.useEffect(() => {
-    if (user && (canPropose || canEdit)) {
-      loadBranches();
-    }
-  }, [user, canPropose, canEdit, loadBranches]);
+    if (!user || !(canPropose || canEdit)) return;
+    const loadBranches = async () => {
+      setBranchesLoading(true);
+      try {
+        const scopeQs = isScoped ? `&scope_type=${scopeType}&scope_id=${scopeId}` : "";
+        const list = await api<any[]>(`/api/wiki/branches?mine=true&status=draft${scopeQs}`);
+        setBranches(list);
+        if (list.length > 0) {
+          setActiveBranch(list[0]);
+        } else {
+          const newB = await api<any>("/api/wiki/branches", {
+            method: "POST",
+            body: {
+              ...defaultBranchTexts(),
+              scope_type: isScoped ? scopeType : "global",
+              scope_id: isScoped ? scopeId : undefined,
+            },
+          });
+          setBranches([newB]);
+          setActiveBranch(newB);
+        }
+      } catch {
+        setBranches([]);
+        setActiveBranch(null);
+      } finally {
+        setBranchesLoading(false);
+      }
+    };
+    loadBranches();
+  }, [user, canPropose, canEdit, isScoped, scopeType, scopeId]);
 
   // Permission helper for the create-page action — mirrors the helper on
   // /wiki landing so the dialog mode follows whatever scope is chosen.
@@ -241,7 +248,7 @@ export default function WikiPageViewer() {
           // Provision a dummy page to satisfy the breadcrumbs and right sidebar metadata layout
           setPage({
             slug: fullSlug,
-            title: data.title || data.file_name || "Tài liệu",
+            title: data.title || data.file_name || "",
             page_type: "source",
             status: "evergreen",
             summary: "",
@@ -414,8 +421,8 @@ export default function WikiPageViewer() {
   return (
     <>
       <PageHeader
-        title="Knowledge Wiki"
-        description="Compiled knowledge from your organization's documents."
+        title={t("Knowledge Wiki")}
+        description={t("Compiled knowledge from your organization's documents.")}
         action={
           <div className="flex items-center gap-2">
             <WikiScopeSwitcher current={currentScope} />
@@ -425,7 +432,7 @@ export default function WikiPageViewer() {
               className="gap-2"
             >
               <span className="material-symbols-outlined text-base">search</span>
-              Search
+              {t("Search")}
               <kbd className="hidden sm:inline-block ml-1 px-1.5 py-0.5 rounded border border-border text-xs font-mono text-muted-foreground">
                 ⌘K
               </kbd>
@@ -440,22 +447,22 @@ export default function WikiPageViewer() {
                 className="gap-2"
                 title={
                   headerCreateMode === "direct"
-                    ? `Create a new page in ${currentScope.name}`
-                    : `Propose a new page in ${currentScope.name} (reviewer approves)`
+                    ? t("Create a new page in {scope}", { scope: currentScope.name })
+                    : t("Propose a new page in {scope} (reviewer approves)", { scope: currentScope.name })
                 }
               >
                 <span className="material-symbols-outlined text-base">add</span>
-                {headerCreateMode === "direct" ? "New page" : "Propose page"}
+                {headerCreateMode === "direct" ? t("New page") : t("Propose page")}
               </Button>
             )}
             {user && (
               <Link
                 href="/wiki/review"
                 className="inline-flex h-8 items-center gap-1.5 px-2.5 rounded-lg text-sm font-medium border border-border bg-background hover:bg-muted transition-colors"
-                title="Drafts you authored and drafts waiting for your review"
+                title={t("Drafts you authored and drafts waiting for your review")}
               >
                 <span className="material-symbols-outlined" style={{ fontSize: 16 }}>edit_note</span>
-                Contributions
+                {t("Contributions")}
               </Link>
             )}
             <Link
@@ -463,7 +470,7 @@ export default function WikiPageViewer() {
               className="inline-flex h-8 items-center gap-1.5 px-2.5 rounded-lg text-sm font-medium bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
             >
               <span className="material-symbols-outlined" style={{ fontSize: 16 }}>hub</span>
-              Graph View
+              {t("Graph View")}
             </Link>
           </div>
         }
@@ -491,7 +498,7 @@ export default function WikiPageViewer() {
               match ?? {
                 scope_type: scope.scope_type,
                 scope_id: scope.scope_id,
-                name: scope.scope_type,
+                name: label("scope", scope.scope_type),
               },
             );
             setCreateOpen(true);
@@ -524,8 +531,8 @@ export default function WikiPageViewer() {
             <div className="px-8 py-12">
               <EmptyState
                 icon="find_in_page"
-                title="Page not found"
-                description={`No wiki page found for "${fullSlug}". It may not have been compiled yet.`}
+                title={t("Page not found")}
+                description={t("No wiki page found for \"{slug}\". It may not have been compiled yet.", { slug: fullSlug })}
               />
             </div>
           ) : page ? (
@@ -537,7 +544,7 @@ export default function WikiPageViewer() {
                 <Link
                   href={backHref}
                   className="flex items-center justify-center w-8 h-8 rounded-full border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground transition-colors shrink-0 shadow-sm"
-                  title={isProjectScoped ? "Back to Workspace" : "Back to Wiki"}
+                  title={isProjectScoped ? t("Back to Workspace") : t("Back to Wiki")}
                 >
                   <span className="material-symbols-outlined text-[18px]">arrow_back</span>
                 </Link>
@@ -547,15 +554,15 @@ export default function WikiPageViewer() {
                     href={backHref}
                     className="hover:text-foreground transition-colors font-medium"
                   >
-                    {isProjectScoped ? "Workspace" : "Wiki"}
+                    {isProjectScoped ? t("Workspace") : t("Wiki")}
                   </Link>
                   <span className="material-symbols-outlined text-muted-foreground/50" style={{ fontSize: 14 }}>chevron_right</span>
-                  <span className="capitalize font-medium">
-                    {wikiTypeGroupLabel(page.page_type)}
+                  <span className="font-medium">
+                    {t(wikiTypeGroupLabel(page.page_type))}
                   </span>
                   <span className="material-symbols-outlined text-muted-foreground/50" style={{ fontSize: 14 }}>chevron_right</span>
                   <span className="text-foreground font-semibold truncate max-w-[200px]">
-                    {page.title}
+                    {page.title || t("Document")}
                   </span>
                 </nav>
               </div>
@@ -565,7 +572,7 @@ export default function WikiPageViewer() {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-3 flex-wrap">
                     <h1 className="font-heading text-4xl font-normal leading-tight text-foreground">
-                      {page.title}
+                      {page.title || t("Document")}
                     </h1>
                     {page.page_type !== "index" && page.page_type !== "log" && page.page_type !== "hot" && page.page_type !== "source" && (
                       (canEdit) ? (
@@ -611,7 +618,7 @@ export default function WikiPageViewer() {
                     className="shrink-0 gap-1.5 mt-1"
                   >
                     <span className="material-symbols-outlined text-sm">edit</span>
-                    {canEdit ? "Edit" : "Propose Edit"}
+                    {canEdit ? t("Edit") : t("Propose Edit")}
                   </Button>
                 )}
               </div>
@@ -635,9 +642,9 @@ export default function WikiPageViewer() {
               {editingDraft ? (
                 <WikiEditor
                   initialContent={editingDraft.content_md}
-                  noteLabel="Resubmission note"
-                  notePlaceholder="What changed in this round?"
-                  saveLabel="Resubmit draft"
+                  noteLabel={t("Resubmission note")}
+                  notePlaceholder={t("What changed in this round?")}
+                  saveLabel={t("Resubmit draft")}
                   onSave={handleResubmitSave}
                   onCancel={() => setEditingDraft(null)}
                 />
@@ -648,15 +655,18 @@ export default function WikiPageViewer() {
                     <div className="mb-4 flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border border-[#a8977e]/30 bg-[#a8977e]/5 shadow-sm text-xs text-[#8a7a62]">
                       <div className="flex items-center gap-2">
                         <span className="material-symbols-outlined text-sm font-semibold">fork_right</span>
-                        <span>Đang lưu đóng góp vào nhánh: </span>
-                        <strong className="text-foreground">{activeBranch.name}</strong>
+                        <span>
+                          {rich("Saving your contribution to the branch: {name}", {
+                            name: <strong className="text-foreground">{activeBranch.name}</strong>,
+                          })}
+                        </span>
                       </div>
                       <div className="flex items-center gap-2">
                         <button
                           onClick={() => setShowCreateBranch(true)}
                           className="px-2.5 py-1 rounded bg-[#a8977e]/15 hover:bg-[#a8977e]/25 text-foreground transition-all cursor-pointer font-medium"
                         >
-                          Tạo nhánh mới
+                          {t("New branch")}
                         </button>
                         {branches.length > 1 && (
                           <select
@@ -677,13 +687,13 @@ export default function WikiPageViewer() {
                   )}
                   <WikiEditor
                     initialContent={page.content_md}
-                    noteLabel={canEdit ? "Change note" : "Proposal note"}
+                    noteLabel={canEdit ? t("Change note") : t("Proposal note")}
                     notePlaceholder={
                       canEdit
-                        ? "Briefly describe what you changed (optional)"
-                        : "Describe your proposed change (optional)"
+                        ? t("Briefly describe what you changed (optional)")
+                        : t("Describe your proposed change (optional)")
                     }
-                    saveLabel={canEdit ? "Save Edit" : "Submit Proposal"}
+                    saveLabel={canEdit ? t("Save Edit") : t("Submit Proposal")}
                     onSave={canEdit ? handleSaveEdit : handleSaveProposal}
                     onCancel={() => setMode("view")}
                   />
@@ -702,9 +712,9 @@ export default function WikiPageViewer() {
                           {sourceData.preserve_verbatim && (
                             <span
                               className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-secondary text-secondary-foreground shrink-0"
-                              title="Verbatim — searches the exact original document, skipping the wiki pipeline"
+                              title={t("Verbatim — searches the exact original document, skipping the wiki pipeline")}
                             >
-                              Verbatim
+                              {t("Verbatim")}
                             </span>
                           )}
                         </h3>
@@ -715,9 +725,9 @@ export default function WikiPageViewer() {
                               <span className="material-symbols-outlined text-[10px]">open_in_new</span>
                             </a>
                           ) : (
-                            `Dung lượng: ${((sourceData.file_size || 0) / 1024 / 1024).toFixed(2)} MB`
+                            t("Size: {size} MB", { size: megabytes(sourceData.file_size) })
                           )}
-                          {sourceData.contributed_by_name && ` • Đăng bởi: ${sourceData.contributed_by_name}`}
+                          {sourceData.contributed_by_name && ` • ${t("Uploaded by: {name}", { name: sourceData.contributed_by_name })}`}
                         </p>
                       </div>
                     </div>
@@ -728,7 +738,7 @@ export default function WikiPageViewer() {
                         className="gap-2 shrink-0 shadow-sm hover:scale-[1.02] active:scale-[0.98] transition-all"
                       >
                         <span className="material-symbols-outlined text-sm">cloud_download</span>
-                        Tải tài liệu gốc
+                        {t("Download original")}
                       </Button>
                     )}
                   </div>
@@ -753,16 +763,16 @@ export default function WikiPageViewer() {
                       ) : (
                         <div className="flex flex-col items-center justify-center p-12 text-center text-sm text-muted-foreground gap-3 min-h-[300px]">
                           <span className="material-symbols-outlined text-4xl text-muted-foreground/60">draft</span>
-                          <div className="font-semibold text-foreground">Không thể xem trước định dạng này trực tiếp</div>
-                          <p className="text-xs max-w-sm">Tài liệu "{sourceData.file_name}" không thuộc định dạng PDF hoặc hình ảnh để nhúng. Vui lòng bấm Tải tài liệu gốc để đọc.</p>
+                          <div className="font-semibold text-foreground">{t("This format cannot be previewed here")}</div>
+                          <p className="text-xs max-w-sm">{t("\"{name}\" is not a PDF or an image. Click \"Download original\" to read it.", { name: sourceData.file_name })}</p>
                         </div>
                       )
                     ) : sourceData.source_type === "url" ? (
                       <div className="flex flex-col items-center justify-center p-12 text-center text-sm text-muted-foreground gap-4 min-h-[350px]">
                         <span className="material-symbols-outlined text-5xl text-primary/60">language</span>
                         <div>
-                          <div className="font-semibold text-foreground text-base">Liên kết tài liệu gốc (Website Source)</div>
-                          <p className="text-xs max-w-md mt-1">Đây là một liên kết ngoài. Bạn có thể mở trực tiếp trang web để đọc toàn văn tài liệu.</p>
+                          <div className="font-semibold text-foreground text-base">{t("Link to the original website")}</div>
+                          <p className="text-xs max-w-md mt-1">{t("This is an external link. Open the website to read the full document.")}</p>
                         </div>
                         <Button
                           variant="outline"
@@ -770,13 +780,13 @@ export default function WikiPageViewer() {
                           className="gap-2"
                         >
                           <span className="material-symbols-outlined text-sm">open_in_new</span>
-                          Mở trang Web gốc
+                          {t("Open original website")}
                         </Button>
                       </div>
                     ) : (
                       <div className="flex flex-col items-center justify-center p-12 text-center text-sm text-muted-foreground gap-2 min-h-[300px]">
                         <span className="material-symbols-outlined text-4xl">hourglass_empty</span>
-                        <div>Tài liệu không có tệp đính kèm hoặc đang xử lý.</div>
+                        <div>{t("The document has no attached file or is still being processed.")}</div>
                       </div>
                     )}
                   </div>
@@ -790,20 +800,20 @@ export default function WikiPageViewer() {
                     <div className="mt-12 pt-8 border-t border-border">
                       <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-4 flex items-center gap-1.5">
                         <span className="material-symbols-outlined text-sm">description</span>
-                        Tài liệu tham khảo ({citations.length})
+                        {t("References ({n})", { n: citations.length })}
                       </h3>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         {citations.map((c, idx) => (
                           <div key={c.id} className="rounded-xl border bg-card p-4 flex flex-col justify-between shadow-sm hover:shadow-md transition-shadow">
                             <div>
                               <div className="flex items-center gap-1 text-[10px] text-muted-foreground/80 font-mono font-semibold mb-1 bg-black/[0.02] border rounded px-1.5 py-0.5 w-fit">
-                                <span>Trích dẫn [{idx + 1}]</span>
+                                <span>{t("Citation [{n}]", { n: idx + 1 })}</span>
                               </div>
                               <h4 className="font-semibold text-sm line-clamp-2 text-foreground" title={c.title || c.file_name}>
                                 {c.title || c.file_name}
                               </h4>
                               <p className="text-[10px] text-muted-foreground mt-1">
-                                {c.source_type === "url" ? "Liên kết Web" : `File • ${((c.file_size || 0) / 1024 / 1024).toFixed(2)} MB`}
+                                {c.source_type === "url" ? t("Web link") : t("File • {size} MB", { size: megabytes(c.file_size) })}
                               </p>
                             </div>
                             <div className="flex gap-2 mt-4 pt-3 border-t">
@@ -812,7 +822,7 @@ export default function WikiPageViewer() {
                                 className="inline-flex items-center gap-1 text-xs text-primary font-medium hover:underline"
                               >
                                 <span className="material-symbols-outlined text-xs">visibility</span>
-                                Xem tài liệu →
+                                {t("View document")} →
                               </Link>
                               {c.download_url && (
                                 <a
@@ -822,7 +832,7 @@ export default function WikiPageViewer() {
                                   className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground font-medium hover:underline ml-auto"
                                 >
                                   <span className="material-symbols-outlined text-xs">cloud_download</span>
-                                  Tải xuống
+                                  {t("Download")}
                                 </a>
                               )}
                             </div>
@@ -868,7 +878,7 @@ export default function WikiPageViewer() {
         <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-card border border-border rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in duration-200">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-foreground">Tạo nhánh đóng góp mới</h3>
+              <h3 className="text-sm font-semibold text-foreground">{t("New contribution branch")}</h3>
               <button
                 onClick={() => setShowCreateBranch(false)}
                 className="text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
@@ -878,21 +888,21 @@ export default function WikiPageViewer() {
             </div>
             <div className="space-y-3">
               <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Tên nhánh</label>
+                <label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">{t("Branch name")}</label>
                 <input
                   type="text"
                   value={newBranchName}
                   onChange={(e) => setNewBranchName(e.target.value)}
-                  placeholder="Ví dụ: thay-doi-quy-che-lam-viec"
+                  placeholder={t("For example: update-work-policy")}
                   className="w-full h-9 px-3 rounded-lg border border-input bg-background text-xs outline-none focus:border-primary text-foreground"
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Mô tả (Không bắt buộc)</label>
+                <label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">{t("Description (optional)")}</label>
                 <textarea
                   value={newBranchDesc}
                   onChange={(e) => setNewBranchDesc(e.target.value)}
-                  placeholder="Mô tả tóm tắt nội dung đợt đóng góp này..."
+                  placeholder={t("Briefly describe this contribution...")}
                   rows={3}
                   className="w-full p-3 rounded-lg border border-input bg-background text-xs outline-none focus:border-primary resize-none text-foreground"
                 />
@@ -903,7 +913,7 @@ export default function WikiPageViewer() {
                 onClick={() => setShowCreateBranch(false)}
                 className="px-3 py-1.5 rounded-lg border hover:bg-muted text-xs transition-all cursor-pointer text-foreground"
               >
-                Hủy
+                {t("Cancel")}
               </button>
               <button
                 onClick={async () => {
@@ -927,7 +937,7 @@ export default function WikiPageViewer() {
                 }}
                 className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground font-medium text-xs hover:opacity-90 transition-all cursor-pointer"
               >
-                Tạo nhánh
+                {t("Create branch")}
               </button>
             </div>
           </div>

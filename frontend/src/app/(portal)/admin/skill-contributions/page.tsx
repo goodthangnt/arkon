@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SkillEditor } from "@/components/skills/skill-editor";
 import { cn } from "@/lib/utils";
+import { useI18n } from "@/lib/i18n/provider";
 
 type Contribution = {
   id: string;
@@ -25,6 +26,7 @@ type Contribution = {
 export default function AdminContributionsPage() {
   const router = useRouter();
   const { user } = useAuth();
+  const { t, rich, formatDate } = useI18n();
   const [contributions, setContributions] = useState<Contribution[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeContributionId, setActiveContributionId] = useState<string | null>(null);
@@ -51,34 +53,34 @@ export default function AdminContributionsPage() {
   }, [user, router, loadContributions]);
 
   const handleApprove = async (id: string) => {
-    if (!confirm("Are you sure you want to APPROVE and MERGE this contribution?")) return;
+    if (!confirm(t("Are you sure you want to APPROVE and MERGE this contribution?"))) return;
     try {
       await api(`/api/skill-contributions/${id}/approve`, { method: "POST" });
-      alert("Contribution approved and merged successfully!");
+      alert(t("Contribution approved and merged successfully!"));
       setActiveContributionId(null);
       loadContributions();
     } catch (err) {
-      alert("Approval failed: " + (err instanceof Error ? err.message : "Unknown error"));
+      alert(t("Approval failed: {error}", { error: err instanceof Error ? err.message : t("Unknown error") }));
     }
   };
 
   const handleReject = async (id: string) => {
-    if (!confirm("Are you sure you want to REJECT this contribution?")) return;
+    if (!confirm(t("Are you sure you want to REJECT this contribution?"))) return;
     try {
       await api(`/api/skill-contributions/${id}/reject`, { method: "POST" });
-      alert("Contribution rejected.");
+      alert(t("Contribution rejected."));
       setActiveContributionId(null);
       loadContributions();
     } catch (err) {
-      alert("Rejection failed: " + (err instanceof Error ? err.message : "Unknown error"));
+      alert(t("Rejection failed: {error}", { error: err instanceof Error ? err.message : t("Unknown error") }));
     }
   };
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader 
-        title="Contribution Management" 
-        description="Review and approve AI skill proposals from the team."
+        title={t("Contribution Management")} 
+        description={t("Review and approve AI skill proposals from the team.")}
       />
 
       <div className="bg-card rounded-2xl border border-border/50 overflow-hidden">
@@ -89,7 +91,7 @@ export default function AdminContributionsPage() {
         ) : contributions.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-24 text-muted-foreground gap-4">
             <span className="material-symbols-outlined text-6xl opacity-20">rate_review</span>
-            <p>No pending contributions at the moment.</p>
+            <p>{t("No pending contributions at the moment.")}</p>
           </div>
         ) : (
           <div className="divide-y divide-border/50">
@@ -101,7 +103,7 @@ export default function AdminContributionsPage() {
                   </div>
                   <div>
                     <h3 className="font-serif text-lg font-bold group-hover:text-primary transition-colors">{c.title}</h3>
-                    <p className="text-sm text-muted-foreground mt-1 line-clamp-1">{c.description || "No description provided."}</p>
+                    <p className="text-sm text-muted-foreground mt-1 line-clamp-1">{c.description || t("No description provided.")}</p>
                     <div className="flex items-center gap-3 mt-3 text-xs">
                       <span className="flex items-center gap-1 text-muted-foreground">
                         <span className="material-symbols-outlined text-sm">person</span>
@@ -109,10 +111,10 @@ export default function AdminContributionsPage() {
                       </span>
                       <span className="flex items-center gap-1 text-muted-foreground">
                         <span className="material-symbols-outlined text-sm">calendar_today</span>
-                        {new Date(c.created_at).toLocaleDateString()}
+                        {formatDate(c.created_at)}
                       </span>
                       <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 font-bold uppercase tracking-wider text-[10px]">
-                        Pending Review
+                        {t("Pending Review")}
                       </span>
                     </div>
                   </div>
@@ -125,7 +127,7 @@ export default function AdminContributionsPage() {
                     className="gap-2 border-primary/20 hover:bg-primary/5 text-primary"
                   >
                     <span className="material-symbols-outlined text-sm">visibility</span>
-                    Review
+                    {t("Review")}
                   </Button>
                 </div>
               </div>
@@ -144,9 +146,11 @@ export default function AdminContributionsPage() {
                     <span className="material-symbols-outlined text-primary">rate_review</span>
                   </div>
                   <div>
-                    <DialogTitle className="text-xl font-serif">Review Contribution</DialogTitle>
+                    <DialogTitle className="text-xl font-serif">{t("Review Contribution")}</DialogTitle>
                     <p className="text-xs text-muted-foreground font-manrope">
-                      Submitted by <span className="font-bold text-foreground">{contributions.find(c => c.id === activeContributionId)?.contributor_name}</span>
+                      {rich("Submitted by {name}", {
+                        name: <span className="font-bold text-foreground">{contributions.find(c => c.id === activeContributionId)?.contributor_name}</span>,
+                      })}
                     </p>
                   </div>
                 </div>
@@ -158,7 +162,7 @@ export default function AdminContributionsPage() {
                     className="h-8 gap-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-all"
                   >
                     <span className="material-symbols-outlined text-sm">close</span>
-                    Reject
+                    {t("Reject")}
                   </Button>
                   <Button 
                     variant="default" 
@@ -167,7 +171,7 @@ export default function AdminContributionsPage() {
                     className="h-8 gap-2 bg-[#c2652a] text-white hover:opacity-90 shadow-lg transition-all font-bold"
                   >
                     <span className="material-symbols-outlined text-sm">check_circle</span>
-                    Approve & Merge
+                    {t("Approve & Merge")}
                   </Button>
                   <div className="w-px h-6 bg-border mx-1" />
                   <Button 

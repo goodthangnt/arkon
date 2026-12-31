@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
 
 type HealthStatus = "healthy" | "error" | "loading";
 
@@ -12,6 +13,7 @@ type Health = {
 };
 
 export function SystemHealthCard() {
+  const { t } = useI18n();
   const [health, setHealth] = useState<Health>({
     api: "loading",
     database: "loading",
@@ -37,19 +39,19 @@ export function SystemHealthCard() {
   return (
     <div className="bg-card rounded-xl p-6 border border-border shadow-sahara">
       <div className="flex justify-between items-center border-b border-border pb-3 mb-4">
-        <h3 className="text-xl tracking-tight text-foreground">System Health</h3>
+        <h3 className="text-xl tracking-tight text-foreground">{t("System Health")}</h3>
         <span className={`text-xs font-medium flex items-center gap-1 ${allHealthy ? "text-primary" : "text-destructive"}`}>
           <span className="material-symbols-outlined text-sm">
             {allHealthy ? "check_circle" : "warning"}
           </span>
-          {allHealthy ? "MCP Server Online" : "Degraded"}
+          {allHealthy ? t("MCP Server Online") : t("Degraded")}
         </span>
       </div>
 
       <div className="grid grid-cols-3 gap-4">
         <HealthItem label="API" status={health.api} />
-        <HealthItem label="Database" status={health.database} />
-        <HealthItem label="Worker" status={health.worker} />
+        <HealthItem label={t("Database")} status={health.database} />
+        <HealthItem label={t("Worker")} status={health.worker} />
       </div>
     </div>
   );

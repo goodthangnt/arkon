@@ -133,6 +133,37 @@ async def register_client(
 # Authorization endpoint
 # ---------------------------------------------------------------------------
 
+# Same cookie as the portal, see frontend/src/lib/i18n/core.ts
+LANGUAGE_COOKIE = "arkon_lang"
+LANGUAGES = {"vi": "Tiếng Việt", "en": "English"}
+LOGIN_TEXTS = {
+    "vi": {
+        "tagline": "Trung tâm điều hành AI doanh nghiệp",
+        "sign_in": "Đăng nhập",
+        "password": "Mật khẩu",
+        "enter_password": "Nhập mật khẩu",
+        "footer": "Triển khai nội bộ",
+        "wrong_login": "Email hoặc mật khẩu không đúng.",
+    },
+    "en": {
+        "tagline": "Enterprise AI Control Center",
+        "sign_in": "Sign in",
+        "password": "Password",
+        "enter_password": "Enter password",
+        "footer": "On-Premise Deployment",
+        "wrong_login": "Invalid email or password.",
+    },
+}
+
+
+def _language(request: Request) -> str:
+    """The language chosen by the link on the page, else the one of the portal."""
+    for value in (request.query_params.get("lang"), request.cookies.get(LANGUAGE_COOKIE)):
+        if value in LANGUAGES:
+            return value
+    return "vi"
+
+
 def _login_form(
     client_id: str,
     redirect_uri: str,
@@ -140,7 +171,19 @@ def _login_form(
     code_challenge: str,
     code_challenge_method: str,
     error: str = "",
+    language: str = "vi",
 ) -> str:
+    text = LOGIN_TEXTS[language]
+    other = "en" if language == "vi" else "vi"
+    other_url = escape("?" + urlencode({
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "response_type": "code",
+        "code_challenge": code_challenge,
+        "code_challenge_method": code_challenge_method,
+        "state": state,
+        "lang": other,
+    }), quote=True)
     # These values come from the query string of an anonymous request
     client_id, redirect_uri, state, code_challenge, code_challenge_method, error = (
         escape(v, quote=True)
@@ -148,11 +191,11 @@ def _login_form(
     )
     error_html = f'<p class="error">{error}</p>' if error else ""
     return f"""<!DOCTYPE html>
-<html lang="en">
+<html lang="{language}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Arkon — Sign in</title>
+  <title>Arkon — {text['sign_in']}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:wght@400;500&family=Manrope:wght@400;500;600&display=swap" rel="stylesheet">
@@ -255,16 +298,17 @@ def _login_form(
       color: #a09890;
       margin-top: 20px;
     }}
+    .footer a {{ color: #9b3e12; }}
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="brand">
       <h1>Arkon</h1>
-      <p>Enterprise AI Control Center</p>
+      <p>{text['tagline']}</p>
     </div>
     <div class="card">
-      <h2>Sign in</h2>
+      <h2>{text['sign_in']}</h2>
       {error_html}
       <form method="post">
         <input type="hidden" name="client_id" value="{client_id}">
@@ -274,12 +318,13 @@ def _login_form(
         <input type="hidden" name="code_challenge_method" value="{code_challenge_method}">
         <label for="email">Email</label>
         <input id="email" type="email" name="email" placeholder="admin@arkon.local" required autofocus>
-        <label for="password">Password</label>
-        <input id="password" type="password" name="password" placeholder="Enter password" required>
-        <button type="submit">Sign in</button>
+        <label for="password">{text['password']}</label>
+        <input id="password" type="password" name="password" placeholder="{text['enter_password']}" required>
+        <button type="submit">{text['sign_in']}</button>
       </form>
     </div>
-    <p class="footer">Arkon v0.5 — On-Premise Deployment</p>
+    <p class="footer">Arkon v0.5 — {text['footer']}</p>
+    <p class="footer"><a href="{other_url}" lang="{other}">{LANGUAGES[other]}</a></p>
   </div>
 </body>
 </html>"""
@@ -287,6 +332,7 @@ def _login_form(
 
 @router.get("/authorize", response_class=HTMLResponse)
 async def authorize_get(
+    request: Request,
     client_id: str,
     redirect_uri: str,
     response_type: str,
@@ -307,11 +353,20 @@ async def authorize_get(
     if redirect_uri not in client.redirect_uris or not _is_allowed_redirect_uri(redirect_uri):
         raise HTTPException(status_code=400, detail="invalid_redirect_uri")
 
-    return _login_form(client_id, redirect_uri, state, code_challenge, code_challenge_method)
+    language = _language(request)
+    response = HTMLResponse(_login_form(
+        client_id, redirect_uri, state, code_challenge, code_challenge_method, language=language,
+    ))
+    if request.query_params.get("lang") == language:
+        response.set_cookie(
+            LANGUAGE_COOKIE, language, max_age=365 * 24 * 3600, path="/", samesite="lax", httponly=True,
+        )
+    return response
 
 
 @router.post("/authorize", response_class=HTMLResponse)
 async def authorize_post(
+    request: Request,
     client_id: str = Form(...),
     redirect_uri: str = Form(...),
     state: str = Form(""),
@@ -330,10 +385,11 @@ async def authorize_post(
 
     employee = await authenticate_employee(db, email, password)
     if not employee:
+        language = _language(request)
         return HTMLResponse(
             content=_login_form(
                 client_id, redirect_uri, state, code_challenge, code_challenge_method,
-                error="Invalid email or password.",
+                error=LOGIN_TEXTS[language]["wrong_login"], language=language,
             ),
             status_code=401,
         )

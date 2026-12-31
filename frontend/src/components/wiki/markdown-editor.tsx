@@ -5,6 +5,7 @@ import { WikiContent } from "./wiki-content";
 import { WikilinkAutocomplete } from "./wikilink-autocomplete";
 import { getTextareaCaretCoords, type CaretCoords } from "@/lib/textarea-caret";
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
 import { WikiPageSummary } from "@/types/wiki";
 
 // ---------------------------------------------------------------------------
@@ -134,9 +135,10 @@ function detectWikilinkContext(value: string, caret: number): LinkContext | null
 export function MarkdownEditor({
   value,
   onChange,
-  placeholder = "Write markdown here...",
+  placeholder,
   minHeightClass = "min-h-[400px]",
 }: MarkdownEditorProps) {
+  const { t } = useI18n();
   const [tab, setTab] = React.useState<"edit" | "preview">("edit");
   const taRef = React.useRef<HTMLTextAreaElement>(null);
 
@@ -216,21 +218,22 @@ export function MarkdownEditor({
       {/* Header: tab toggle */}
       <div className="flex items-center justify-between px-3 py-2 bg-card border-b border-border">
         <div className="flex gap-1">
-          {(["edit", "preview"] as const).map((t) => (
+          {(["edit", "preview"] as const).map((view) => (
             <button
-              key={t}
+              key={view}
               type="button"
-              onClick={() => setTab(t)}
-              className={`px-3 py-1 rounded-md text-xs font-medium transition-colors capitalize ${
-                tab === t
+              onClick={() => setTab(view)}
+              className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+                tab === view
                   ? "bg-primary text-primary-foreground"
                   : "text-muted-foreground hover:text-foreground hover:bg-accent"
               }`}
             >
-              {t === "edit" ? "Edit" : "Preview"}
+              {view === "edit" ? t("Edit") : t("Preview")}
             </button>
           ))}
         </div>
+        {/* i18n-ignore: name of the format */}
         <span className="text-xs text-muted-foreground">Markdown</span>
       </div>
 
@@ -238,36 +241,38 @@ export function MarkdownEditor({
         <>
           {/* Toolbar */}
           <div className="flex items-center flex-wrap gap-0.5 px-2 py-1.5 bg-card/60 border-b border-border">
-            <ToolbarButton icon="format_bold" label="Bold (Ctrl+B)" onClick={() => w("**", "**", "bold text")} />
-            <ToolbarButton icon="format_italic" label="Italic (Ctrl+I)" onClick={() => w("*", "*", "italic text")} />
-            <ToolbarButton icon="code" label="Inline code" onClick={() => w("`", "`", "code")} />
+            <ToolbarButton icon="format_bold" label={t("Bold (Ctrl+B)")} onClick={() => w("**", "**", t("bold text"))} />
+            <ToolbarButton icon="format_italic" label={t("Italic (Ctrl+I)")} onClick={() => w("*", "*", t("italic text"))} />
+            <ToolbarButton icon="code" label={t("Inline code")} onClick={() => w("`", "`", t("code"))} />
             <ToolbarSep />
             <button
               type="button"
-              title="Heading 2"
+              title={t("Heading {n}", { n: 2 })}
               onClick={() => lp("## ")}
               className="px-1.5 h-7 rounded hover:bg-accent text-muted-foreground hover:text-foreground transition-colors text-xs font-bold font-mono"
             >
+              {/* i18n-ignore: markdown name */}
               H2
             </button>
             <button
               type="button"
-              title="Heading 3"
+              title={t("Heading {n}", { n: 3 })}
               onClick={() => lp("### ")}
               className="px-1.5 h-7 rounded hover:bg-accent text-muted-foreground hover:text-foreground transition-colors text-xs font-bold font-mono"
             >
+              {/* i18n-ignore: markdown name */}
               H3
             </button>
             <ToolbarSep />
-            <ToolbarButton icon="format_list_bulleted" label="Bullet list" onClick={() => lp("- ")} />
-            <ToolbarButton icon="format_list_numbered" label="Numbered list" onClick={() => lp("1. ")} />
-            <ToolbarButton icon="format_quote" label="Blockquote" onClick={() => lp("> ")} />
+            <ToolbarButton icon="format_list_bulleted" label={t("Bullet list")} onClick={() => lp("- ")} />
+            <ToolbarButton icon="format_list_numbered" label={t("Numbered list")} onClick={() => lp("1. ")} />
+            <ToolbarButton icon="format_quote" label={t("Blockquote")} onClick={() => lp("> ")} />
             <ToolbarSep />
-            <ToolbarButton icon="data_object" label="Code block" onClick={() => blk("\n```\n\n```\n", 5)} />
-            <ToolbarButton icon="link" label="Link" onClick={() => w("[", "](url)", "link text")} />
+            <ToolbarButton icon="data_object" label={t("Code block")} onClick={() => blk("\n```\n\n```\n", 5)} />
+            <ToolbarButton icon="link" label={t("Link")} onClick={() => w("[", "](url)", t("link text"))} />
             <ToolbarButton
               icon="account_tree"
-              label="Wikilink — type [[ to pick a page"
+              label={t("Wikilink — type [[ to pick a page")}
               onClick={() => {
                 // Insert `[[` and immediately open the picker so the user can
                 // discover the feature without remembering the syntax.
@@ -277,7 +282,7 @@ export function MarkdownEditor({
                 requestAnimationFrame(() => updateLinkCtx());
               }}
             />
-            <ToolbarButton icon="horizontal_rule" label="Horizontal rule" onClick={() => blk("\n\n---\n\n", 6)} />
+            <ToolbarButton icon="horizontal_rule" label={t("Horizontal rule")} onClick={() => blk("\n\n---\n\n", 6)} />
           </div>
 
           {/* Textarea */}
@@ -313,16 +318,16 @@ export function MarkdownEditor({
               }, 150);
             }}
             className={`w-full ${minHeightClass} resize-y p-4 font-mono text-sm leading-6 bg-background text-foreground focus:outline-none placeholder:text-muted-foreground`}
-            placeholder={placeholder}
+            placeholder={placeholder ?? t("Write markdown here...")}
             spellCheck={false}
             onKeyDown={(e) => {
               if ((e.metaKey || e.ctrlKey) && e.key === "b") {
                 e.preventDefault();
-                w("**", "**", "bold text");
+                w("**", "**", t("bold text"));
               }
               if ((e.metaKey || e.ctrlKey) && e.key === "i") {
                 e.preventDefault();
-                w("*", "*", "italic text");
+                w("*", "*", t("italic text"));
               }
             }}
           />
@@ -332,7 +337,7 @@ export function MarkdownEditor({
           {value.trim() ? (
             <WikiContent markdown={value} />
           ) : (
-            <p className="text-sm text-muted-foreground italic">Nothing to preview.</p>
+            <p className="text-sm text-muted-foreground italic">{t("Nothing to preview.")}</p>
           )}
         </div>
       )}

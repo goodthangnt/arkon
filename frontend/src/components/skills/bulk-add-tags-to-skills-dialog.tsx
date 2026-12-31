@@ -15,6 +15,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import { useI18n } from "@/lib/i18n/provider";
 
 type BulkAddTagsToSkillsDialogProps = {
   skillIds: string[];
@@ -31,6 +32,7 @@ export function BulkAddTagsToSkillsDialog({
   onOpenChange, 
   onSuccess 
 }: BulkAddTagsToSkillsDialogProps) {
+  const { t } = useI18n();
   const [loading, setLoading] = useState(false);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState("");
@@ -55,18 +57,18 @@ export function BulkAddTagsToSkillsDialog({
       onSuccess();
       onOpenChange(false);
     } catch (error) {
-      const msg = error instanceof ApiError ? (error.data as any)?.detail || error.message : "Unknown error";
-      alert("Failed to add tags to skills: " + msg);
+      const reason = error instanceof ApiError ? error.message : t("Unknown error");
+      alert(t("Failed to add tags to skills: {error}", { error: reason }));
     } finally {
       setLoading(false);
     }
   };
 
-  const toggleTag = (t: string) => {
-    if (selectedTags.includes(t)) {
-      setSelectedTags(selectedTags.filter(item => item !== t));
+  const toggleTag = (tag: string) => {
+    if (selectedTags.includes(tag)) {
+      setSelectedTags(selectedTags.filter(item => item !== tag));
     } else {
-      setSelectedTags([...selectedTags, t]);
+      setSelectedTags([...selectedTags, tag]);
       setTagInput("");
     }
   };
@@ -87,9 +89,9 @@ export function BulkAddTagsToSkillsDialog({
 
   const filteredSuggestions = useMemo(() => {
     if (!tagInput) return [];
-    return allTags.filter(t => 
-      t.toLowerCase().includes(tagInput.toLowerCase()) && 
-      !selectedTags.includes(t)
+    return allTags.filter(tag => 
+      tag.toLowerCase().includes(tagInput.toLowerCase()) && 
+      !selectedTags.includes(tag)
     ).slice(0, 5);
   }, [allTags, tagInput, selectedTags]);
 
@@ -103,14 +105,18 @@ export function BulkAddTagsToSkillsDialog({
     }}>
       <DialogContent className="sm:max-w-[450px]">
         <DialogHeader>
-          <DialogTitle>Add Tags to {skillIds.length} Skills</DialogTitle>
+          <DialogTitle>
+            {skillIds.length === 1
+              ? t("Add Tags to {n} Skill", { n: skillIds.length })
+              : t("Add Tags to {n} Skills", { n: skillIds.length })}
+          </DialogTitle>
           <DialogDescription>
-            Enter or select tags. These will be added to all selected skills.
+            {t("Enter or select tags. These will be added to all selected skills.")}
           </DialogDescription>
         </DialogHeader>
 
         <div className="py-4 grid gap-2 relative">
-          <Label>Tags</Label>
+          <Label>{t("Tags")}</Label>
           <div 
             className={cn(
               "flex flex-wrap gap-1.5 p-2 min-h-[42px] border border-border rounded-md bg-secondary/5 transition-all cursor-text",
@@ -118,16 +124,16 @@ export function BulkAddTagsToSkillsDialog({
             )}
             onClick={() => inputRef.current?.focus()}
           >
-            {selectedTags.map(t => (
+            {selectedTags.map(tag => (
               <Badge 
-                key={t}
+                key={tag}
                 variant="secondary" 
                 className="pl-2 pr-1.5 py-0.5 h-7 text-[12px] font-medium border-primary/30 bg-primary/5 text-primary rounded-full flex items-center gap-1"
               >
-                {t}
+                {tag}
                 <button 
                   type="button" 
-                  onClick={(e) => { e.stopPropagation(); toggleTag(t); }}
+                  onClick={(e) => { e.stopPropagation(); toggleTag(tag); }}
                   className="w-4 h-4 rounded-full bg-primary/10 hover:bg-destructive hover:text-white transition-all flex items-center justify-center ml-0.5"
                 >
                   <span className="material-symbols-outlined" style={{ fontSize: '8px' }}>close</span>
@@ -138,7 +144,7 @@ export function BulkAddTagsToSkillsDialog({
               ref={inputRef}
               type="text"
               className="flex-1 bg-transparent border-none outline-none text-sm min-w-[120px] py-0.5"
-              placeholder={selectedTags.length === 0 ? "Type to add or search..." : ""}
+              placeholder={selectedTags.length === 0 ? t("Type to add or search...") : ""}
               value={tagInput}
               onChange={(e) => setTagInput(e.target.value)}
               onKeyDown={handleKeyDown}
@@ -148,13 +154,13 @@ export function BulkAddTagsToSkillsDialog({
           {/* Suggestions Dropdown */}
           {filteredSuggestions.length > 0 && (
             <div className="absolute top-full left-0 right-0 mt-1 border border-border rounded-md bg-card shadow-xl z-20 overflow-hidden">
-              {filteredSuggestions.map(t => (
+              {filteredSuggestions.map(tag => (
                 <div 
-                  key={t}
-                  onClick={() => toggleTag(t)}
+                  key={tag}
+                  onClick={() => toggleTag(tag)}
                   className="px-3 py-2 text-sm hover:bg-primary/10 hover:text-primary cursor-pointer transition-colors"
                 >
-                  {t}
+                  {tag}
                 </div>
               ))}
             </div>
@@ -162,9 +168,9 @@ export function BulkAddTagsToSkillsDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>
           <Button disabled={loading || selectedTags.length === 0} onClick={handleSave}>
-            {loading ? "Adding..." : "Add Tags"}
+            {loading ? t("Adding...") : t("Add Tags")}
           </Button>
         </DialogFooter>
       </DialogContent>

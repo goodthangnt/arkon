@@ -29,6 +29,6 @@ const Checkbox = React.forwardRef<HTMLInputElement, CheckboxProps>(
     </div>
   )
 )
-Checkbox.displayName = "Checkbox"
+Checkbox.displayName = "Checkbox" // i18n-ignore: component name for developers
 
 export { Checkbox }

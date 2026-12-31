@@ -1,0 +1,432 @@
+{
+  "role": {
+    "admin": {
+      "en": "Admin",
+      "vi": "Quản trị viên"
+    },
+    "employee": {
+      "en": "Employee",
+      "vi": "Nhân viên"
+    },
+    "viewer": {
+      "en": "Viewer",
+      "vi": "Người xem"
+    },
+    "contributor": {
+      "en": "Contributor",
+      "vi": "Người đóng góp"
+    },
+    "editor": {
+      "en": "Editor",
+      "vi": "Biên tập viên"
+    },
+    "knowledge_manager": {
+      "en": "Knowledge Manager",
+      "vi": "Quản lý tri thức"
+    }
+  },
+  "sourceStatus": {
+    "pending": {
+      "en": "Pending",
+      "vi": "Đang chờ"
+    },
+    "processing": {
+      "en": "Processing",
+      "vi": "Đang xử lý"
+    },
+    "ready": {
+      "en": "Ready",
+      "vi": "Sẵn sàng"
+    },
+    "error": {
+      "en": "Error",
+      "vi": "Lỗi"
+    },
+    "plan_ready": {
+      "en": "Review plan",
+      "vi": "Duyệt kế hoạch"
+    },
+    "awaiting_approval": {
+      "en": "Review size",
+      "vi": "Duyệt dung lượng"
+    },
+    "deleting": {
+      "en": "Deleting",
+      "vi": "Đang xóa"
+    }
+  },
+  "scope": {
+    "global": {
+      "en": "Global",
+      "vi": "Toàn tổ chức"
+    },
+    "department": {
+      "en": "Department",
+      "vi": "Phòng ban"
+    },
+    "project": {
+      "en": "Workspace",
+      "vi": "Không gian làm việc"
+    },
+    "team": {
+      "en": "Team",
+      "vi": "Nhóm"
+    }
+  },
+  "wikiPageType": {
+    "entity": {
+      "en": "Page",
+      "vi": "Trang"
+    },
+    "concept": {
+      "en": "Page",
+      "vi": "Trang"
+    },
+    "topic": {
+      "en": "Page",
+      "vi": "Trang"
+    },
+    "source": {
+      "en": "Source",
+      "vi": "Nguồn"
+    },
+    "index": {
+      "en": "Index",
+      "vi": "Mục lục"
+    },
+    "log": {
+      "en": "Log",
+      "vi": "Nhật ký"
+    },
+    "hot": {
+      "en": "Hot cache",
+      "vi": "Bộ nhớ nhanh"
+    }
+  },
+  "wikiStatus": {
+    "seed": {
+      "en": "Seed",
+      "vi": "Sơ khởi"
+    },
+    "developing": {
+      "en": "Developing",
+      "vi": "Đang phát triển"
+    },
+    "mature": {
+      "en": "Mature",
+      "vi": "Khá đầy đủ"
+    },
+    "evergreen": {
+      "en": "Evergreen",
+      "vi": "Ổn định"
+    }
+  },
+  "draftStatus": {
+    "draft": {
+      "en": "Draft",
+      "vi": "Bản nháp"
+    },
+    "pending": {
+      "en": "Pending",
+      "vi": "Chờ duyệt"
+    },
+    "needs_revision": {
+      "en": "Needs revision",
+      "vi": "Cần chỉnh sửa"
+    },
+    "withdrawn": {
+      "en": "Withdrawn",
+      "vi": "Đã rút lại"
+    },
+    "approved": {
+      "en": "Approved",
+      "vi": "Đã duyệt"
+    },
+    "rejected": {
+      "en": "Rejected",
+      "vi": "Đã từ chối"
+    }
+  },
+  "draftKind": {
+    "edit": {
+      "en": "Edit",
+      "vi": "Chỉnh sửa"
+    },
+    "create": {
+      "en": "New page",
+      "vi": "Trang mới"
+    }
+  },
+  "aiCheckStatus": {
+    "pending": {
+      "en": "Pending",
+      "vi": "Đang chờ"
+    },
+    "queued": {
+      "en": "Queued",
+      "vi": "Đang xếp hàng"
+    },
+    "running": {
+      "en": "Running",
+      "vi": "Đang chạy"
+    },
+    "passed": {
+      "en": "Passed",
+      "vi": "Đạt"
+    },
+    "warned": {
+      "en": "Warnings",
+      "vi": "Có cảnh báo"
+    },
+    "failed": {
+      "en": "Failed",
+      "vi": "Không đạt"
+    },
+    "skipped": {
+      "en": "Skipped",
+      "vi": "Bỏ qua"
+    },
+    "pass": {
+      "en": "Passed",
+      "vi": "Đạt"
+    },
+    "warn": {
+      "en": "Warning",
+      "vi": "Cảnh báo"
+    },
+    "fail": {
+      "en": "Failed",
+      "vi": "Không đạt"
+    }
+  },
+  "branchStatus": {
+    "draft": {
+      "en": "Draft",
+      "vi": "Bản nháp"
+    },
+    "pending_merge": {
+      "en": "Waiting for merge",
+      "vi": "Chờ hợp nhất"
+    },
+    "merged": {
+      "en": "Merged",
+      "vi": "Đã hợp nhất"
+    },
+    "closed": {
+      "en": "Closed",
+      "vi": "Đã đóng"
+    }
+  },
+  "skillStatus": {
+    "active": {
+      "en": "Active",
+      "vi": "Đang dùng"
+    },
+    "processing": {
+      "en": "Processing",
+      "vi": "Đang xử lý"
+    },
+    "pending": {
+      "en": "Pending",
+      "vi": "Đang chờ"
+    },
+    "error": {
+      "en": "Error",
+      "vi": "Lỗi"
+    },
+    "failed": {
+      "en": "Failed",
+      "vi": "Lỗi"
+    },
+    "deleting": {
+      "en": "Deleting",
+      "vi": "Đang xóa"
+    }
+  },
+  "planAction": {
+    "create": {
+      "en": "Create",
+      "vi": "Tạo mới"
+    },
+    "update": {
+      "en": "Update",
+      "vi": "Cập nhật"
+    },
+    "merge": {
+      "en": "Merge",
+      "vi": "Hợp nhất"
+    },
+    "skip": {
+      "en": "Skip",
+      "vi": "Bỏ qua"
+    }
+  },
+  "jobStatus": {
+    "pending": {
+      "en": "Pending",
+      "vi": "Đang chờ"
+    },
+    "running": {
+      "en": "Running",
+      "vi": "Đang chạy"
+    },
+    "completed": {
+      "en": "Completed",
+      "vi": "Hoàn tất"
+    },
+    "done": {
+      "en": "Done",
+      "vi": "Hoàn tất"
+    },
+    "failed": {
+      "en": "Failed",
+      "vi": "Lỗi"
+    },
+    "cancelled": {
+      "en": "Cancelled",
+      "vi": "Đã hủy"
+    }
+  },
+  "auditAction": {
+    "create": {
+      "en": "Create",
+      "vi": "Tạo"
+    },
+    "update": {
+      "en": "Update",
+      "vi": "Cập nhật"
+    },
+    "delete": {
+      "en": "Delete",
+      "vi": "Xóa"
+    },
+    "approve": {
+      "en": "Approve",
+      "vi": "Duyệt"
+    },
+    "reject": {
+      "en": "Reject",
+      "vi": "Từ chối"
+    },
+    "regenerate": {
+      "en": "Regenerate",
+      "vi": "Tạo lại"
+    },
+    "request_changes": {
+      "en": "Request changes",
+      "vi": "Yêu cầu chỉnh sửa"
+    },
+    "resubmit": {
+      "en": "Resubmit",
+      "vi": "Gửi lại"
+    },
+    "withdraw": {
+      "en": "Withdraw",
+      "vi": "Rút lại"
+    },
+    "create_branch": {
+      "en": "Create branch",
+      "vi": "Tạo nhánh"
+    },
+    "submit_branch": {
+      "en": "Submit branch",
+      "vi": "Gửi nhánh"
+    },
+    "close_branch": {
+      "en": "Close branch",
+      "vi": "Đóng nhánh"
+    },
+    "merge_branch": {
+      "en": "Merge branch",
+      "vi": "Hợp nhất nhánh"
+    },
+    "rebase_draft": {
+      "en": "Rebase draft",
+      "vi": "Cập nhật nền bản nháp"
+    },
+    "switch_embedding_model": {
+      "en": "Switch search model",
+      "vi": "Đổi mô hình tìm kiếm"
+    },
+    "switch_llm_model": {
+      "en": "Switch writing model",
+      "vi": "Đổi mô hình viết"
+    },
+    "switch_vision_model": {
+      "en": "Switch image model",
+      "vi": "Đổi mô hình đọc ảnh"
+    },
+    "update_omniroute": {
+      "en": "Update OmniRoute",
+      "vi": "Đổi cấu hình OmniRoute"
+    },
+    "update_embedding_key": {
+      "en": "Replace search model key",
+      "vi": "Thay khóa mô hình tìm kiếm"
+    }
+  },
+  "auditResource": {
+    "department": {
+      "en": "Department",
+      "vi": "Phòng ban"
+    },
+    "employee": {
+      "en": "Employee",
+      "vi": "Nhân viên"
+    },
+    "source": {
+      "en": "Document",
+      "vi": "Tài liệu"
+    },
+    "source_extraction": {
+      "en": "Document extraction",
+      "vi": "Trích xuất tài liệu"
+    },
+    "compilation_plan": {
+      "en": "Compilation plan",
+      "vi": "Kế hoạch biên soạn"
+    },
+    "wiki": {
+      "en": "Wiki page",
+      "vi": "Trang wiki"
+    },
+    "wiki_page": {
+      "en": "Wiki page",
+      "vi": "Trang wiki"
+    },
+    "wiki_draft": {
+      "en": "Wiki draft",
+      "vi": "Bản nháp wiki"
+    },
+    "wiki_page_draft": {
+      "en": "Wiki draft",
+      "vi": "Bản nháp wiki"
+    },
+    "wiki_branch": {
+      "en": "Wiki branch",
+      "vi": "Nhánh wiki"
+    },
+    "skill_contribution": {
+      "en": "Skill contribution",
+      "vi": "Đóng góp kỹ năng"
+    },
+    "settings": {
+      "en": "Settings",
+      "vi": "Cài đặt"
+    },
+    "scope_membership": {
+      "en": "Workspace member",
+      "vi": "Thành viên không gian làm việc"
+    }
+  },
+  "decision": {
+    "ALLOW": {
+      "en": "Allowed",
+      "vi": "Cho phép"
+    },
+    "DENY": {
+      "en": "Denied",
+      "vi": "Từ chối"
+    }
+  }
+}

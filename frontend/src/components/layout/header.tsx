@@ -3,6 +3,7 @@
 
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth";
+import { useI18n } from "@/lib/i18n/provider";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -15,6 +16,7 @@ import {
 export function Header() {
   const { user, logout } = useAuth();
   const router = useRouter();
+  const { t } = useI18n();
 
   const handleLogout = () => {
     logout();
@@ -41,12 +43,12 @@ export function Header() {
             <DropdownMenuContent align="end" className="w-48">
               <DropdownMenuItem onClick={() => router.push("/profile")}>
                 <span className="material-symbols-outlined mr-2 text-base">person</span>
-                Profile
+                {t("Profile")}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={handleLogout} className="text-destructive">
                 <span className="material-symbols-outlined mr-2 text-base">logout</span>
-                Sign out
+                {t("Sign out")}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

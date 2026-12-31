@@ -1,0 +1,154 @@
+{
+  "notification": {
+    "wiki_draft.submitted": {
+      "subject": {
+        "New draft: {0}": "Bản nháp mới: {0}"
+      },
+      "body": {
+        "Submitted by {0}": "Người gửi: {0}"
+      }
+    },
+    "wiki_draft.resubmitted": {
+      "subject": {
+        "Resubmitted: {0} (round {1})": "Đã gửi lại: {0} (lần {1})"
+      }
+    },
+    "wiki_draft.approved": {
+      "subject": {
+        "Your contribution was approved: {0}{1}": "Đóng góp của bạn đã được duyệt: {0}{1}",
+        "Page advanced while your draft was pending: {0}{1}": "Trang đã thay đổi khi bản nháp của bạn đang chờ: {0}{1}"
+      },
+      "body": {
+        "Approved by {0}": "Người duyệt: {0}",
+        "{0} approved another draft on this page. Your draft will flag as conflicting on the next approve — re-base or withdraw.": "{0} đã duyệt một bản nháp khác của trang này. Bản nháp của bạn sẽ bị báo xung đột khi duyệt. Hãy cập nhật hoặc rút lại."
+      }
+    },
+    "wiki_draft.rejected": {
+      "subject": {
+        "Your contribution was rejected: {0}": "Đóng góp của bạn đã bị từ chối: {0}"
+      }
+    },
+    "wiki_draft.changes_requested": {
+      "subject": {
+        "Changes requested on {0}": "Cần chỉnh sửa: {0}"
+      }
+    },
+    "wiki_draft.withdrawn": {
+      "subject": {
+        "Withdrawn: {0}": "Đã rút lại: {0}"
+      }
+    },
+    "skill_contribution.submitted": {
+      "subject": {
+        "New draft: {0}": "Bản nháp mới: {0}"
+      },
+      "body": {
+        "Submitted by {0}": "Người gửi: {0}"
+      }
+    },
+    "skill_contribution.resubmitted": {
+      "subject": {
+        "Resubmitted: {0} (round {1})": "Đã gửi lại: {0} (lần {1})"
+      }
+    },
+    "skill_contribution.approved": {
+      "subject": {
+        "Your contribution was approved: {0}{1}": "Đóng góp của bạn đã được duyệt: {0}{1}",
+        "Page advanced while your draft was pending: {0}{1}": "Trang đã thay đổi khi bản nháp của bạn đang chờ: {0}{1}"
+      },
+      "body": {
+        "Approved by {0}": "Người duyệt: {0}",
+        "{0} approved another draft on this page. Your draft will flag as conflicting on the next approve — re-base or withdraw.": "{0} đã duyệt một bản nháp khác của trang này. Bản nháp của bạn sẽ bị báo xung đột khi duyệt. Hãy cập nhật hoặc rút lại."
+      }
+    },
+    "skill_contribution.rejected": {
+      "subject": {
+        "Your contribution was rejected: {0}": "Đóng góp của bạn đã bị từ chối: {0}"
+      }
+    },
+    "skill_contribution.changes_requested": {
+      "subject": {
+        "Changes requested on {0}": "Cần chỉnh sửa: {0}"
+      }
+    },
+    "skill_contribution.withdrawn": {
+      "subject": {
+        "Withdrawn: {0}": "Đã rút lại: {0}"
+      }
+    }
+  },
+  "audit": {
+    "resubmit:wiki_draft": {
+      "reason": {
+        "round {0}": "lần {0}"
+      }
+    },
+    "resubmit:skill_contribution": {
+      "reason": {
+        "round {0}": "lần {0}"
+      }
+    },
+    "switch_embedding_model:settings": {
+      "reason": {
+        "Switching active embedding model to {0}": "Đổi mô hình tìm kiếm sang {0}"
+      }
+    },
+    "update_embedding_key:settings": {
+      "reason": {
+        "Replaced the API key of the search model {0}": "Thay API key của mô hình tìm kiếm {0}"
+      }
+    },
+    "switch_llm_model:settings": {
+      "reason": {
+        "Switching active LLM to {0}": "Đổi mô hình viết sang {0}"
+      }
+    },
+    "switch_vision_model:settings": {
+      "reason": {
+        "Switching active vision model to {0}": "Đổi mô hình đọc ảnh sang {0}"
+      }
+    },
+    "update:settings": {
+      "reason": {
+        "Updated keys: {0}": "Đã cập nhật: {0}"
+      }
+    },
+    "update:employee": {
+      "reason": {
+        "added to dept={0}": "thêm vào phòng ban {0}",
+        "removed from dept={0}": "gỡ khỏi phòng ban {0}",
+        "toggle active={0}": "đổi trạng thái hoạt động: {0}"
+      }
+    },
+    "create:wiki_page": {
+      "reason": {
+        "direct create: {0}": "tạo trực tiếp: {0}"
+      }
+    },
+    "update:wiki_page": {
+      "reason": {
+        "direct edit: {0}": "sửa trực tiếp: {0}",
+        "rollback to v{0}: {1}": "khôi phục về v{0}: {1}"
+      }
+    },
+    "create:wiki_draft": {
+      "reason": {
+        "draft for: {0}": "bản nháp cho: {0}",
+        "propose new page: {0}": "đề xuất trang mới: {0}"
+      }
+    },
+    "update:wiki_draft": {
+      "reason": {
+        "created draft for: {0}": "đã tạo trang từ bản nháp: {0}",
+        "approved draft for: {0}": "đã duyệt bản nháp cho: {0}",
+        "rejected draft for: {0}": "đã từ chối bản nháp cho: {0}",
+        "bulk-approved: {0}": "duyệt hàng loạt: {0}"
+      }
+    },
+    "update_omniroute:settings": {
+      "reason": {
+        "OmniRoute: writing {0}, images {1}, address changed: {2}, key changed: {3}, saved although the quota is used up: {4}": "OmniRoute: mô hình viết {0}, mô hình đọc ảnh {1}, đổi địa chỉ: {2}, đổi khóa: {3}, lưu dù đã hết hạn mức: {4}"
+      }
+    }
+  }
+}

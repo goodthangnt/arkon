@@ -12,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useI18n } from "@/lib/i18n/provider";
 
 type Department = { id: string; name: string; description?: string };
 
@@ -28,6 +29,7 @@ export function DepartmentDialog({
   department,
   onSaved,
 }: Props) {
+  const { t } = useI18n();
   const isEdit = !!department;
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -60,7 +62,7 @@ export function DepartmentDialog({
       onSaved();
       onOpenChange(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Save failed");
+      setError(err instanceof Error ? err.message : t("Save failed"));
     } finally {
       setSaving(false);
     }
@@ -71,30 +73,30 @@ export function DepartmentDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="text-xl">
-            {isEdit ? "Edit Department" : "Create Department"}
+            {isEdit ? t("Edit Department") : t("Create Department")}
           </DialogTitle>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-4 mt-2">
           <div className="flex flex-col gap-2">
-            <Label htmlFor="dept-name">Name</Label>
+            <Label htmlFor="dept-name">{t("Name")}</Label>
             <Input
               id="dept-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Sales, Engineering"
+              placeholder={t("e.g. Sales, Engineering")}
               required
               className="bg-background"
             />
           </div>
 
           <div className="flex flex-col gap-2">
-            <Label htmlFor="dept-desc">Description</Label>
+            <Label htmlFor="dept-desc">{t("Description")}</Label>
             <Textarea
               id="dept-desc"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Optional description..."
+              placeholder={t("Optional description...")}
               rows={3}
               className="bg-background"
             />
@@ -112,14 +114,14 @@ export function DepartmentDialog({
               variant="outline"
               onClick={() => onOpenChange(false)}
             >
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button
               type="submit"
               disabled={saving}
               className="bg-primary text-primary-foreground hover:bg-primary/90"
             >
-              {saving ? "Saving..." : isEdit ? "Update" : "Create"}
+              {saving ? t("Saving...") : isEdit ? t("Update") : t("Create")}
             </Button>
           </div>
         </form>

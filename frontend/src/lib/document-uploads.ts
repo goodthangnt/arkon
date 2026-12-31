@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { ApiError, apiUpload } from "@/lib/api";
+import { serverMsg } from "@/lib/i18n/core";
 import { createUploadQueue, EMPTY_STATE } from "@/lib/upload-queue";
 
 /** User id from the session token, which every tab of the portal shares. */
@@ -26,12 +27,12 @@ export const documentUploads = createUploadQueue(async (item, settings) => {
     source = await apiUpload<{ status: string }>("/api/sources/upload", formData);
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) {
-      throw new ApiError(401, "Your session has expired. Sign in again in another tab, then retry here.");
+      throw new ApiError(401, serverMsg("Your session has expired. Sign in again in another tab, then retry here."));
     }
     throw err;
   }
   if (source.status === "error") {
-    throw new ApiError(409, "The file was stored, but processing it failed. See this document in the list.");
+    throw new ApiError(409, serverMsg("The file was stored, but processing it failed. See this document in the list."));
   }
 }, currentUser);
 

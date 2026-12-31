@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { DepartmentCards } from "@/components/departments/department-cards";
 import { DepartmentDialog } from "@/components/departments/department-dialog";
+import { useI18n } from "@/lib/i18n/provider";
 
 export type Department = {
   id: string;
@@ -15,6 +16,7 @@ export type Department = {
 };
 
 export default function DepartmentsPage() {
+  const { t } = useI18n();
   const [departments, setDepartments] = useState<Department[]>([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -49,8 +51,8 @@ export default function DepartmentsPage() {
   return (
     <>
       <PageHeader
-        title="Departments"
-        description="Organize employees into departments and manage knowledge access."
+        title={t("Departments")}
+        description={t("Organize employees into departments and manage knowledge access.")}
         action={
           <Button
             onClick={handleCreate}
@@ -59,7 +61,7 @@ export default function DepartmentsPage() {
             <span className="material-symbols-outlined text-base mr-1">
               add
             </span>
-            Add Department
+            {t("Add Department")}
           </Button>
         }
       />

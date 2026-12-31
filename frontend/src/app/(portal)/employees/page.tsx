@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { EmployeeTable } from "@/components/employees/employee-table";
 import { EmployeeDialog } from "@/components/employees/employee-dialog";
+import { useI18n } from "@/lib/i18n/provider";
 
 export type Department = {
   id: string;
@@ -34,13 +35,14 @@ type PaginatedResponse = {
 };
 
 export default function EmployeesPage() {
+  const { t, label } = useI18n();
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
   const roles = [
-    { id: "viewer", name: "Viewer" },
-    { id: "contributor", name: "Contributor" },
-    { id: "knowledge_manager", name: "Knowledge Manager" },
-    { id: "admin", name: "System Admin" }
+    { id: "viewer", name: label("role", "viewer") },
+    { id: "contributor", name: label("role", "contributor") },
+    { id: "knowledge_manager", name: label("role", "knowledge_manager") },
+    { id: "admin", name: t("System Admin") }
   ];
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -93,8 +95,8 @@ export default function EmployeesPage() {
   return (
     <>
       <PageHeader
-        title="Employees"
-        description="Manage user accounts and MCP access tokens."
+        title={t("Employees")}
+        description={t("Manage user accounts and MCP access tokens.")}
         action={
           <Button
             onClick={handleCreate}
@@ -103,7 +105,7 @@ export default function EmployeesPage() {
             <span className="material-symbols-outlined text-base mr-1">
               person_add
             </span>
-            Add Employee
+            {t("Add Employee")}
           </Button>
         }
       />

@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { useI18n } from "@/lib/i18n/provider";
 import { AddTagsDialog } from "./add-tags-dialog";
 
 type TagListResponse = {
@@ -28,6 +29,7 @@ export function TagsManagerDialog({ onUpdate }: TagsManagerDialogProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [tags, setTags] = useState<string[]>([]);
   const [total, setTotal] = useState(0);
+  const { t } = useI18n();
   const [loading, setLoading] = useState(false);
   
   const [search, setSearch] = useState("");
@@ -70,17 +72,20 @@ export function TagsManagerDialog({ onUpdate }: TagsManagerDialogProps) {
     }
   };
 
-  const toggleTag = (t: string) => {
-    if (selectedTags.includes(t)) {
-      setSelectedTags(selectedTags.filter(item => item !== t));
+  const toggleTag = (tag: string) => {
+    if (selectedTags.includes(tag)) {
+      setSelectedTags(selectedTags.filter(item => item !== tag));
     } else {
-      setSelectedTags([...selectedTags, t]);
+      setSelectedTags([...selectedTags, tag]);
     }
   };
 
   const handleDelete = async () => {
     if (selectedTags.length === 0) return;
-    if (!confirm(`Are you sure you want to delete ${selectedTags.length} tags?`)) return;
+    const n = selectedTags.length;
+    if (!confirm(n === 1
+      ? t("Are you sure you want to delete {n} tag?", { n })
+      : t("Are you sure you want to delete {n} tags?", { n }))) return;
 
     try {
       await api("/api/tags/bulk", {
@@ -90,8 +95,8 @@ export function TagsManagerDialog({ onUpdate }: TagsManagerDialogProps) {
       loadTags();
       if (onUpdate) onUpdate();
     } catch (error) {
-      const msg = error instanceof ApiError ? (error.data as any)?.detail || error.message : "Unknown error";
-      alert("Failed to delete tags: " + msg);
+      const reason = error instanceof ApiError ? error.message : t("Unknown error");
+      alert(t("Failed to delete tags: {error}", { error: reason }));
     }
   };
 
@@ -103,7 +108,7 @@ export function TagsManagerDialog({ onUpdate }: TagsManagerDialogProps) {
         render={
           <Button variant="outline" className="shadow-sahara border-primary/20 hover:border-primary/50 text-primary">
             <span className="material-symbols-outlined text-base mr-1">sell</span>
-            Manage Tags
+            {t("Manage Tags")}
           </Button>
         }
       />
@@ -111,7 +116,7 @@ export function TagsManagerDialog({ onUpdate }: TagsManagerDialogProps) {
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <span className="material-symbols-outlined text-primary">sell</span>
-            Tags Management
+            {t("Tags Management")}
           </DialogTitle>
         </DialogHeader>
 
@@ -121,7 +126,7 @@ export function TagsManagerDialog({ onUpdate }: TagsManagerDialogProps) {
             <div className="relative flex-1">
               <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">search</span>
               <Input 
-                placeholder="Search tags..." 
+                placeholder={t("Search tags...")} 
                 className="pl-8 h-9 text-sm"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -144,11 +149,11 @@ export function TagsManagerDialog({ onUpdate }: TagsManagerDialogProps) {
                   onChange={toggleSelectAll}
                 />
                 <span className="text-xs font-medium text-muted-foreground uppercase">
-                  {isAllSelected ? "Unselect All" : "Select All"}
+                  {isAllSelected ? t("Unselect all") : t("Select all")}
                 </span>
               </div>
               <span className="text-[10px] text-muted-foreground">
-                {selectedTags.length} selected of {total}
+                {t("{n} selected of {total}", { n: selectedTags.length, total })}
               </span>
             </div>
 
@@ -159,26 +164,26 @@ export function TagsManagerDialog({ onUpdate }: TagsManagerDialogProps) {
                 </div>
               ) : tags.length === 0 ? (
                 <div className="col-span-2 py-10 text-center text-xs text-muted-foreground italic">
-                  No tags found.
+                  {t("No tags found.")}
                 </div>
               ) : (
                 <>
-                  {tags.map(t => (
+                  {tags.map(tag => (
                     <div 
-                      key={t}
-                      onClick={() => toggleTag(t)}
+                      key={tag}
+                      onClick={() => toggleTag(tag)}
                       className={cn(
                         "flex items-center gap-2 p-2 rounded-md hover:bg-secondary/20 cursor-pointer transition-colors",
-                        selectedTags.includes(t) && "bg-primary/5 border-primary/20"
+                        selectedTags.includes(tag) && "bg-primary/5 border-primary/20"
                       )}
                     >
                       <input 
                         type="checkbox" 
                         className="w-3.5 h-3.5 cursor-pointer"
-                        checked={selectedTags.includes(t)}
+                        checked={selectedTags.includes(tag)}
                         readOnly
                       />
-                      <span className="text-xs truncate">{t}</span>
+                      <span className="text-xs truncate">{tag}</span>
                     </div>
                   ))}
                 </>
@@ -189,7 +194,7 @@ export function TagsManagerDialog({ onUpdate }: TagsManagerDialogProps) {
 
         <DialogFooter className="border-t border-border pt-4 sm:justify-between flex items-center">
           <p className="text-[10px] text-muted-foreground italic">
-            * Selected tags can be deleted permanently.
+            {t("* Selected tags can be deleted permanently.")}
           </p>
           <Button 
             variant="destructive" 
@@ -199,7 +204,7 @@ export function TagsManagerDialog({ onUpdate }: TagsManagerDialogProps) {
             className="h-8 px-4"
           >
             <span className="material-symbols-outlined text-sm mr-1">delete</span>
-            Delete ({selectedTags.length})
+            {t("Delete ({n})", { n: selectedTags.length })}
           </Button>
         </DialogFooter>
       </DialogContent>

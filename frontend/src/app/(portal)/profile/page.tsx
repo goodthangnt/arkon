@@ -9,8 +9,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { McpTokenCard } from "@/components/profile/mcp-token-card";
+import { useI18n } from "@/lib/i18n/provider";
 
 export default function ProfilePage() {
+  const { t, label } = useI18n();
   const { user, logout } = useAuth();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -32,11 +34,11 @@ export default function ProfilePage() {
           new_password: newPassword,
         },
       });
-      setMessage("Password changed successfully");
+      setMessage(t("Password changed successfully"));
       setCurrentPassword("");
       setNewPassword("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed");
+      setError(err instanceof Error ? err.message : t("Failed"));
     } finally {
       setSaving(false);
     }
@@ -47,12 +49,12 @@ export default function ProfilePage() {
   return (
     <>
       <PageHeader 
-        title="Profile" 
-        description="Manage your account settings."
+        title={t("Profile")} 
+        description={t("Manage your account settings.")}
         action={
           <Button variant="destructive" onClick={logout}>
             <span className="material-symbols-outlined text-base mr-1">logout</span>
-            Logout
+            {t("Logout")}
           </Button>
         }
       />
@@ -61,7 +63,7 @@ export default function ProfilePage() {
         {/* Profile Info */}
         <div className="bg-card rounded-xl p-6 border border-border shadow-sahara">
           <h3 className="text-lg font-semibold text-foreground mb-4">
-            Account Information
+            {t("Account Information")}
           </h3>
 
           <div className="flex flex-col gap-4">
@@ -77,14 +79,14 @@ export default function ProfilePage() {
 
             <div className="grid grid-cols-2 gap-3 pt-3 border-t border-border">
               <div>
-                <p className="text-xs text-muted-foreground">Role</p>
-                <Badge variant="outline" className="mt-1 capitalize">
-                  {user.role}
+                <p className="text-xs text-muted-foreground">{t("Role")}</p>
+                <Badge variant="outline" className="mt-1">
+                  {label("role", user.role)}
                 </Badge>
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">
-                  {user.department_names.length > 1 ? "Departments" : "Department"}
+                  {user.department_names.length > 1 ? t("Departments") : t("Department")}
                 </p>
                 <p className="text-sm font-medium mt-1">
                   {user.department_names.length > 0
@@ -99,12 +101,12 @@ export default function ProfilePage() {
         {/* Change Password */}
         <div className="bg-card rounded-xl p-6 border border-border shadow-sahara">
           <h3 className="text-lg font-semibold text-foreground mb-4">
-            Change Password
+            {t("Change Password")}
           </h3>
 
           <form onSubmit={handleChangePassword} className="flex flex-col gap-4">
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="current-pw" className="text-xs">Current Password</Label>
+              <Label htmlFor="current-pw" className="text-xs">{t("Current Password")}</Label>
               <Input
                 id="current-pw"
                 type="password"
@@ -115,7 +117,7 @@ export default function ProfilePage() {
               />
             </div>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="new-pw" className="text-xs">New Password</Label>
+              <Label htmlFor="new-pw" className="text-xs">{t("New Password")}</Label>
               <Input
                 id="new-pw"
                 type="password"
@@ -123,7 +125,7 @@ export default function ProfilePage() {
                 onChange={(e) => setNewPassword(e.target.value)}
                 required
                 minLength={6}
-                placeholder="Min 6 characters"
+                placeholder={t("Min 6 characters")}
                 className="bg-background"
               />
             </div>
@@ -144,7 +146,7 @@ export default function ProfilePage() {
               disabled={saving}
               className="bg-primary text-primary-foreground hover:bg-primary/90 self-start"
             >
-              {saving ? "Saving..." : "Update Password"}
+              {saving ? t("Saving...") : t("Update Password")}
             </Button>
           </form>
         </div>

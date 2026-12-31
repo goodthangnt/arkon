@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { msg, type Message } from "@/lib/i18n/dictionary";
+import { useI18n } from "@/lib/i18n/provider";
 import { DraftResponse } from "@/types/wiki";
 import { WikiDraftDiff } from "@/components/wiki/wiki-draft-diff";
 import { WikiAiCheckPanel } from "@/components/wiki/wiki-ai-check-panel";
@@ -38,25 +40,27 @@ type StatusFilter = "pending" | "needs_revision" | "approved" | "rejected";
 type CenterTab = "diff" | "proposed" | "current";
 type ActionMode = "approve" | "reject" | "request_changes" | null;
 
-const STATUS_OPTIONS: { value: StatusFilter; label: string }[] = [
-  { value: "pending", label: "Pending" },
-  { value: "needs_revision", label: "Needs revision" },
-  { value: "approved", label: "Approved" },
-  { value: "rejected", label: "Rejected" },
+const STATUS_OPTIONS: StatusFilter[] = ["pending", "needs_revision", "approved", "rejected"];
+
+const CENTER_TAB_LABELS: Record<CenterTab, Message> = {
+  diff: msg("Diff"),
+  proposed: msg("Proposed"),
+  current: msg("Current page"),
+};
+
+const SHORTCUTS: [string, Message][] = [
+  ["j / ↓", msg("Next draft")],
+  ["k / ↑", msg("Previous draft")],
+  ["a", msg("Approve current draft")],
+  ["c", msg("Request changes (focus note)")],
+  ["r", msg("Reject (focus note)")],
+  // i18n-ignore: name of the key
+  ["Esc", msg("Cancel pending action")],
+  ["?", msg("Toggle this help")],
 ];
 
 const MIN_NOTE_LENGTH = 20;
 const AI_POLL_INTERVAL_MS = 3000;
-
-function relativeTime(iso: string): string {
-  const date = new Date(iso);
-  const diff = (Date.now() - date.getTime()) / 1000;
-  if (diff < 60) return "just now";
-  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-  if (diff < 604800) return `${Math.floor(diff / 86400)}d ago`;
-  return date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
-}
 
 function aiBadgeClass(status: string): string {
   switch (status) {
@@ -78,6 +82,7 @@ export default function WikiReviewPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user } = useAuth();
+  const { t, label, relativeTime } = useI18n();
 
   const status = (searchParams.get("status") as StatusFilter) || "pending";
   const scopeMode: ScopeMode = searchParams.get("mine") === "true" ? "mine" : "review";
@@ -170,8 +175,8 @@ export default function WikiReviewPage() {
       const id = d.scope_id || "";
       const key = type === "global" ? "global" : `${type}:${id}`;
       if (seen.has(key)) continue;
-      const label = type === "global" ? "Global" : `Scope: ${type}`;
-      seen.set(key, { key, label });
+      const scope = label("scope", type);
+      seen.set(key, { key, label: type === "global" ? scope : t("Scope: {scope}", { scope }) });
     }
     const arr = Array.from(seen.values());
     arr.sort((a, b) => {
@@ -180,7 +185,7 @@ export default function WikiReviewPage() {
       return a.label.localeCompare(b.label);
     });
     return arr;
-  }, [drafts]);
+  }, [drafts, t, label]);
 
   const filteredDrafts = React.useMemo(() => {
     if (!scopeKey) return drafts;
@@ -331,16 +336,16 @@ export default function WikiReviewPage() {
       });
       advanceAfterAction();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Hợp nhất nhánh thất bại");
+      setError(err instanceof Error ? err.message : t("Failed to merge the branch"));
     } finally {
       setBusy(false);
     }
-  }, [selectedBranch, note, advanceAfterAction]);
+  }, [selectedBranch, note, advanceAfterAction, t]);
 
   const handleNoteSubmit = React.useCallback(async () => {
     if (!selectedBranch || !actionMode || actionMode === "approve") return;
     if (note.trim().length < MIN_NOTE_LENGTH) {
-      setError(`Vui lòng nhập ít nhất ${MIN_NOTE_LENGTH} ký tự.`);
+      setError(t("Enter at least {n} characters.", { n: MIN_NOTE_LENGTH }));
       return;
     }
     setBusy(true);
@@ -349,36 +354,36 @@ export default function WikiReviewPage() {
       await api(`/api/wiki/branches/${selectedBranch.id}/close`, { method: "POST" });
       advanceAfterAction();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Thao tác thất bại");
+      setError(err instanceof Error ? err.message : t("The action failed"));
     } finally {
       setBusy(false);
     }
-  }, [selectedBranch, actionMode, note, advanceAfterAction]);
+  }, [selectedBranch, actionMode, note, advanceAfterAction, t]);
 
   const handleWithdraw = React.useCallback(async () => {
     if (!selectedBranch) return;
-    if (!window.confirm("Bạn có chắc chắn muốn hủy bỏ nhánh đóng góp này không?")) return;
+    if (!window.confirm(t("Withdraw this contribution branch?"))) return;
     setBusy(true);
     setError(null);
     try {
       await api(`/api/wiki/branches/${selectedBranch.id}/close`, { method: "POST" });
       advanceAfterAction();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Hủy nhánh thất bại");
+      setError(err instanceof Error ? err.message : t("Failed to withdraw the branch"));
     } finally {
       setBusy(false);
     }
-  }, [selectedBranch, advanceAfterAction]);
+  }, [selectedBranch, advanceAfterAction, t]);
 
   // ---------- Keyboard shortcuts ----------
 
   React.useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       // Ignore when typing in a form field.
-      const t = e.target as HTMLElement | null;
-      if (t) {
-        const tag = t.tagName;
-        if (tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT" || t.isContentEditable) {
+      const target = e.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT" || target.isContentEditable) {
           if (e.key === "Escape") resetForm();
           return;
         }
@@ -448,12 +453,12 @@ export default function WikiReviewPage() {
       <aside className="border-r border-border flex flex-col min-h-0 bg-card/30">
         <div className="p-3 border-b border-border space-y-2">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold">Review queue</h2>
+            <h2 className="text-sm font-semibold">{t("Review queue")}</h2>
             <button
               type="button"
               onClick={() => setHelpOpen((o) => !o)}
               className="text-[11px] text-muted-foreground hover:text-foreground px-1.5 py-0.5 rounded hover:bg-muted"
-              title="Keyboard shortcuts"
+              title={t("Keyboard shortcuts")}
             >
               <kbd className="font-mono">?</kbd>
             </button>
@@ -461,8 +466,8 @@ export default function WikiReviewPage() {
 
           <div className="inline-flex rounded-md border border-border bg-background p-0.5 w-full">
             {([
-              { v: "review" as const, l: "To review", i: "fact_check" },
-              { v: "mine" as const, l: "Mine", i: "edit_note" },
+              { v: "review" as const, l: t("To review"), i: "fact_check" },
+              { v: "mine" as const, l: t("Mine"), i: "edit_note" },
             ]).map((opt) => (
               <button
                 key={opt.v}
@@ -486,7 +491,7 @@ export default function WikiReviewPage() {
             className="w-full h-8 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:border-ring"
           >
             {STATUS_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>{o.label}</option>
+              <option key={o} value={o}>{label("draftStatus", o)}</option>
             ))}
           </select>
 
@@ -495,9 +500,9 @@ export default function WikiReviewPage() {
               value={scopeKey}
               onChange={(e) => updateUrl({ scope: e.target.value || null, draft: null })}
               className="w-full h-8 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:border-ring"
-              title="Filter by scope"
+              title={t("Filter by scope")}
             >
-              <option value="">All scopes ({drafts.length})</option>
+              <option value="">{t("All scopes ({n})", { n: drafts.length })}</option>
               {scopeOptions.map((o) => (
                 <option key={o.key} value={o.key}>{o.label}</option>
               ))}
@@ -507,16 +512,20 @@ export default function WikiReviewPage() {
           <div className="flex items-center justify-between text-[11px] text-muted-foreground">
             <span>
               {loading
-                ? "Loading…"
+                ? t("Loading…")
                 : scopeKey
-                  ? `${filteredDrafts.length} of ${drafts.length} draft${drafts.length === 1 ? "" : "s"}`
-                  : `${drafts.length} draft${drafts.length === 1 ? "" : "s"}`}
+                  ? drafts.length === 1
+                    ? t("{shown} of {n} draft", { shown: filteredDrafts.length, n: drafts.length })
+                    : t("{shown} of {n} drafts", { shown: filteredDrafts.length, n: drafts.length })
+                  : drafts.length === 1
+                    ? t("{n} draft", { n: drafts.length })
+                    : t("{n} drafts", { n: drafts.length })}
             </span>
             <button
               type="button"
               onClick={load}
               className="hover:text-foreground gap-0.5 inline-flex items-center"
-              title="Refresh"
+              title={t("Refresh")}
             >
               <span className="material-symbols-outlined" style={{ fontSize: 14 }}>refresh</span>
             </button>
@@ -528,11 +537,11 @@ export default function WikiReviewPage() {
             <div className="p-4">
               <EmptyState
                 icon="inbox"
-                title="Empty queue"
+                title={t("Empty queue")}
                 description={
                   scopeKey && drafts.length > 0
-                    ? "No drafts in this scope. Switch to 'All scopes' to see others."
-                    : `No drafts in ${status} state.`
+                    ? t("No drafts in this scope. Switch to 'All scopes' to see others.")
+                    : t("No drafts with the status \"{status}\".", { status: label("draftStatus", status) })
                 }
               />
             </div>
@@ -552,7 +561,7 @@ export default function WikiReviewPage() {
                       <div className="flex items-center gap-1.5 mb-0.5">
                         {d.has_conflict && (
                           <span className="text-[9px] uppercase tracking-wide px-1 py-px rounded bg-destructive/15 text-destructive">
-                            conflict
+                            {t("conflict")}
                           </span>
                         )}
                         <p className="text-sm font-medium truncate flex-1">
@@ -560,7 +569,9 @@ export default function WikiReviewPage() {
                         </p>
                       </div>
                       <p className="text-[11px] text-muted-foreground font-mono truncate">
-                        {d.scope_type} · {d.draft_count} files changed
+                        {label("scope", d.scope_type)} · {d.draft_count === 1
+                          ? t("{n} file changed", { n: d.draft_count })
+                          : t("{n} files changed", { n: d.draft_count })}
                       </p>
                       <div className="flex items-center gap-2 mt-1 text-[11px] text-muted-foreground">
                         <span>{d.author_name || "?"}</span>
@@ -581,7 +592,7 @@ export default function WikiReviewPage() {
         {!draft ? (
           <div className="flex-1 flex items-center justify-center p-8">
             <p className="text-sm text-muted-foreground italic">
-              {loading ? "Loading…" : "Select a draft from the queue."}
+              {loading ? t("Loading…") : t("Select a draft from the queue.")}
             </p>
           </div>
         ) : (
@@ -592,12 +603,12 @@ export default function WikiReviewPage() {
                 <div className="min-w-0">
                   <h1 className="text-base font-semibold flex items-center gap-2 flex-wrap">
                     <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-200">
-                      Nhánh đóng góp
+                      {t("Contribution branch")}
                     </span>
                     <span className="truncate">{selectedBranch?.name}</span>
                   </h1>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    {selectedBranch?.description || "Không có mô tả nhánh."}
+                    {selectedBranch?.description || t("This branch has no description.")}
                   </p>
                 </div>
                 <div className="text-[11px] text-muted-foreground tabular-nums shrink-0">
@@ -608,14 +619,14 @@ export default function WikiReviewPage() {
               {selectedBranch?.has_conflict && (
                 <div className="mt-3 p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-700 flex items-center gap-2">
                   <span className="material-symbols-outlined text-sm">warning</span>
-                  <span><strong>Xung đột phát hiện:</strong> Nhánh này có thay đổi bị xung đột với Wiki chính. Tác giả cần thực hiện rebase nhánh trước khi hợp nhất.</span>
+                  <span><strong>{t("Conflict found:")}</strong> {t("Changes in this branch conflict with the main wiki. The author must rebase the branch before it can be merged.")}</span>
                 </div>
               )}
 
               {/* Files changed tabs selector */}
               {branchDrafts.length > 0 && (
                 <div className="mt-4 flex flex-wrap gap-2 items-center">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Tập tin thay đổi ({branchDrafts.length}):</span>
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{t("Changed files ({n}):", { n: branchDrafts.length })}</span>
                   {branchDrafts.map((d, idx) => (
                     <button
                       key={d.id}
@@ -638,36 +649,37 @@ export default function WikiReviewPage() {
 
               {/* Tab toggle */}
               <div className="flex gap-1 mt-3">
-                {(isCreate ? (["proposed"] as const) : (["diff", "proposed", "current"] as const)).map((t) => (
+                {(isCreate ? (["proposed"] as const) : (["diff", "proposed", "current"] as const)).map((tab) => (
                   <button
-                    key={t}
+                    key={tab}
                     type="button"
-                    onClick={() => setCenterTab(t)}
-                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors capitalize ${
-                      centerTab === t
+                    onClick={() => setCenterTab(tab)}
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                      centerTab === tab
                         ? "bg-primary text-primary-foreground"
                         : "text-muted-foreground hover:text-foreground hover:bg-muted"
                     }`}
                   >
-                    {t === "current" ? "Current page" : t}
+                    {t(CENTER_TAB_LABELS[tab])}
                   </button>
                 ))}
 
                 {centerTab === "diff" && !isCreate && drafts.length > 1 && (
                   <div className="ml-auto flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                    <span>Compare with:</span>
+                    <span>{t("Compare with:")}</span>
                     <select
                       value={compareWithDraftId}
                       onChange={(e) => setCompareWithDraftId(e.target.value)}
                       className="h-6 rounded border border-input bg-background px-1.5 text-[11px] focus:outline-none"
                     >
-                      <option value="">Current page</option>
+                      <option value="">{t("Current page")}</option>
                       {drafts
                         .filter((d) => d.id !== draft.id && d.draft_kind !== "create" && d.page_id === draft.page_id)
                         .map((d) => (
                           <option key={d.id} value={d.id}>
-                            Draft by {d.author_name || "?"}
-                            {(d.revision_round ?? 0) > 0 ? ` (r${(d.revision_round ?? 0) + 1})` : ""}
+                            {(d.revision_round ?? 0) > 0
+                              ? t("Draft by {name} (r{n})", { name: d.author_name || "?", n: d.revision_round + 1 })
+                              : t("Draft by {name}", { name: d.author_name || "?" })}
                           </option>
                         ))}
                     </select>
@@ -680,7 +692,7 @@ export default function WikiReviewPage() {
             <div className="flex-1 overflow-y-auto min-h-0 px-5 py-4">
               {centerTab === "diff" && !isCreate ? (
                 pageContentLoading ? (
-                  <p className="text-xs text-muted-foreground italic">Loading current page…</p>
+                  <p className="text-xs text-muted-foreground italic">{t("Loading current page…")}</p>
                 ) : (
                   <WikiDraftDiff
                     oldText={
@@ -697,10 +709,10 @@ export default function WikiReviewPage() {
                 draft.content_md.trim() ? (
                   <WikiContent markdown={draft.content_md} />
                 ) : (
-                  <p className="text-sm text-muted-foreground italic">Empty content.</p>
+                  <p className="text-sm text-muted-foreground italic">{t("Empty content.")}</p>
                 )
               ) : (
-                <WikiContent markdown={pageContent || "_(empty page)_"} />
+                <WikiContent markdown={pageContent || `_${t("(empty page)")}_`} />
               )}
             </div>
           </>
@@ -710,36 +722,47 @@ export default function WikiReviewPage() {
       {/* ============================ Right pane: meta + actions =============== */}
       <aside className="border-l border-border flex flex-col min-h-0 bg-card/30">
         {!draft ? (
-          <div className="p-4 text-xs text-muted-foreground italic">No draft selected.</div>
+          <div className="p-4 text-xs text-muted-foreground italic">{t("No draft selected.")}</div>
         ) : (
           <div className="flex-1 overflow-y-auto min-h-0 p-4 space-y-4">
             {/* Author block */}
             <section>
-              <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">Author</p>
-              <p className="text-sm font-medium">{draft.author_name || "Unknown"}</p>
+              <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">{t("Author")}</p>
+              <p className="text-sm font-medium">{draft.author_name || t("Unknown")}</p>
               {draft.author_stats && draft.author_stats.total_reviewed > 0 ? (
                 <p className="text-[11px] text-muted-foreground tabular-nums" title={
-                  `${draft.author_stats.approved} approved · ${draft.author_stats.rejected} rejected` +
-                  (draft.author_stats.needs_revision ? ` · ${draft.author_stats.needs_revision} returned` : "")
+                  draft.author_stats.needs_revision
+                    ? t("{approved} approved · {rejected} rejected · {returned} returned", {
+                        approved: draft.author_stats.approved,
+                        rejected: draft.author_stats.rejected,
+                        returned: draft.author_stats.needs_revision,
+                      })
+                    : t("{approved} approved · {rejected} rejected", {
+                        approved: draft.author_stats.approved,
+                        rejected: draft.author_stats.rejected,
+                      })
                 }>
-                  {draft.author_stats.approved}✓ · {Math.round(draft.author_stats.accuracy * 100)}% accuracy
+                  {t("{approved}✓ · {percent}% accuracy", {
+                    approved: draft.author_stats.approved,
+                    percent: Math.round(draft.author_stats.accuracy * 100),
+                  })}
                 </p>
               ) : (
-                <p className="text-[11px] text-muted-foreground italic">first contribution</p>
+                <p className="text-[11px] text-muted-foreground italic">{t("first contribution")}</p>
               )}
             </section>
 
             {/* Submission */}
             <section>
-              <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">Submitted</p>
+              <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">{t("Submitted")}</p>
               <p className="text-sm">{relativeTime(draft.created_at)}</p>
-              <p className="text-[11px] text-muted-foreground">round {(draft.revision_round ?? 0) + 1}</p>
+              <p className="text-[11px] text-muted-foreground">{t("round {n}", { n: (draft.revision_round ?? 0) + 1 })}</p>
               {draft.note && (
                 <p className="text-xs text-muted-foreground mt-1.5 italic">&ldquo;{draft.note}&rdquo;</p>
               )}
               {isNeedsRevision && draft.last_returned_note && (
                 <p className="text-xs text-muted-foreground mt-1.5">
-                  <span className="font-medium">Reviewer asked:</span> {draft.last_returned_note}
+                  <span className="font-medium">{t("Reviewer asked:")}</span> {draft.last_returned_note}
                 </p>
               )}
             </section>
@@ -747,16 +770,16 @@ export default function WikiReviewPage() {
             {/* Suggested metadata for create drafts */}
             {isCreate && draft.suggested_metadata && (
               <section>
-                <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">Suggested page</p>
+                <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">{t("Suggested page")}</p>
                 <p className="text-xs">
                   <span className="font-mono">{draft.suggested_metadata.slug}</span>
                 </p>
                 <p className="text-[11px] text-muted-foreground">
-                  {draft.suggested_metadata.page_type} · {draft.suggested_metadata.scope_type}
+                  {label("wikiPageType", draft.suggested_metadata.page_type)} · {label("scope", draft.suggested_metadata.scope_type)}
                 </p>
                 {!!draft.suggested_metadata.knowledge_type_slugs?.length && (
                   <p className="text-[11px] text-muted-foreground mt-1">
-                    Tags: {draft.suggested_metadata.knowledge_type_slugs.join(", ")}
+                    {t("Tags: {tags}", { tags: draft.suggested_metadata.knowledge_type_slugs.join(", ") })}
                   </p>
                 )}
               </section>
@@ -765,7 +788,7 @@ export default function WikiReviewPage() {
             {/* Suggested reviewers */}
             {draft.suggested_reviewers && draft.suggested_reviewers.length > 0 && (
               <section>
-                <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">Suggested reviewers</p>
+                <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">{t("Suggested reviewers")}</p>
                 <ul className="space-y-0.5">
                   {draft.suggested_reviewers.map((r) => (
                     <li key={r.id} className="text-xs flex justify-between items-baseline gap-2">
@@ -779,7 +802,7 @@ export default function WikiReviewPage() {
 
             {/* AI check panel */}
             <section>
-              <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">AI pre-review</p>
+              <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">{t("AI pre-review")}</p>
               <WikiAiCheckPanel status={draft.ai_check_status} results={draft.ai_check_results} />
             </section>
 
@@ -790,7 +813,7 @@ export default function WikiReviewPage() {
               {actionMode === "reject" || actionMode === "request_changes" ? (
                 <div className="space-y-2">
                   <label className="block text-xs font-medium">
-                    {actionMode === "reject" ? "Rejection reason" : "What needs to change?"}
+                    {actionMode === "reject" ? t("Rejection reason") : t("What needs to change?")}
                   </label>
                   <textarea
                     ref={noteRef}
@@ -799,17 +822,17 @@ export default function WikiReviewPage() {
                     rows={4}
                     placeholder={
                       actionMode === "reject"
-                        ? "Tell the contributor why this was rejected…"
-                        : "Explain what to fix before resubmission…"
+                        ? t("Tell the contributor why this was rejected…")
+                        : t("Explain what to fix before resubmission…")
                     }
                     className="w-full rounded-md border border-input bg-background px-2.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-ring/30 resize-none"
                   />
                   <p className="text-[10px] text-muted-foreground">
-                    {note.trim().length}/{MIN_NOTE_LENGTH} characters minimum
+                    {t("{n}/{min} characters minimum", { n: note.trim().length, min: MIN_NOTE_LENGTH })}
                   </p>
                   <div className="flex gap-2 justify-end">
                     <Button variant="outline" size="sm" onClick={resetForm} disabled={busy}>
-                      Cancel <kbd className="ml-1 text-[10px] opacity-60">Esc</kbd>
+                      {t("Cancel")} <kbd className="ml-1 text-[10px] opacity-60">Esc</kbd>
                     </Button>
                     <Button
                       size="sm"
@@ -824,13 +847,13 @@ export default function WikiReviewPage() {
                           {actionMode === "reject" ? "cancel" : "edit_note"}
                         </span>
                       )}
-                      {actionMode === "reject" ? "Confirm reject" : "Send back"}
+                      {actionMode === "reject" ? t("Confirm reject") : t("Send back")}
                     </Button>
                   </div>
                 </div>
               ) : isOwnDraft ? (
                 <div className="space-y-2">
-                  <p className="text-xs text-muted-foreground italic">This is your draft.</p>
+                  <p className="text-xs text-muted-foreground italic">{t("This is your draft.")}</p>
                   {(isPending || isNeedsRevision) && (
                     <Button
                       variant="outline"
@@ -840,15 +863,15 @@ export default function WikiReviewPage() {
                       className="w-full"
                     >
                       <span className="material-symbols-outlined text-sm mr-1">remove_circle</span>
-                      Withdraw
+                      {t("Withdraw")}
                     </Button>
                   )}
                 </div>
               ) : !isPending ? (
                 <p className="text-xs text-muted-foreground italic">
                   {draft.status === "needs_revision"
-                    ? "Waiting for the author to resubmit."
-                    : `Draft is ${draft.status}.`}
+                    ? t("Waiting for the author to resubmit.")
+                    : t("Draft status: {status}", { status: label("draftStatus", draft.status) })}
                 </p>
               ) : (
                 <div className="space-y-2">
@@ -860,7 +883,7 @@ export default function WikiReviewPage() {
                   >
                     <span className="inline-flex items-center gap-1.5">
                       <span className="material-symbols-outlined text-sm">check_circle</span>
-                      Approve & Merge
+                      {t("Approve & Merge")}
                     </span>
                     <kbd className="text-[10px] opacity-70">A</kbd>
                   </Button>
@@ -873,7 +896,7 @@ export default function WikiReviewPage() {
                   >
                     <span className="inline-flex items-center gap-1.5">
                       <span className="material-symbols-outlined text-sm">edit_note</span>
-                      Request changes
+                      {t("Request changes")}
                     </span>
                     <kbd className="text-[10px] opacity-70">C</kbd>
                   </Button>
@@ -886,7 +909,7 @@ export default function WikiReviewPage() {
                   >
                     <span className="inline-flex items-center gap-1.5">
                       <span className="material-symbols-outlined text-sm">cancel</span>
-                      Reject
+                      {t("Reject")}
                     </span>
                     <kbd className="text-[10px] opacity-70">R</kbd>
                   </Button>
@@ -908,7 +931,7 @@ export default function WikiReviewPage() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-sm font-semibold">Keyboard shortcuts</h3>
+              <h3 className="text-sm font-semibold">{t("Keyboard shortcuts")}</h3>
               <button
                 type="button"
                 onClick={() => setHelpOpen(false)}
@@ -918,23 +941,15 @@ export default function WikiReviewPage() {
               </button>
             </div>
             <dl className="space-y-2 text-sm">
-              {[
-                ["j / ↓", "Next draft"],
-                ["k / ↑", "Previous draft"],
-                ["a", "Approve current draft"],
-                ["c", "Request changes (focus note)"],
-                ["r", "Reject (focus note)"],
-                ["Esc", "Cancel pending action"],
-                ["?", "Toggle this help"],
-              ].map(([key, label]) => (
+              {SHORTCUTS.map(([key, action]) => (
                 <div key={key} className="flex justify-between items-baseline">
                   <kbd className="text-xs font-mono bg-muted px-1.5 py-0.5 rounded">{key}</kbd>
-                  <span className="text-xs text-muted-foreground">{label}</span>
+                  <span className="text-xs text-muted-foreground">{t(action)}</span>
                 </div>
               ))}
             </dl>
             <p className="text-[10px] text-muted-foreground mt-4 italic">
-              Shortcuts disabled while focus is in a text field.
+              {t("Shortcuts disabled while focus is in a text field.")}
             </p>
           </div>
         </div>

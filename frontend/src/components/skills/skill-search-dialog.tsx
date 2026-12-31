@@ -2,6 +2,7 @@
 
 import React from "react";
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
 import { Skill } from "@/components/skills/skill-card";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 
@@ -23,6 +24,7 @@ export function SkillSearchDialog({
   onOpenChange: (v: boolean) => void;
   onSelect?: (skill: Skill) => void;
 }) {
+  const { t } = useI18n();
   const [skills, setSkills] = React.useState<Skill[]>([]);
   const [query, setQuery] = React.useState("");
   const inputRef = React.useRef<HTMLInputElement>(null);
@@ -71,7 +73,7 @@ export function SkillSearchDialog({
           <input
             ref={inputRef}
             type="text"
-            placeholder="Search AI skills by name, description or tags..."
+            placeholder={t("Search AI skills by name, description or tags...")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -94,14 +96,14 @@ export function SkillSearchDialog({
                 search_off
               </span>
               <p className="text-sm text-muted-foreground">
-                {query ? `No skills matching "${query}"` : "No skills found."}
+                {query ? t("No skills matching \"{query}\"", { query }) : t("No skills found.")}
               </p>
             </div>
           ) : (
             <div className="flex flex-col">
               <div className="px-4 py-2">
                 <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
-                  Results ({filtered.length})
+                  {t("Results ({n})", { n: filtered.length })}
                 </span>
               </div>
               {filtered.slice(0, 50).map((skill) => (
@@ -140,15 +142,15 @@ export function SkillSearchDialog({
         <div className="border-t border-border/50 px-4 py-3 flex items-center gap-4 text-[10px] text-muted-foreground bg-secondary/10">
           <span className="flex items-center gap-1">
             <kbd className="px-1.5 py-0.5 rounded border border-border bg-background font-mono text-[9px] shadow-sm">↵</kbd>
-            select
+            {t("select")}
           </span>
           <span className="flex items-center gap-1">
             <kbd className="px-1.5 py-0.5 rounded border border-border bg-background font-mono text-[9px] shadow-sm">↑↓</kbd>
-            navigate
+            {t("navigate")}
           </span>
           <span className="flex items-center gap-1">
             <kbd className="px-1.5 py-0.5 rounded border border-border bg-background font-mono text-[9px] shadow-sm">Esc</kbd>
-            close
+            {t("close")}
           </span>
         </div>
       </DialogContent>

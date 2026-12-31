@@ -3,6 +3,7 @@
 import React from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
 import { WikiScope } from "@/types/wiki";
 import {
   DropdownMenu,
@@ -35,6 +36,7 @@ type Props = {
  */
 export function WikiScopeSwitcher({ current }: Props) {
   const router = useRouter();
+  const { label } = useI18n();
   const [scopes, setScopes] = React.useState<WikiScope[]>([]);
 
   React.useEffect(() => {
@@ -53,6 +55,10 @@ export function WikiScopeSwitcher({ current }: Props) {
     router.push(qs ? `/wiki?${qs}` : "/wiki");
   };
 
+  // Pages pass the scope type as the name while they do not know the real one
+  const scopeName = (s: WikiScope) =>
+    s.scope_type === "global" || s.name === s.scope_type ? label("scope", s.scope_type) : s.name;
+
   if (scopes.length <= 1) return null;
   const currentKey = scopeKey(current);
 
@@ -65,7 +71,7 @@ export function WikiScopeSwitcher({ current }: Props) {
         >
           {SCOPE_ICONS[current.scope_type] ?? "tune"}
         </span>
-        <span className="max-w-[160px] truncate">{current.name}</span>
+        <span className="max-w-[160px] truncate">{scopeName(current)}</span>
         <span className="material-symbols-outlined text-base text-muted-foreground">
           expand_more
         </span>
@@ -86,7 +92,7 @@ export function WikiScopeSwitcher({ current }: Props) {
               >
                 {SCOPE_ICONS[s.scope_type] ?? "tune"}
               </span>
-              <span className="flex-1 truncate">{s.name}</span>
+              <span className="flex-1 truncate">{scopeName(s)}</span>
               {active && (
                 <span
                   className="material-symbols-outlined text-base ml-2 text-primary"

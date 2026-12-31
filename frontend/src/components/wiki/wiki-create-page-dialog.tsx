@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MarkdownEditor } from "./markdown-editor";
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
 import { WikiScope, WikiPageDetail, DraftResponse } from "@/types/wiki";
 
 type Mode = "direct" | "propose";
@@ -57,6 +58,7 @@ export function WikiCreatePageDialog({
   defaultTitle = "",
 }: Props) {
   const router = useRouter();
+  const { t, label } = useI18n();
   const [title, setTitle] = React.useState(defaultTitle);
   const [slug, setSlug] = React.useState("");
   const [slugTouched, setSlugTouched] = React.useState(false);
@@ -109,7 +111,7 @@ export function WikiCreatePageDialog({
 
   const submit = async () => {
     if (!title.trim() || !slug.trim() || !content.trim()) {
-      setError("Title, slug, and content are required.");
+      setError(t("Title, slug, and content are required."));
       return;
     }
     const [scope_type, scope_id_raw] = scopeKey.split(":");
@@ -158,8 +160,7 @@ export function WikiCreatePageDialog({
         console.info("Draft submitted:", draft.id);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Submit failed";
-      setError(msg);
+      setError(err instanceof Error ? err.message : t("Submit failed"));
     } finally {
       setBusy(false);
     }
@@ -170,30 +171,30 @@ export function WikiCreatePageDialog({
       <DialogContent className="sm:max-w-3xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
-            {effectiveMode === "direct" ? "Create new page" : "Propose new page"}
+            {effectiveMode === "direct" ? t("Create new page") : t("Propose new page")}
           </DialogTitle>
           <DialogDescription>
             {effectiveMode === "direct"
-              ? "The page is created immediately and added to the index."
-              : "An editor will review the proposal before the page is materialised."}
+              ? t("The page is created immediately and added to the index.")
+              : t("An editor will review the proposal before the page is materialised.")}
           </DialogDescription>
         </DialogHeader>
 
         <div className="grid gap-4 py-2">
           <div className="grid gap-1.5">
-            <Label htmlFor="cp-title">Title</Label>
+            <Label htmlFor="cp-title">{t("Title")}</Label>
             <Input
               id="cp-title"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Fire Safety Procedure"
+              placeholder={t("e.g. Fire Safety Procedure")}
               autoFocus
             />
           </div>
 
           <div className="grid gap-1.5">
             <Label htmlFor="cp-slug">
-              Slug <span className="text-muted-foreground font-normal">(URL identifier)</span>
+              {t("Slug")} <span className="text-muted-foreground font-normal">{t("(URL identifier)")}</span>
             </Label>
             <Input
               id="cp-slug"
@@ -202,13 +203,13 @@ export function WikiCreatePageDialog({
                 setSlugTouched(true);
                 setSlug(e.target.value);
               }}
-              placeholder="fire-safety-procedure"
+              placeholder={t("fire-safety-procedure")}
               className="font-mono text-sm"
             />
           </div>
 
           <div className="grid gap-1.5">
-            <Label htmlFor="cp-scope">Scope</Label>
+            <Label htmlFor="cp-scope">{t("Scope")}</Label>
             <select
               id="cp-scope"
               value={scopeKey}
@@ -220,18 +221,20 @@ export function WikiCreatePageDialog({
                   key={`${s.scope_type}:${s.scope_id ?? ""}`}
                   value={`${s.scope_type}:${s.scope_id ?? ""}`}
                 >
-                  {s.name} {s.scope_type !== "global" ? `(${s.scope_type})` : ""}
+                  {s.scope_type === "global"
+                    ? label("scope", s.scope_type)
+                    : `${s.name} (${label("scope", s.scope_type)})`}
                 </option>
               ))}
             </select>
           </div>
 
           <div className="grid gap-1.5">
-            <Label>Content</Label>
+            <Label>{t("Content")}</Label>
             <MarkdownEditor
               value={content}
               onChange={setContent}
-              placeholder={"# Overview\n\nUse [[wikilinks]] to reference other pages."}
+              placeholder={t("# Overview\n\nUse [[wikilinks]] to reference other pages.")}
               minHeightClass="min-h-[280px]"
             />
           </div>
@@ -239,13 +242,13 @@ export function WikiCreatePageDialog({
           {effectiveMode === "propose" && (
             <div className="grid gap-1.5">
               <Label htmlFor="cp-note">
-                Note for reviewer <span className="text-muted-foreground font-normal">(optional)</span>
+                {t("Note for reviewer")} <span className="text-muted-foreground font-normal">({t("optional")})</span>
               </Label>
               <Input
                 id="cp-note"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="One line: why does this page need to exist?"
+                placeholder={t("One line: why does this page need to exist?")}
               />
             </div>
           )}
@@ -255,7 +258,7 @@ export function WikiCreatePageDialog({
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
-            Cancel
+            {t("Cancel")}
           </Button>
           <Button onClick={submit} disabled={busy} className="gap-1.5">
             {busy ? (
@@ -267,7 +270,7 @@ export function WikiCreatePageDialog({
                 {effectiveMode === "direct" ? "add" : "send"}
               </span>
             )}
-            {effectiveMode === "direct" ? "Create page" : "Submit proposal"}
+            {effectiveMode === "direct" ? t("Create page") : t("Submit proposal")}
           </Button>
         </DialogFooter>
       </DialogContent>

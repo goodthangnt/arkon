@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { forceX, forceY } from "d3-force";
 import { cn } from "@/lib/utils";
+import { useI18n } from "@/lib/i18n/provider";
 import { wikiTypeColor, wikiTypeGroupLabel, wikiTypeIcon } from "../wiki-type-badge";
 import { NodeInput } from "./types";
 import { nodeRadius } from "./utils";
@@ -79,6 +80,7 @@ const SCOPE_LIST_SCROLL_THRESHOLD = 8;
 type ScopeCount = { label: string; count: number; scopeType: string };
 
 function ScopeLegendSection({ scopeCounts }: { scopeCounts: ScopeCount[] }) {
+  const { t } = useI18n();
   const [query, setQuery] = React.useState("");
   const showFilter = scopeCounts.length > SCOPE_LIST_SCROLL_THRESHOLD;
 
@@ -91,7 +93,7 @@ function ScopeLegendSection({ scopeCounts }: { scopeCounts: ScopeCount[] }) {
   return (
     <>
       <div className="mt-2 pt-2 border-t border-border/50 mb-1.5 font-semibold text-foreground text-xs flex items-center justify-between gap-2">
-        <span>Scope</span>
+        <span>{t("Scope")}</span>
         <span className="text-[10px] font-normal text-muted-foreground/70 tabular-nums">
           {showFilter && query
             ? `${visible.length}/${scopeCounts.length}`
@@ -109,7 +111,7 @@ function ScopeLegendSection({ scopeCounts }: { scopeCounts: ScopeCount[] }) {
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter scopes…"
+            placeholder={t("Filter scopes…")}
             className="w-full h-6 pl-5 pr-5 text-[11px] rounded border border-border/60 bg-background/70 focus:bg-background outline-none focus:border-primary/40 transition-colors"
           />
           {query && (
@@ -117,7 +119,7 @@ function ScopeLegendSection({ scopeCounts }: { scopeCounts: ScopeCount[] }) {
               type="button"
               onClick={() => setQuery("")}
               className="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground/60 hover:text-foreground"
-              aria-label="Clear filter"
+              aria-label={t("Clear filter")}
             >
               <span className="material-symbols-outlined" style={{ fontSize: 12 }}>
                 close
@@ -133,7 +135,7 @@ function ScopeLegendSection({ scopeCounts }: { scopeCounts: ScopeCount[] }) {
       >
         {visible.length === 0 ? (
           <p className="text-[11px] text-muted-foreground/60 italic px-1 py-0.5">
-            No matching scopes.
+            {t("No matching scopes.")}
           </p>
         ) : (
           visible.map(({ label, count, scopeType }) => (
@@ -170,6 +172,7 @@ export function WikiGraph({
   onNodeClick,
 }: Props) {
   const router = useRouter();
+  const { t, label } = useI18n();
   const containerRef = React.useRef<HTMLDivElement>(null);
   const fgRef = React.useRef<ForceGraphInstance>(null);
   // ForceGraph2D is dynamic(); on first load the chunk can resolve AFTER the
@@ -541,25 +544,25 @@ export function WikiGraph({
   const scopeCounts = React.useMemo(() => {
     const counts: Record<string, { count: number; scopeType: string }> = {};
     for (const n of rawNodes) {
-      let label: string;
+      let name: string;
       let scopeType: string;
       if (n.scope_type === "project") {
-        label = n.scope_name || "Workspace";
+        name = n.scope_name || label("scope", "project");
         scopeType = "project";
       } else if (n.scope_type === "department") {
-        label = n.scope_name || "Department";
+        name = n.scope_name || label("scope", "department");
         scopeType = "department";
       } else {
-        label = "Global";
+        name = label("scope", "global");
         scopeType = "global";
       }
-      if (!counts[label]) counts[label] = { count: 0, scopeType };
-      counts[label].count++;
+      if (!counts[name]) counts[name] = { count: 0, scopeType };
+      counts[name].count++;
     }
     return Object.entries(counts)
-      .map(([label, { count, scopeType }]) => ({ label, count, scopeType }))
+      .map(([name, { count, scopeType }]) => ({ label: name, count, scopeType }))
       .sort((a, b) => b.count - a.count);
-  }, [rawNodes]);
+  }, [rawNodes, label]);
 
   const statusCounts = React.useMemo(() => {
     const counts: Record<string, number> = { seed: 0, developing: 0, mature: 0, evergreen: 0 };
@@ -634,7 +637,7 @@ export function WikiGraph({
               colorMode === "scope" ? "bg-primary text-primary-foreground shadow" : "text-muted-foreground hover:bg-accent"
             )}
           >
-            Scope
+            {t("Scope")}
           </button>
           <button
             onClick={() => setColorMode("status")}
@@ -643,7 +646,7 @@ export function WikiGraph({
               colorMode === "status" ? "bg-primary text-primary-foreground shadow" : "text-muted-foreground hover:bg-accent"
             )}
           >
-            Maturity
+            {t("Maturity")}
           </button>
         </div>
       )}
@@ -671,8 +674,12 @@ export function WikiGraph({
                 className="w-2 h-2 rounded-full shrink-0"
                 style={{ background: nodeColor }}
               />
-              <span className="capitalize">{tooltip.type}</span>
-              <span className="ml-auto">{tooltip.degree} links</span>
+              <span>{label("wikiPageType", tooltip.type)}</span>
+              <span className="ml-auto">
+                {tooltip.degree === 1
+                  ? t("{n} link", { n: tooltip.degree })
+                  : t("{n} links", { n: tooltip.degree })}
+              </span>
             </div>
             {tooltip.scopeType && (
               <div className="flex items-center gap-1.5 mt-1 pt-1 border-t border-border/50 text-muted-foreground">
@@ -685,10 +692,10 @@ export function WikiGraph({
                 </span>
                 <span className="truncate">
                   {tooltip.scopeType === "project"
-                    ? tooltip.scopeName || "Workspace"
+                    ? tooltip.scopeName || label("scope", "project")
                     : tooltip.scopeType === "department"
-                    ? tooltip.scopeName || "Department"
-                    : "Global"}
+                    ? tooltip.scopeName || label("scope", "department")
+                    : label("scope", "global")}
                 </span>
               </div>
             )}
@@ -701,15 +708,9 @@ export function WikiGraph({
         <div className="absolute bottom-3 left-3 rounded-xl border border-border bg-card/90 backdrop-blur-sm px-3 py-2.5 text-xs shadow-sm max-w-[240px] z-10">
           {colorMode === "status" && (
             <>
-              <div className="mb-1.5 font-semibold text-foreground text-xs">Maturity Lifecycle</div>
+              <div className="mb-1.5 font-semibold text-foreground text-xs">{t("Maturity Lifecycle")}</div>
               <div className="flex flex-col gap-1">
                 {(["evergreen", "mature", "developing", "seed"] as const).map((status) => {
-                  const labelMap: Record<string, string> = {
-                    evergreen: "Evergreen",
-                    mature: "Mature",
-                    developing: "Developing",
-                    seed: "Seed",
-                  };
                   return (
                     <div
                       key={status}
@@ -722,7 +723,7 @@ export function WikiGraph({
                           boxShadow: `0 0 4px ${STATUS_COLORS[status]}40`,
                         }}
                       />
-                      <span className="text-muted-foreground">{labelMap[status]}</span>
+                      <span className="text-muted-foreground">{label("wikiStatus", status)}</span>
                       <span className="text-muted-foreground/60 ml-auto tabular-nums">
                         {statusCounts[status] ?? 0}
                       </span>
@@ -735,14 +736,9 @@ export function WikiGraph({
 
           {colorMode === "scope" && (
             <>
-              <div className="mb-1.5 font-semibold text-foreground text-xs">Scope Levels</div>
+              <div className="mb-1.5 font-semibold text-foreground text-xs">{t("Scope Levels")}</div>
               <div className="flex flex-col gap-1">
                 {(["global", "department", "project"] as const).map((scope) => {
-                  const labelMap: Record<string, string> = {
-                    global: "Global",
-                    department: "Department",
-                    project: "Workspace",
-                  };
                   const iconMap: Record<string, string> = {
                     global: "public",
                     department: "business",
@@ -766,7 +762,7 @@ export function WikiGraph({
                       >
                         {iconMap[scope]}
                       </span>
-                      <span className="text-muted-foreground">{labelMap[scope]}</span>
+                      <span className="text-muted-foreground">{label("scope", scope)}</span>
                       <span className="text-muted-foreground/60 ml-auto tabular-nums">
                         {scopeTypeCounts[scope] ?? 0}
                       </span>
@@ -789,7 +785,7 @@ export function WikiGraph({
           <button
             onClick={() => fgRef.current?.zoom(fgRef.current.zoom() * 1.2, 200)}
             className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-accent/50 transition-colors text-muted-foreground hover:text-foreground"
-            title="Zoom In"
+            title={t("Zoom In")}
           >
             <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
               add
@@ -798,7 +794,7 @@ export function WikiGraph({
           <button
             onClick={() => fgRef.current?.zoom(fgRef.current.zoom() / 1.2, 200)}
             className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-accent/50 transition-colors text-muted-foreground hover:text-foreground"
-            title="Zoom Out"
+            title={t("Zoom Out")}
           >
             <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
               remove
@@ -808,7 +804,7 @@ export function WikiGraph({
           <button
             onClick={() => fgRef.current?.zoomToFit(400, 60)}
             className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-accent/50 transition-colors text-muted-foreground hover:text-foreground"
-            title="Fit View"
+            title={t("Fit View")}
           >
             <span className="material-symbols-outlined" style={{ fontSize: 14 }}>
               fit_screen

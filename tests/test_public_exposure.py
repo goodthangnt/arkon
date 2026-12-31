@@ -7,9 +7,12 @@ These run without a DB or Redis.
 
 import ast
 import importlib
+import re
 import socket
+from html import unescape
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import parse_qsl
 
 import httpx
 import pytest
@@ -20,7 +23,7 @@ from app.ai import registry as registry_module
 from app.ai.providers.base import ProviderConfig
 from app.ai.providers.openai_provider import OpenAILLM
 from app.main import app
-from app.routers import rbac
+from app.routers import oauth, rbac
 from app.routers.oauth import _is_allowed_redirect_uri, _login_form
 from app.routers import sources as sources_router
 from app.services import auth_service, kb_service
@@ -64,6 +67,59 @@ def test_login_form_escapes_every_value(field):
     html = _login_form(*values)
     assert "<script" not in html
     assert "&lt;script&gt;" in html
+
+
+LOGIN_QUERY = {
+    "client_id": "c1", "redirect_uri": "http://localhost:5000/cb", "response_type": "code",
+    "code_challenge": "abc", "state": '"><script>x&y',
+}
+
+
+@pytest.fixture
+def oauth_client(monkeypatch):
+    """The login page without a database; nobody can sign in."""
+    async def get_client(_self, _client_id):
+        return SimpleNamespace(redirect_uris=[LOGIN_QUERY["redirect_uri"]])
+
+    async def nobody(*_):
+        return None
+
+    monkeypatch.setattr(oauth.OAuthService, "get_client", get_client)
+    monkeypatch.setattr(oauth, "authenticate_employee", nobody)
+    monkeypatch.setitem(app.dependency_overrides, oauth.get_db, lambda: None)
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lang,cookie,expected", [
+    (None, None, "vi"), (None, "en", "en"), (None, "xx", "vi"),
+    ("en", None, "en"), ("vi", "en", "vi"), ("xx", "en", "en"), ('"><script>', None, "vi"),
+])
+async def test_login_page_language(oauth_client, lang, cookie, expected):
+    params = {**LOGIN_QUERY, **({"lang": lang} if lang else {})}
+    headers = {"cookie": f"arkon_lang={cookie}"} if cookie else {}
+    async with oauth_client as client:
+        page = await client.get("/oauth/authorize", params=params, headers=headers)
+        form = {k: v for k, v in LOGIN_QUERY.items() if k != "response_type"}
+        refused = await client.post(
+            "/oauth/authorize", headers=headers, params=params,
+            data={**form, "email": "a@example.org", "password": "x"},
+        )
+    assert page.status_code == 200 and refused.status_code == 401
+    for html in (page.text, refused.text):
+        assert f'<html lang="{expected}">' in html
+        assert "<script" not in html
+    assert oauth.LOGIN_TEXTS[expected]["wrong_login"] in refused.text
+    assert ("set-cookie" in page.headers) == (lang == expected)
+
+
+@pytest.mark.asyncio
+async def test_language_link_keeps_the_request(oauth_client):
+    async with oauth_client as client:
+        html = (await client.get("/oauth/authorize", params=LOGIN_QUERY)).text
+        link = unescape(re.search(r'href="(\?[^"]+)"', html).group(1))
+        assert dict(parse_qsl(link[1:])) == {**LOGIN_QUERY, "code_challenge_method": "S256", "lang": "en"}
+        assert '<html lang="en">' in (await client.get(f"/oauth/authorize{link}")).text
 
 
 @pytest.mark.parametrize("uri", [
@@ -322,6 +378,9 @@ async def test_dimensions_sent_only_when_supported(monkeypatch, spec_id, expecte
 
         async def get(self, _key):
             return "value"
+
+        async def get_many(self, keys):
+            return dict.fromkeys(keys, "value")
 
     monkeypatch.setattr("app.services.config_service.ConfigService", FakeConfig)
     config = await registry_module.ProviderRegistry(None)._load_embedding_config(spec_id=spec_id)

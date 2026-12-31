@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import { useI18n } from "@/lib/i18n/provider";
 import { Skill } from "@/components/skills/skill-card";
 import { EmptyState } from "@/components/shared/empty-state";
 import {
@@ -36,6 +37,7 @@ export default function SkillDetailPage() {
   const { slug } = useParams();
   const router = useRouter();
   const { canAccess, hasPermission } = useAuth();
+  const { t, rich, label, serverText } = useI18n();
   const [skill, setSkill] = useState<Skill | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -84,26 +86,26 @@ export default function SkillDetailPage() {
   }, [slug]);
 
   const handleDelete = async () => {
-    if (!skill || !confirm(`Are you sure you want to delete ${skill.name}?`)) return;
+    if (!skill || !confirm(t("Are you sure you want to delete {name}?", { name: skill.name }))) return;
     try {
       await api(`/api/skills/${skill.slug}`, { method: "DELETE" });
       router.push("/skills");
     } catch (error) {
-      alert("Failed to delete skill");
+      alert(t("Failed to delete skill"));
     }
   };
 
   const handleSetLatest = async () => {
     if (!skill || !viewingVersion || isSettingLatest) return;
-    if (!confirm(`Are you sure you want to set Version ${viewingVersion} as the official latest version?`)) return;
+    if (!confirm(t("Are you sure you want to set Version {n} as the official latest version?", { n: viewingVersion }))) return;
 
     try {
       setIsSettingLatest(true);
       await api(`/api/skills/${slug}/set-latest?version=${viewingVersion}`, { method: "POST" });
-      alert(`Version ${viewingVersion} is now the latest.`);
+      alert(t("Version {n} is now the latest.", { n: viewingVersion }));
       window.location.reload();
     } catch (error) {
-      alert("Failed to set latest version");
+      alert(t("Failed to set latest version"));
     } finally {
       setIsSettingLatest(false);
     }
@@ -116,7 +118,7 @@ export default function SkillDetailPage() {
     // Enforce filename match (skill.name + ".zip")
     const expectedName = `${skill.name}.zip`;
     if (file.name !== expectedName) {
-      alert(`Filename mismatch! You must upload a file named exactly "${expectedName}".`);
+      alert(t("Filename mismatch! You must upload a file named exactly \"{name}\".", { name: expectedName }));
       if (fileInputRef.current) fileInputRef.current.value = "";
       return;
     }
@@ -129,14 +131,14 @@ export default function SkillDetailPage() {
       const result = await apiUpload<{status: string, message: string}>(`/api/skills/${slug}/reupload`, formData);
       
       if (result.status === "skipped") {
-        alert(result.message);
+        alert(serverText(result.message));
       } else {
         // Reload to show new version and updated documentation
         window.location.reload();
       }
     } catch (error) {
-      const msg = error instanceof ApiError ? (error.data as any)?.detail : "Upload failed";
-      alert("Error: " + msg);
+      const reason = error instanceof ApiError ? error.message : t("Upload failed");
+      alert(t("Error: {error}", { error: reason }));
     } finally {
       setIsUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -145,42 +147,42 @@ export default function SkillDetailPage() {
 
   const handleSubmitContribution = async () => {
     if (!activeContributionId) return;
-    if (!confirm("Are you sure you want to submit this contribution for review?")) return;
+    if (!confirm(t("Are you sure you want to submit this contribution for review?"))) return;
     
     try {
       await api(`/api/skill-contributions/${activeContributionId}/submit`, { method: "POST" });
-      alert("Contribution submitted successfully!");
+      alert(t("Contribution submitted successfully!"));
       setActiveContributionId(null);
       window.location.reload();
     } catch (err) {
       console.error("Failed to submit contribution:", err);
-      alert("Submit failed: " + (err instanceof Error ? err.message : "Unknown error"));
+      alert(t("Submit failed: {error}", { error: err instanceof Error ? err.message : t("Unknown error") }));
     }
   };
   
   const handleApprove = async (id: string) => {
-    if (!confirm("Are you sure you want to APPROVE and MERGE this contribution?")) return;
+    if (!confirm(t("Are you sure you want to APPROVE and MERGE this contribution?"))) return;
     try {
       await api(`/api/skill-contributions/${id}/approve`, { method: "POST" });
-      alert("Contribution approved and merged successfully!");
+      alert(t("Contribution approved and merged successfully!"));
       setReviewContributionId(null);
       window.location.reload(); // Reload to see changes
     } catch (err) {
-      alert("Approval failed: " + (err instanceof Error ? err.message : "Unknown error"));
+      alert(t("Approval failed: {error}", { error: err instanceof Error ? err.message : t("Unknown error") }));
       setReviewContributionId(null);
       setPendingContributions(prev => prev.filter(c => c.id !== id));
     }
   };
 
   const handleReject = async (id: string) => {
-    if (!confirm("Are you sure you want to REJECT this contribution?")) return;
+    if (!confirm(t("Are you sure you want to REJECT this contribution?"))) return;
     try {
       await api(`/api/skill-contributions/${id}/reject`, { method: "POST" });
-      alert("Contribution rejected.");
+      alert(t("Contribution rejected."));
       setReviewContributionId(null);
       setPendingContributions(prev => prev.filter(c => c.id !== id));
     } catch (err) {
-      alert("Rejection failed: " + (err instanceof Error ? err.message : "Unknown error"));
+      alert(t("Rejection failed: {error}", { error: err instanceof Error ? err.message : t("Unknown error") }));
       setReviewContributionId(null);
       setPendingContributions(prev => prev.filter(c => c.id !== id));
     }
@@ -206,16 +208,16 @@ export default function SkillDetailPage() {
               className="flex items-center hover:text-primary transition-colors"
             >
               <span className="material-symbols-outlined text-base mr-1">arrow_back</span>
-              Back to Skills
+              {t("Back to Skills")}
             </button>
           </div>
           <EmptyState
             icon="search_off"
-            title="Skill Not Found"
-            description={`We couldn't find a skill with the identifier "${slug}". It might have been deleted or moved.`}
+            title={t("Skill Not Found")}
+            description={t("We couldn't find a skill with the identifier \"{slug}\". It might have been deleted or moved.", { slug: String(slug) })}
             action={
               <Button onClick={() => router.push("/skills")} variant="outline" className="mt-4 shadow-sahara rounded-xl font-bold uppercase tracking-widest text-[11px] h-11 px-8">
-                Return to Library
+                {t("Return to Library")}
               </Button>
             }
           />
@@ -225,15 +227,6 @@ export default function SkillDetailPage() {
     return null;
   }
 
-  const dateStr = new Date(skill.updated_at).toLocaleString("vi-VN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-
   return (
     <div className="flex flex-col gap-8 pb-12 animate-in fade-in duration-500">
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -242,7 +235,7 @@ export default function SkillDetailPage() {
           className="flex items-center hover:text-primary transition-colors"
         >
           <span className="material-symbols-outlined text-base mr-1">arrow_back</span>
-          Back to Skills
+          {t("Back to Skills")}
         </button>
       </div>
 
@@ -272,11 +265,12 @@ export default function SkillDetailPage() {
                   className="h-9 px-3 gap-2 font-bold uppercase tracking-wider border-primary/20 hover:bg-primary/5 transition-all whitespace-nowrap"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={isUploading}
-                  title="Upload ZIP"
+                  title={t("Upload ZIP")}
                 >
                   <span className={cn("material-symbols-outlined text-sm", isUploading && "animate-spin")}>
                     {isUploading ? "progress_activity" : "publish"}
                   </span>
+                  {/* i18n-ignore: name of the file format */}
                   <span className="text-[10px]">ZIP</span>
                 </Button>
                 <input
@@ -294,7 +288,7 @@ export default function SkillDetailPage() {
                 size="sm"
                 onClick={handleDelete}
                 className="h-9 w-9 p-0 transition-all shrink-0"
-                title="Delete Skill"
+                title={t("Delete Skill")}
               >
                 <span className="material-symbols-outlined text-sm">delete</span>
               </Button>
@@ -303,7 +297,7 @@ export default function SkillDetailPage() {
 
           <div className="bg-card rounded-xl border border-border p-8 space-y-8">
             <section>
-              <h4 className="text-xs font-bold text-muted-foreground uppercase mb-4 tracking-wider">Status</h4>
+              <h4 className="text-xs font-bold text-muted-foreground uppercase mb-4 tracking-wider">{t("Status")}</h4>
               <div className="flex items-center gap-3">
                 <Badge 
                   variant="outline"
@@ -314,17 +308,17 @@ export default function SkillDetailPage() {
                       : "bg-yellow-500/10 text-yellow-600 border-yellow-500/20"
                   )}
                 >
-                  {skill.status}
+                  {label("skillStatus", skill.status)}
                 </Badge>
               </div>
             </section>
             
             <section>
               <div className="flex items-center justify-between mb-4">
-                <h4 className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Version History</h4>
+                <h4 className="text-xs font-bold text-muted-foreground uppercase tracking-wider">{t("Version History")}</h4>
                 {viewingVersion !== skill.current_version && (
                   <Badge variant="outline" className="bg-yellow-500/10 text-yellow-600 border-yellow-500/20 text-[10px] font-bold">
-                    PREVIEWING OLD
+                    {t("PREVIEWING OLD")}
                   </Badge>
                 )}
               </div>
@@ -334,13 +328,14 @@ export default function SkillDetailPage() {
                   onValueChange={(v) => setViewingVersion(v ? parseInt(v) : null)}
                 >
                   <SelectTrigger className="w-full bg-secondary/5 border-primary/20 h-10">
-                    <SelectValue placeholder="Select version" />
+                    <SelectValue placeholder={t("Select version")} />
                   </SelectTrigger>
                   <SelectContent sideOffset={4} className="max-h-60">
                     {versions.map((v) => (
                       <SelectItem key={v.version_number} value={v.version_number.toString()}>
-                        Version {v.version_number} 
-                        {v.version_number === skill.current_version && " (Latest)"}
+                        {v.version_number === skill.current_version
+                          ? t("Version {n} (Latest)", { n: v.version_number })
+                          : t("Version {n}", { n: v.version_number })}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -352,7 +347,7 @@ export default function SkillDetailPage() {
                       onClick={handleSetLatest}
                       disabled={isSettingLatest}
                     >
-                      {isSettingLatest ? "Setting..." : "Set as Official Latest"}
+                      {isSettingLatest ? t("Setting...") : t("Set as Official Latest")}
                     </Button>
                   )}
               </div>
@@ -410,8 +405,8 @@ export default function SkillDetailPage() {
                     <span className="material-symbols-outlined text-primary">edit_note</span>
                   </div>
                   <div>
-                    <DialogTitle className="text-xl font-serif">Editing Contribution</DialogTitle>
-                    <p className="text-xs text-muted-foreground font-manrope">Draft Mode</p>
+                    <DialogTitle className="text-xl font-serif">{t("Editing Contribution")}</DialogTitle>
+                    <p className="text-xs text-muted-foreground font-manrope">{t("Draft Mode")}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -420,13 +415,13 @@ export default function SkillDetailPage() {
                     onClick={handleSubmitContribution}
                     className="h-8 px-4 flex items-center justify-center bg-[#c2652a] text-white rounded-lg font-bold text-xs uppercase tracking-wider hover:opacity-90 shadow-lg transition-all"
                   >
-                    Contribute
+                    {t("Contribute")}
                   </button>
                   <Button 
                     variant="ghost" 
                     size="sm" 
                     onClick={async () => {
-                      if (!confirm("Are you sure you want to delete this draft contribution? This action cannot be undone.")) return;
+                      if (!confirm(t("Are you sure you want to delete this draft contribution? This action cannot be undone."))) return;
                       try {
                         const { api } = await import("@/lib/api");
                         await api(`/api/skill-contributions/${activeContributionId}`, { method: "DELETE" });
@@ -434,11 +429,11 @@ export default function SkillDetailPage() {
                         window.location.reload();
                       } catch (err) {
                         console.error("Failed to delete contribution:", err);
-                        alert("Delete failed: " + (err instanceof Error ? err.message : "Unknown error"));
+                        alert(t("Delete failed: {error}", { error: err instanceof Error ? err.message : t("Unknown error") }));
                       }
                     }}
                     className="h-8 w-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-all"
-                    title="Delete Draft"
+                    title={t("Delete Draft")}
                   >
                     <span className="material-symbols-outlined text-lg">delete</span>
                   </Button>
@@ -447,7 +442,7 @@ export default function SkillDetailPage() {
                     size="sm" 
                     onClick={() => setActiveContributionId(null)}
                     className="h-8 w-8 hover:bg-muted transition-all"
-                    title="Close Editor"
+                    title={t("Close Editor")}
                   >
                     <span className="material-symbols-outlined text-lg">close</span>
                   </Button>
@@ -474,9 +469,11 @@ export default function SkillDetailPage() {
                     <span className="material-symbols-outlined text-primary">rate_review</span>
                   </div>
                   <div>
-                    <DialogTitle className="text-xl font-serif">Review Contribution</DialogTitle>
+                    <DialogTitle className="text-xl font-serif">{t("Review Contribution")}</DialogTitle>
                     <p className="text-xs text-muted-foreground font-manrope">
-                      Submitted by <span className="font-bold text-foreground">{pendingContributions.find(c => c.id === reviewContributionId)?.contributor_name || "Unknown"}</span>
+                      {rich("Submitted by {name}", {
+                        name: <span className="font-bold text-foreground">{pendingContributions.find(c => c.id === reviewContributionId)?.contributor_name || t("Unknown")}</span>,
+                      })}
                     </p>
                   </div>
                 </div>
@@ -488,7 +485,7 @@ export default function SkillDetailPage() {
                     className="h-8 gap-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-all"
                   >
                     <span className="material-symbols-outlined text-sm">close</span>
-                    Reject
+                    {t("Reject")}
                   </Button>
                   <Button 
                     variant="default" 
@@ -497,7 +494,7 @@ export default function SkillDetailPage() {
                     className="h-8 gap-2 bg-[#c2652a] text-white hover:opacity-90 shadow-lg transition-all font-bold"
                   >
                     <span className="material-symbols-outlined text-sm">check_circle</span>
-                    Approve & Merge
+                    {t("Approve & Merge")}
                   </Button>
                   <div className="w-px h-6 bg-border mx-1" />
                   <Button 
@@ -505,7 +502,7 @@ export default function SkillDetailPage() {
                     size="sm" 
                     onClick={() => setReviewContributionId(null)}
                     className="h-8 w-8 hover:bg-muted transition-all"
-                    title="Close Reviewer"
+                    title={t("Close Reviewer")}
                   >
                     <span className="material-symbols-outlined text-lg">close</span>
                   </Button>

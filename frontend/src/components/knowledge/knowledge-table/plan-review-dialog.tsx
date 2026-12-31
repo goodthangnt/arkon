@@ -2,6 +2,7 @@
 
 import React from "react";
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -46,6 +47,7 @@ export function PlanReviewDialog({
   onClose: () => void;
   onDone: () => void;
 }) {
+  const { t, rich, label } = useI18n();
   const [plan, setPlan] = React.useState<PlanData | null>(null);
   const [planStatus, setPlanStatus] = React.useState<string>("pending_review");
   const [loading, setLoading] = React.useState(true);
@@ -61,11 +63,11 @@ export function PlanReviewDialog({
       setPlanStatus(res.status);
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load plan");
+      setError(e instanceof Error ? e.message : t("Failed to load plan"));
     } finally {
       setLoading(false);
     }
-  }, [source.id]);
+  }, [source.id, t]);
 
   React.useEffect(() => {
     setLoading(true);
@@ -89,11 +91,12 @@ export function PlanReviewDialog({
     try {
       await api(`/api/sources/${source.id}/plan/approve`, {
         method: "POST",
+        // i18n-ignore: stored with the plan, the same for every reader
         body: { note: reviewNote || "Approved via UI" },
       });
       onDone();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to approve plan");
+      setError(e instanceof Error ? e.message : t("Failed to approve plan"));
       setSubmitting(null);
     }
   };
@@ -108,18 +111,19 @@ export function PlanReviewDialog({
     try {
       await api(`/api/sources/${source.id}/plan/reject`, {
         method: "POST",
+        // i18n-ignore: stored with the plan, the same for every reader
         body: { note: reviewNote || "Rejected via UI" },
       });
       onDone();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to reject plan");
+      setError(e instanceof Error ? e.message : t("Failed to reject plan"));
       setSubmitting(null);
     }
   };
 
   const handleRegenerate = async () => {
     if (!reviewNote.trim()) {
-      setError("Please describe what should be changed before regenerating.");
+      setError(t("Please describe what should be changed before regenerating."));
       return;
     }
     setSubmitting("regenerate");
@@ -134,7 +138,7 @@ export function PlanReviewDialog({
       setReviewNote("");
       setConfirmReject(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to regenerate plan");
+      setError(e instanceof Error ? e.message : t("Failed to regenerate plan"));
     } finally {
       setSubmitting(null);
     }
@@ -152,10 +156,10 @@ export function PlanReviewDialog({
             <span className="material-symbols-outlined text-blue-500" style={{ fontSize: 20 }}>
               fact_check
             </span>
-            Review Compilation Plan
+            {t("Review Compilation Plan")}
           </DialogTitle>
           <p className="text-sm text-muted-foreground mt-1">
-            {source.title} — approve to start writing wiki pages, or reject to stop.
+            {t("{title} — approve to start writing wiki pages, or reject to stop.", { title: source.title })}
           </p>
         </DialogHeader>
 
@@ -179,7 +183,7 @@ export function PlanReviewDialog({
               <span className="material-symbols-outlined animate-spin" style={{ fontSize: 18 }}>
                 progress_activity
               </span>
-              Regenerating plan with your feedback… this can take 30–90 seconds.
+              {t("Regenerating plan with your feedback… this can take 30–90 seconds.")}
             </div>
           )}
 
@@ -189,11 +193,15 @@ export function PlanReviewDialog({
               <div className="flex items-center gap-4 text-sm text-muted-foreground flex-wrap">
                 <span className="flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-green-500" />
-                  {creates.length} page{creates.length !== 1 ? "s" : ""} to create
+                  {creates.length === 1
+                    ? t("{n} page to create", { n: creates.length })
+                    : t("{n} pages to create", { n: creates.length })}
                 </span>
                 <span className="flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-yellow-500" />
-                  {updates.length} page{updates.length !== 1 ? "s" : ""} to update
+                  {updates.length === 1
+                    ? t("{n} page to update", { n: updates.length })
+                    : t("{n} pages to update", { n: updates.length })}
                 </span>
                 {plan.strategy && (
                   <span className="flex items-center gap-1.5">
@@ -206,7 +214,7 @@ export function PlanReviewDialog({
               {/* Planner notes */}
               {plan.compilation_notes && (
                 <div className="text-xs text-muted-foreground bg-secondary/40 rounded-lg px-3 py-2 border border-border">
-                  <span className="font-medium text-foreground">Planner note: </span>
+                  <span className="font-medium text-foreground">{t("Planner note:")}</span>{" "}
                   {plan.compilation_notes}
                 </div>
               )}
@@ -227,7 +235,7 @@ export function PlanReviewDialog({
                           : "border-yellow-500/50 text-yellow-600"
                       }`}
                     >
-                      {page.action}
+                      {label("planAction", page.action.toLowerCase())}
                     </Badge>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -235,14 +243,14 @@ export function PlanReviewDialog({
                         <span className="text-[10px] text-muted-foreground font-mono">
                           {page.slug}
                         </span>
-                        <Badge variant="secondary" className="text-[10px] h-4 px-1.5 capitalize">
-                          {page.page_type === "concept" ? "page" : page.page_type}
+                        <Badge variant="secondary" className="text-[10px] h-4 px-1.5">
+                          {label("wikiPageType", page.page_type)}
                         </Badge>
                       </div>
                       {page.entity_names && page.entity_names.length > 0 && (
                         <p className="text-[11px] text-muted-foreground mt-1 truncate">
                           {page.entity_names.slice(0, 5).join(", ")}
-                          {page.entity_names.length > 5 && ` +${page.entity_names.length - 5} more`}
+                          {page.entity_names.length > 5 && ` ${t("+{n} more", { n: page.entity_names.length - 5 })}`}
                         </p>
                       )}
                     </div>
@@ -256,12 +264,15 @@ export function PlanReviewDialog({
           <textarea
             value={reviewNote}
             onChange={(e) => setReviewNote(e.target.value)}
-            placeholder="Feedback or correction for the AI (e.g. 'Page X already exists, it should be UPDATE not CREATE'). Required to regenerate."
+            placeholder={t("Feedback or correction for the AI (e.g. 'Page X already exists, it should be UPDATE not CREATE'). Required to regenerate.")}
             disabled={isRegenerating}
             className="w-full text-sm rounded-lg border border-border bg-background px-3 py-2 resize-none h-16 focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary/50 disabled:opacity-60"
           />
           <p className="text-[11px] text-muted-foreground">
-            Write feedback then click <strong>Regenerate</strong> to have AI redo the plan, or click <strong>Approve</strong> to proceed as-is.
+            {rich("Write feedback then click {regenerate} to have AI redo the plan, or click {approve} to proceed as-is.", {
+              regenerate: <strong>{t("Regenerate")}</strong>,
+              approve: <strong>{t("Approve")}</strong>,
+            })}
           </p>
         </div>
 
@@ -270,7 +281,7 @@ export function PlanReviewDialog({
             <span className="material-symbols-outlined animate-spin" style={{ fontSize: 18 }}>
               progress_activity
             </span>
-            Regenerating plan with your feedback — this can take up to a minute.
+            {t("Regenerating plan with your feedback — this can take up to a minute.")}
           </div>
         )}
 
@@ -290,7 +301,7 @@ export function PlanReviewDialog({
               ) : (
                 <span className="material-symbols-outlined" style={{ fontSize: 15 }}>refresh</span>
               )}
-              {isRegenerating ? "Regenerating..." : "Regenerate"}
+              {isRegenerating ? t("Regenerating...") : t("Regenerate")}
             </Button>
           </div>
 
@@ -300,7 +311,7 @@ export function PlanReviewDialog({
               onClick={onClose}
               disabled={submitting !== null}
             >
-              Cancel
+              {t("Cancel")}
             </Button>
             {!confirmReject ? (
               <Button
@@ -310,7 +321,7 @@ export function PlanReviewDialog({
                 className="text-destructive border-destructive/30 hover:bg-destructive/10"
               >
                 <span className="material-symbols-outlined" style={{ fontSize: 16 }}>close</span>
-                Reject
+                {t("Reject")}
               </Button>
             ) : (
               <Button
@@ -325,7 +336,7 @@ export function PlanReviewDialog({
                 ) : (
                   <span className="material-symbols-outlined" style={{ fontSize: 16 }}>close</span>
                 )}
-                Confirm Reject
+                {t("Confirm Reject")}
               </Button>
             )}
             <Button
@@ -339,7 +350,7 @@ export function PlanReviewDialog({
               ) : (
                 <span className="material-symbols-outlined" style={{ fontSize: 16 }}>check</span>
               )}
-              Approve & Compile
+              {t("Approve & Compile")}
             </Button>
           </div>
         </div>

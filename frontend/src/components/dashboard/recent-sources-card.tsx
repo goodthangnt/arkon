@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/shared/empty-state";
+import { useI18n } from "@/lib/i18n/provider";
 
 type Source = {
   id: string;
@@ -15,6 +16,7 @@ type Source = {
 };
 
 export function RecentSourcesCard() {
+  const { t, formatDate } = useI18n();
   const [sources, setSources] = useState<Source[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -35,7 +37,7 @@ export function RecentSourcesCard() {
   return (
     <div className="bg-card rounded-xl p-6 border border-border shadow-sahara">
       <h3 className="text-xl tracking-tight text-foreground border-b border-border pb-3 mb-4">
-        Recent Documents
+        {t("Recent Documents")}
       </h3>
 
       {loading ? (
@@ -47,8 +49,8 @@ export function RecentSourcesCard() {
       ) : sources.length === 0 ? (
         <EmptyState
           icon="description"
-          title="No documents yet"
-          description="Upload your first document in the Knowledge Base"
+          title={t("No documents yet")}
+          description={t("Upload your first document in the Knowledge Base")}
         />
       ) : (
         <div className="flex flex-col gap-3">
@@ -66,7 +68,7 @@ export function RecentSourcesCard() {
                     {source.title}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    {new Date(source.created_at).toLocaleDateString()}
+                    {formatDate(source.created_at)}
                   </p>
                 </div>
               </div>
@@ -94,6 +96,7 @@ export function RecentSourcesCard() {
 }
 
 function StatusBadge({ status }: { status: string }) {
+  const { label } = useI18n();
   const variants: Record<string, string> = {
     ready: "bg-green-50 text-green-700",
     processing: "bg-yellow-50 text-yellow-700",
@@ -107,7 +110,7 @@ function StatusBadge({ status }: { status: string }) {
         variants[status] || variants.pending
       }`}
     >
-      {status}
+      {label("sourceStatus", status)}
     </span>
   );
 }

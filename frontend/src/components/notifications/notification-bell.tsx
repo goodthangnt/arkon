@@ -4,10 +4,12 @@ import React from "react";
 import { api } from "@/lib/api";
 import { NotificationItem } from "@/types/notification";
 import { NotificationDrawer } from "./notification-drawer";
+import { useI18n } from "@/lib/i18n/provider";
 
 const POLL_INTERVAL_MS = 30_000;
 
 export function NotificationBell() {
+  const { t } = useI18n();
   const [unread, setUnread] = React.useState(0);
   const [open, setOpen] = React.useState(false);
   const [items, setItems] = React.useState<NotificationItem[]>([]);
@@ -69,8 +71,8 @@ export function NotificationBell() {
         type="button"
         onClick={handleOpen}
         className="relative flex items-center justify-center w-9 h-9 rounded-full hover:bg-secondary transition-colors"
-        aria-label="Notifications"
-        title="Notifications"
+        aria-label={t("Notifications")}
+        title={t("Notifications")}
       >
         <span className="material-symbols-outlined text-muted-foreground" style={{ fontSize: 20 }}>
           notifications

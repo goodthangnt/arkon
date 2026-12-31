@@ -3,6 +3,7 @@
 import React from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
 import { WikiPageSummary } from "@/types/wiki";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { wikiTypeIcon, wikiTypeColor, wikiTypeGroupLabel } from "./wiki-type-badge";
@@ -26,6 +27,7 @@ export function WikiSearchDialog({
   onOpenChange: (v: boolean) => void;
 }) {
   const router = useRouter();
+  const { t } = useI18n();
   const [pages, setPages] = React.useState<WikiPageSummary[]>([]);
   const [query, setQuery] = React.useState("");
   const inputRef = React.useRef<HTMLInputElement>(null);
@@ -84,7 +86,7 @@ export function WikiSearchDialog({
           <input
             ref={inputRef}
             type="text"
-            placeholder="Search wiki pages..."
+            placeholder={t("Search wiki pages...")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -103,10 +105,10 @@ export function WikiSearchDialog({
         <div className="max-h-96 overflow-y-auto py-2">
           {filtered.length === 0 ? (
             <p className="text-sm text-muted-foreground px-4 py-6 text-center">
-              {query ? "No pages match your search." : "No pages yet."}
+              {query ? t("No pages match your search.") : t("No pages yet.")}
             </p>
           ) : (
-            GROUP_ORDER.filter((t) => grouped.has(t)).map((type) => (
+            GROUP_ORDER.filter((type) => grouped.has(type)).map((type) => (
               <div key={type} className="mb-1">
                 <div className="flex items-center gap-2 px-4 py-1.5">
                   <span
@@ -116,7 +118,7 @@ export function WikiSearchDialog({
                     {wikiTypeIcon(type)}
                   </span>
                   <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                    {wikiTypeGroupLabel(type)}
+                    {t(wikiTypeGroupLabel(type))}
                   </span>
                 </div>
                 {grouped.get(type)!.map((page) => (
@@ -148,13 +150,17 @@ export function WikiSearchDialog({
         <div className="border-t border-border px-4 py-2 flex items-center gap-4 text-xs text-muted-foreground">
           <span className="flex items-center gap-1">
             <kbd className="px-1 py-0.5 rounded border border-border font-mono text-xs">↵</kbd>
-            navigate
+            {t("navigate||open the page")}
           </span>
           <span className="flex items-center gap-1">
             <kbd className="px-1 py-0.5 rounded border border-border font-mono text-xs">Esc</kbd>
-            close
+            {t("close")}
           </span>
-          <span className="ml-auto">{filtered.length} pages</span>
+          <span className="ml-auto">
+            {filtered.length === 1
+              ? t("{n} page", { n: filtered.length })
+              : t("{n} pages", { n: filtered.length })}
+          </span>
         </div>
       </DialogContent>
     </Dialog>

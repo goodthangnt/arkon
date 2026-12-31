@@ -1,6 +1,8 @@
 "use client";
 
 import React from "react";
+import { msg, type Message } from "@/lib/i18n/dictionary";
+import { useI18n, type I18n } from "@/lib/i18n/provider";
 import { AiCheckItem, AiCheckResults, AiCheckStatus } from "@/types/wiki";
 
 type Props = {
@@ -8,23 +10,25 @@ type Props = {
   results: AiCheckResults | null;
 };
 
+const BADGE_STATUSES = ["passed", "warned", "failed", "running", "queued", "skipped"];
+
 function statusBadge(status: AiCheckStatus | string) {
   switch (status) {
     case "passed":
-      return { label: "AI: all clear", classes: "bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-200", icon: "check_circle" };
+      return { classes: "bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-200", icon: "check_circle" };
     case "warned":
-      return { label: "AI: needs attention", classes: "bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-200", icon: "warning" };
+      return { classes: "bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-200", icon: "warning" };
     case "failed":
-      return { label: "AI: critical flags", classes: "bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-200", icon: "report" };
+      return { classes: "bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-200", icon: "report" };
     case "running":
-      return { label: "AI: running…", classes: "bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-200", icon: "progress_activity" };
+      return { classes: "bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-200", icon: "progress_activity" };
     case "queued":
-      return { label: "AI: queued", classes: "bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-200", icon: "schedule" };
+      return { classes: "bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-200", icon: "schedule" };
     case "skipped":
-      return { label: "AI: skipped", classes: "bg-muted text-muted-foreground", icon: "skip_next" };
+      return { classes: "bg-muted text-muted-foreground", icon: "skip_next" };
     case "pending":
     default:
-      return { label: "AI: pending", classes: "bg-muted text-muted-foreground", icon: "schedule" };
+      return { classes: "bg-muted text-muted-foreground", icon: "schedule" };
   }
 }
 
@@ -54,31 +58,32 @@ function formatMatch(m: AiCheckItem["matches"][number]): string {
 
 // Human-friendly labels for each check id. The fallback (last entry) covers
 // any new check id added on the backend that doesn't yet have a label.
-const CHECK_LABELS: Record<string, { label: string; category: string }> = {
-  "pii.email": { label: "Email addresses", category: "Sensitive data" },
-  "pii.phone_vn": { label: "Phone numbers", category: "Sensitive data" },
-  "pii.cccd_vn": { label: "National ID numbers", category: "Sensitive data" },
-  "secret.api_key_sk": { label: "Generic API key (sk-…)", category: "Sensitive data" },
-  "secret.anthropic": { label: "Anthropic API key", category: "Sensitive data" },
-  "secret.aws_access": { label: "AWS access key", category: "Sensitive data" },
-  "secret.github_pat": { label: "GitHub personal access token", category: "Sensitive data" },
-  "secret.google_api": { label: "Google API key", category: "Sensitive data" },
-  "secret.jwt": { label: "JWT token", category: "Sensitive data" },
-  "secret.private_key": { label: "Private key block", category: "Sensitive data" },
-  "links.broken": { label: "Broken wikilinks", category: "Structure" },
-  "links.self": { label: "Self-referencing link", category: "Structure" },
-  "length.sanity": { label: "Content length", category: "Structure" },
-  "markdown.heading_jump": { label: "Heading hierarchy", category: "Structure" },
-  "markdown.unclosed_fence": { label: "Unclosed code fence", category: "Structure" },
-  "semantic.duplicate": { label: "Similar existing pages", category: "Duplicates" },
-  "llm.tone": { label: "Writing tone", category: "AI judgment" },
-  "llm.scope_fit": { label: "Topic fit", category: "AI judgment" },
-  "llm.factual": { label: "Factual concerns", category: "AI judgment" },
-  "runner.error": { label: "AI runner error", category: "System" },
+const CHECK_LABELS: Record<string, { label: Message; category: Message }> = {
+  "pii.email": { label: msg("Email addresses"), category: msg("Sensitive data") },
+  "pii.phone_vn": { label: msg("Phone numbers"), category: msg("Sensitive data") },
+  "pii.cccd_vn": { label: msg("National ID numbers"), category: msg("Sensitive data") },
+  "secret.api_key_sk": { label: msg("Generic API key (sk-…)"), category: msg("Sensitive data") },
+  "secret.anthropic": { label: msg("Anthropic API key"), category: msg("Sensitive data") },
+  "secret.aws_access": { label: msg("AWS access key"), category: msg("Sensitive data") },
+  "secret.github_pat": { label: msg("GitHub personal access token"), category: msg("Sensitive data") },
+  "secret.google_api": { label: msg("Google API key"), category: msg("Sensitive data") },
+  "secret.jwt": { label: msg("JWT token"), category: msg("Sensitive data") },
+  "secret.private_key": { label: msg("Private key block"), category: msg("Sensitive data") },
+  "links.broken": { label: msg("Broken wikilinks"), category: msg("Structure") },
+  "links.self": { label: msg("Self-referencing link"), category: msg("Structure") },
+  "length.sanity": { label: msg("Content length"), category: msg("Structure") },
+  "markdown.heading_jump": { label: msg("Heading hierarchy"), category: msg("Structure") },
+  "markdown.unclosed_fence": { label: msg("Unclosed code fence"), category: msg("Structure") },
+  "semantic.duplicate": { label: msg("Similar existing pages"), category: msg("Duplicates") },
+  "llm.tone": { label: msg("Writing tone"), category: msg("AI judgment") },
+  "llm.scope_fit": { label: msg("Topic fit"), category: msg("AI judgment") },
+  "llm.factual": { label: msg("Factual concerns"), category: msg("AI judgment") },
+  "runner.error": { label: msg("AI runner error"), category: msg("System") },
 };
 
-function describeCheck(id: string): { label: string; category: string } {
-  if (CHECK_LABELS[id]) return CHECK_LABELS[id];
+function describeCheck(id: string, t: I18n["t"]): { label: string; category: string } {
+  const known = CHECK_LABELS[id];
+  if (known) return { label: t(known.label), category: t(known.category) };
   // Fallback for unknown ids: prettify "foo.bar_baz" -> "Foo · Bar baz".
   const [cat, rest] = id.split(".");
   const pretty = (rest || cat).replace(/_/g, " ").replace(/\b\w/g, (m) => m.toUpperCase());
@@ -86,6 +91,7 @@ function describeCheck(id: string): { label: string; category: string } {
 }
 
 export function WikiAiCheckPanel({ status, results }: Props) {
+  const { t, label, serverText } = useI18n();
   const [expanded, setExpanded] = React.useState(false);
   const badge = statusBadge(status);
   const summary = results?.summary;
@@ -93,6 +99,7 @@ export function WikiAiCheckPanel({ status, results }: Props) {
   const flagged = allChecks.filter((c) => c.status === "warn" || c.status === "fail");
   const passed = allChecks.filter((c) => c.status === "pass");
   const skipped = allChecks.filter((c) => c.status === "skipped");
+  const counts = { pass: passed.length, skipped: skipped.length };
   const [showPassed, setShowPassed] = React.useState(false);
 
   return (
@@ -111,12 +118,15 @@ export function WikiAiCheckPanel({ status, results }: Props) {
           {badge.icon}
         </span>
         <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium uppercase tracking-wide ${badge.classes}`}>
-          {badge.label}
+          {t("AI: {status}", {
+            status: label("aiCheckStatus", BADGE_STATUSES.includes(status) ? status : "pending"),
+          })}
         </span>
         {summary && (
           <span className="text-muted-foreground tabular-nums">
-            {summary.pass} pass · {summary.warn} warn · {summary.fail} fail
-            {summary.skipped > 0 && ` · ${summary.skipped} skipped`}
+            {summary.skipped > 0
+              ? t("{pass} pass · {warn} warn · {fail} fail · {skipped} skipped", summary)
+              : t("{pass} pass · {warn} warn · {fail} fail", summary)}
           </span>
         )}
         <span className="ml-auto material-symbols-outlined text-muted-foreground" style={{ fontSize: 16 }}>
@@ -128,24 +138,24 @@ export function WikiAiCheckPanel({ status, results }: Props) {
         <div className="px-4 pb-3 space-y-3">
           {!results ? (
             <p className="text-xs text-muted-foreground italic">
-              AI pre-review {status === "running"
-                ? "in progress"
+              {status === "running"
+                ? t("AI pre-review in progress.")
                 : status === "queued"
-                  ? "queued — worker will pick it up shortly"
-                  : "has not run yet"}.
+                  ? t("AI pre-review queued — worker will pick it up shortly.")
+                  : t("AI pre-review has not run yet.")}
             </p>
           ) : (
             <>
               {/* Flagged checks first — these need attention */}
               {flagged.length === 0 ? (
                 <p className="text-xs text-emerald-700 dark:text-emerald-300">
-                  All checks passed.
+                  {t("All checks passed.")}
                 </p>
               ) : (
                 <ul className="space-y-1.5">
                   {flagged.map((c) => {
                     const ico = checkIcon(c);
-                    const desc = describeCheck(c.id);
+                    const desc = describeCheck(c.id, t);
                     return (
                       <li key={c.id} className="flex gap-2 text-xs">
                         <span
@@ -161,14 +171,14 @@ export function WikiAiCheckPanel({ status, results }: Props) {
                               {desc.category}
                             </span>
                           </p>
-                          {c.message && <p>{c.message}</p>}
+                          {c.message && <p>{serverText(c.message)}</p>}
                           {c.matches.length > 0 && (
                             <ul className="mt-0.5 ml-2 text-muted-foreground text-[11px] list-disc list-inside">
                               {c.matches.slice(0, 5).map((m, i) => (
                                 <li key={i} className="truncate">{formatMatch(m)}</li>
                               ))}
                               {c.matches.length > 5 && (
-                                <li className="italic">+{c.matches.length - 5} more…</li>
+                                <li className="italic">{t("+{n} more…", { n: c.matches.length - 5 })}</li>
                               )}
                             </ul>
                           )}
@@ -194,14 +204,19 @@ export function WikiAiCheckPanel({ status, results }: Props) {
                     >
                       {showPassed ? "expand_less" : "expand_more"}
                     </span>
-                    {showPassed ? "Hide" : "Show"} {passed.length} pass
-                    {skipped.length > 0 && ` · ${skipped.length} skipped`}
+                    {skipped.length > 0
+                      ? showPassed
+                        ? t("Hide {pass} pass · {skipped} skipped", counts)
+                        : t("Show {pass} pass · {skipped} skipped", counts)
+                      : showPassed
+                        ? t("Hide {pass} pass", counts)
+                        : t("Show {pass} pass", counts)}
                   </button>
                   {showPassed && (
                     <ul className="mt-1.5 space-y-1 pl-1">
                       {[...passed, ...skipped].map((c) => {
                         const ico = checkIcon(c);
-                        const desc = describeCheck(c.id);
+                        const desc = describeCheck(c.id, t);
                         return (
                           <li
                             key={c.id}
@@ -220,7 +235,7 @@ export function WikiAiCheckPanel({ status, results }: Props) {
                                 {desc.category}
                               </span>
                               {c.message && (
-                                <span className="ml-1 italic">— {c.message}</span>
+                                <span className="ml-1 italic">— {serverText(c.message)}</span>
                               )}
                             </div>
                           </li>
@@ -233,7 +248,7 @@ export function WikiAiCheckPanel({ status, results }: Props) {
             </>
           )}
           <p className="text-[10px] text-muted-foreground italic pt-1">
-            AI checks are advisory — they do not block approval.
+            {t("AI checks are advisory — they do not block approval.")}
           </p>
         </div>
       )}

@@ -1,6 +1,7 @@
 "use client";
 
 import { cn } from "@/lib/utils";
+import { useI18n } from "@/lib/i18n/provider";
 
 type KnowledgeType = {
   id: string;
@@ -31,16 +32,17 @@ export function KnowledgeFilters({
   selectedDepartment,
   onSelectDepartment,
 }: Props) {
+  const { t } = useI18n();
   return (
     <div className="flex flex-col gap-4">
       {/* Knowledge Type filter */}
       <div className="bg-card rounded-xl p-5 border border-border shadow-sahara">
         <h4 className="text-sm font-semibold text-foreground mb-3">
-          Knowledge Type
+          {t("Knowledge Type")}
         </h4>
         <div className="flex flex-col gap-1">
           <FilterItem
-            label="All Types"
+            label={t("All Types")}
             active={selectedType === null}
             onClick={() => onSelectType(null)}
           />
@@ -62,11 +64,11 @@ export function KnowledgeFilters({
       {departments.length > 0 && (
         <div className="bg-card rounded-xl p-5 border border-border shadow-sahara">
           <h4 className="text-sm font-semibold text-foreground mb-3">
-            Department
+            {t("Department")}
           </h4>
           <div className="flex flex-col gap-1">
             <FilterItem
-              label="All Departments"
+              label={t("All Departments")}
               active={selectedDepartment === null}
               onClick={() => onSelectDepartment(null)}
             />

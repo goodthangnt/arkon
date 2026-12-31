@@ -17,7 +17,8 @@ export type Source = {
   source_type?: string;
   status: "ready" | "processing" | "error" | "pending" | "plan_ready" | "awaiting_approval" | string;
   progress?: number;
-  progress_message?: string;
+  progress_message?: string | null;
+  error_message?: string | null;
   page_count?: number;
   wiki_page_count?: number;
   extracted_token_count?: number;

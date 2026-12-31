@@ -3,6 +3,7 @@
 import React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
 import { WikiGraphData, WikiPageDetail } from "@/types/wiki";
 import { WikiGraph } from "@/components/wiki/wiki-graph";
 import { wikiTypeColor, wikiTypeGroupLabel, wikiTypeIcon } from "@/components/wiki/wiki-type-badge";
@@ -13,6 +14,7 @@ import { Button } from "@/components/ui/button";
 const PAGE_TYPES = ["entity", "concept", "topic", "source"];
 
 export default function WikiGraphPage() {
+  const { t, label } = useI18n();
   const router = useRouter();
   const searchParams = useSearchParams();
   const projectId = searchParams.get("projectId");
@@ -104,6 +106,9 @@ export default function WikiGraphPage() {
     return { nodes, edges };
   }, [graphData, activeTypes]);
 
+  const pageCount = filteredData?.nodes.length ?? 0;
+  const linkCount = filteredData?.edges.length ?? 0;
+
   const searchMatches = React.useMemo(() => {
     if (!searchQuery || graphData.nodes.length === 0) return [];
     const q = searchQuery.toLowerCase();
@@ -132,23 +137,23 @@ export default function WikiGraphPage() {
             <button
               onClick={() => router.push(isScoped ? `/workspaces` : "/wiki")}
               className="text-muted-foreground hover:text-foreground transition-colors p-1 rounded-md hover:bg-accent/50"
-              title={isScoped ? "Back to Workspace" : "Back to Wiki"}
+              title={isScoped ? t("Back to Workspace") : t("Back to Wiki")}
             >
               <span className="material-symbols-outlined text-base">arrow_back</span>
             </button>
             <div className="flex items-center gap-2">
               <span className="material-symbols-outlined text-base text-muted-foreground">hub</span>
               <span className="text-sm font-semibold text-foreground">
-                {isScoped ? "Workspace Graph" : "Knowledge Graph"}
+                {isScoped ? t("Workspace Graph") : t("Knowledge Graph")}
               </span>
             </div>
             {graphData.nodes.length > 0 && (
               <div className="flex items-center gap-1.5 text-xs text-muted-foreground ml-1">
                 <span className="rounded-md bg-muted px-2 py-0.5 tabular-nums font-medium">
-                  {filteredData?.nodes.length ?? 0} pages
+                  {pageCount === 1 ? t("{n} page", { n: pageCount }) : t("{n} pages", { n: pageCount })}
                 </span>
                 <span className="rounded-md bg-muted px-2 py-0.5 tabular-nums font-medium">
-                  {filteredData?.edges.length ?? 0} links
+                  {linkCount === 1 ? t("{n} link", { n: linkCount }) : t("{n} links", { n: linkCount })}
                 </span>
               </div>
             )}
@@ -160,7 +165,7 @@ export default function WikiGraphPage() {
               <span className="material-symbols-outlined text-sm text-muted-foreground">search</span>
               <input
                 type="text"
-                placeholder="Find node..."
+                placeholder={t("Find node...")}
                 value={searchQuery}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
@@ -196,7 +201,7 @@ export default function WikiGraphPage() {
                       color: active ? color : "var(--color-muted-foreground, #78706a)",
                       borderColor: active ? `${color}30` : "transparent",
                     }}
-                    title={wikiTypeGroupLabel(type)}
+                    title={t(wikiTypeGroupLabel(type))}
                   >
                     <span
                       className="w-2 h-2 rounded-full shrink-0 transition-colors"
@@ -205,7 +210,7 @@ export default function WikiGraphPage() {
                     <span className="material-symbols-outlined" style={{ fontSize: 12 }}>
                       {wikiTypeIcon(type)}
                     </span>
-                    <span className="hidden sm:inline">{wikiTypeGroupLabel(type)}</span>
+                    <span className="hidden sm:inline">{t(wikiTypeGroupLabel(type))}</span>
                   </button>
                 );
               })}
@@ -230,7 +235,7 @@ export default function WikiGraphPage() {
                   style={{ background: wikiTypeColor(n.page_type) }}
                 />
                 <span className="truncate font-medium text-foreground">{n.title}</span>
-                <span className="text-muted-foreground ml-auto capitalize text-[10px]">{n.page_type}</span>
+                <span className="text-muted-foreground ml-auto text-[10px]">{label("wikiPageType", n.page_type)}</span>
               </button>
             ))}
           </div>
@@ -244,15 +249,15 @@ export default function WikiGraphPage() {
                 <span className="material-symbols-outlined text-4xl animate-spin text-primary">
                   progress_activity
                 </span>
-                <p className="text-sm text-muted-foreground">Building graph...</p>
+                <p className="text-sm text-muted-foreground">{t("Building graph...")}</p>
               </div>
             </div>
           ) : !filteredData || filteredData.nodes.length === 0 ? (
             <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-background">
               <span className="material-symbols-outlined text-5xl text-muted-foreground/30">hub</span>
-              <p className="text-sm text-muted-foreground font-medium">No wiki pages yet</p>
+              <p className="text-sm text-muted-foreground font-medium">{t("No wiki pages yet")}</p>
               <p className="text-xs text-muted-foreground">
-                Upload and compile documents to start building the knowledge graph.
+                {t("Upload and compile documents to start building the knowledge graph.")}
               </p>
             </div>
           ) : (
@@ -274,7 +279,7 @@ export default function WikiGraphPage() {
                     />
                   </div>
                   <div className="absolute top-2 right-3 text-[10px] text-muted-foreground bg-card/80 backdrop-blur-sm rounded px-2 py-0.5">
-                    Loading {loadProgress.loaded} / {loadProgress.total} nodes...
+                    {t("Loading {loaded} / {total} nodes...", { loaded: loadProgress.loaded, total: loadProgress.total })}
                   </div>
                 </div>
               )}
@@ -288,7 +293,7 @@ export default function WikiGraphPage() {
         <SheetContent showCloseButton={false} className="w-[400px] sm:w-[540px] p-0 flex flex-col border-l border-border gap-0">
           <SheetHeader className="px-6 py-4 border-b border-border bg-card shrink-0 flex flex-row items-center justify-between space-y-0">
             <SheetTitle className="text-lg font-heading flex-1 truncate pr-4 text-left">
-              {previewLoading ? "Loading..." : previewData?.title ?? previewSlug}
+              {previewLoading ? t("Loading...") : previewData?.title ?? previewSlug}
             </SheetTitle>
             <div className="flex items-center gap-2 shrink-0">
               <Button
@@ -297,7 +302,7 @@ export default function WikiGraphPage() {
                 onClick={() => router.push(`/wiki/${previewSlug}${projectId ? `?scope_type=project&scope_id=${projectId}` : ""}`)}
                 className="h-8 text-xs font-medium"
               >
-                View Full
+                {t("View Full")}
               </Button>
               <SheetClose
                 render={
@@ -313,12 +318,12 @@ export default function WikiGraphPage() {
             {previewLoading ? (
               <div className="flex flex-col items-center justify-center py-16 gap-3 text-muted-foreground">
                 <span className="material-symbols-outlined text-3xl animate-spin text-primary">progress_activity</span>
-                <span className="text-xs font-medium">Loading page...</span>
+                <span className="text-xs font-medium">{t("Loading page...")}</span>
               </div>
             ) : previewData ? (
               <WikiContent markdown={previewData.content_md} />
             ) : (
-              <p className="text-sm text-muted-foreground py-16 text-center">Failed to load content.</p>
+              <p className="text-sm text-muted-foreground py-16 text-center">{t("Failed to load content.")}</p>
             )}
           </div>
         </SheetContent>

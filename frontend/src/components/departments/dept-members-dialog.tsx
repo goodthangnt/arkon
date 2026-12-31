@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { EmptyState } from "@/components/shared/empty-state";
+import { useI18n } from "@/lib/i18n/provider";
 
 type Employee = {
   id: string;
@@ -33,6 +34,7 @@ type Props = {
 };
 
 export function DeptMembersDialog({ open, onOpenChange, deptId, deptName }: Props) {
+  const { t } = useI18n();
   const [members, setMembers] = useState<Employee[]>([]);
   const [allEmployees, setAllEmployees] = useState<Employee[]>([]);
   const [selectedEmpId, setSelectedEmpId] = useState("");
@@ -74,7 +76,7 @@ export function DeptMembersDialog({ open, onOpenChange, deptId, deptName }: Prop
       setSelectedEmpId("");
       await loadMembers();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to add member");
+      setError(err instanceof Error ? err.message : t("Failed to add member"));
     } finally {
       setSaving(false);
     }
@@ -88,7 +90,7 @@ export function DeptMembersDialog({ open, onOpenChange, deptId, deptName }: Prop
       });
       await loadMembers();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to remove member");
+      setError(err instanceof Error ? err.message : t("Failed to remove member"));
     }
   };
 
@@ -99,7 +101,7 @@ export function DeptMembersDialog({ open, onOpenChange, deptId, deptName }: Prop
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle className="text-xl">Member Management — {deptName}</DialogTitle>
+          <DialogTitle className="text-xl">{t("Member Management — {name}", { name: deptName })}</DialogTitle>
         </DialogHeader>
 
         <div className="flex flex-col gap-5 mt-1">
@@ -119,7 +121,7 @@ export function DeptMembersDialog({ open, onOpenChange, deptId, deptName }: Prop
                     })()}
                   </span>
                 ) : (
-                  <SelectValue placeholder="Select employee to add..." />
+                  <SelectValue placeholder={t("Select employee to add...")} />
                 )}
               </SelectTrigger>
               <SelectContent>
@@ -138,7 +140,7 @@ export function DeptMembersDialog({ open, onOpenChange, deptId, deptName }: Prop
             >
               {saving
                 ? <span className="material-symbols-outlined animate-spin text-sm">progress_activity</span>
-                : "Add"}
+                : t("Add")}
             </Button>
           </div>
 
@@ -146,7 +148,7 @@ export function DeptMembersDialog({ open, onOpenChange, deptId, deptName }: Prop
           <div className="border border-border rounded-xl bg-card overflow-hidden">
             <div className="bg-muted/50 px-4 py-2 border-b border-border">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Current Members ({members.length})
+                {t("Current Members ({n})", { n: members.length })}
               </h3>
             </div>
 
@@ -156,7 +158,7 @@ export function DeptMembersDialog({ open, onOpenChange, deptId, deptName }: Prop
               </div>
             ) : members.length === 0 ? (
               <div className="p-4">
-                <EmptyState icon="group_off" title="No members" description="No employees are assigned to this department yet." />
+                <EmptyState icon="group_off" title={t("No members")} description={t("No employees are assigned to this department yet.")} />
               </div>
             ) : (
               <div className="flex flex-col divide-y divide-border max-h-60 overflow-y-auto">
@@ -171,7 +173,7 @@ export function DeptMembersDialog({ open, onOpenChange, deptId, deptName }: Prop
                       variant="ghost"
                       onClick={() => handleRemove(m.id)}
                       className="text-muted-foreground hover:text-destructive"
-                      aria-label={`Remove ${m.name} from ${deptName}`}
+                      aria-label={t("Remove {name} from {department}", { name: m.name, department: deptName })}
                     >
                       <span className="material-symbols-outlined text-sm">close</span>
                     </Button>
@@ -182,8 +184,7 @@ export function DeptMembersDialog({ open, onOpenChange, deptId, deptName }: Prop
           </div>
 
           <p className="text-xs text-muted-foreground">
-            Employees can belong to multiple departments. Removing them here only revokes
-            this department&apos;s access — their other memberships are untouched.
+            {t("Employees can belong to multiple departments. Removing them here only revokes this department's access — their other memberships are untouched.")}
           </p>
         </div>
       </DialogContent>

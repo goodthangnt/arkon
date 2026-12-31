@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { useI18n } from "@/lib/i18n/provider";
 
 /* ──────────────────────────────────────────────────────────────────────── */
 /* Small SVG charts used by the Statistics dashboard.                        */
@@ -20,10 +21,14 @@ export function LineChart({
   color?: string;
   label?: string;
 }) {
+  const { t, formatDate, formatNumber } = useI18n();
+  // Local midnight, so that the day does not shift with the timezone
+  const day = (date: string) => formatDate(`${date}T00:00:00`);
+  const tick = (n: number) => formatNumber(n, { maximumFractionDigits: 0, useGrouping: false });
   if (!data.length) {
     return (
       <div className="h-[120px] flex items-center justify-center text-xs text-muted-foreground/60">
-        No data
+        {t("No data")}
       </div>
     );
   }
@@ -50,13 +55,13 @@ export function LineChart({
       {label && <div className="text-xs text-muted-foreground mb-1">{label}</div>}
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto block">
         {/* horizontal grid */}
-        {[0.25, 0.5, 0.75].map((t) => (
+        {[0.25, 0.5, 0.75].map((fraction) => (
           <line
-            key={t}
+            key={fraction}
             x1={pad.left}
             x2={width - pad.right}
-            y1={pad.top + t * (height - pad.top - pad.bottom)}
-            y2={pad.top + t * (height - pad.top - pad.bottom)}
+            y1={pad.top + fraction * (height - pad.top - pad.bottom)}
+            y2={pad.top + fraction * (height - pad.top - pad.bottom)}
             stroke="currentColor"
             strokeOpacity={0.07}
           />
@@ -65,18 +70,18 @@ export function LineChart({
         <path d={path} fill="none" stroke={color} strokeWidth={1.5} />
         {points.map(([x, y, d], i) => (
           <circle key={i} cx={x} cy={y} r={2} fill={color}>
-            <title>{`${d.date}: ${d.value ?? 0}`}</title>
+            <title>{`${day(d.date)}: ${formatNumber(d.value ?? 0)}`}</title>
           </circle>
         ))}
         {/* y-axis ticks */}
-        <text x={4} y={pad.top + 4} fontSize={9} fill="currentColor" fillOpacity={0.45}>{max.toFixed(0)}</text>
-        <text x={4} y={height - pad.bottom + 2} fontSize={9} fill="currentColor" fillOpacity={0.45}>{min.toFixed(0)}</text>
+        <text x={4} y={pad.top + 4} fontSize={9} fill="currentColor" fillOpacity={0.45}>{tick(max)}</text>
+        <text x={4} y={height - pad.bottom + 2} fontSize={9} fill="currentColor" fillOpacity={0.45}>{tick(min)}</text>
         {/* x labels: first + last */}
         {data.length > 0 && (
           <>
-            <text x={pad.left} y={height - 4} fontSize={9} fill="currentColor" fillOpacity={0.45}>{data[0].date}</text>
+            <text x={pad.left} y={height - 4} fontSize={9} fill="currentColor" fillOpacity={0.45}>{day(data[0].date)}</text>
             <text x={width - pad.right} y={height - 4} fontSize={9} textAnchor="end" fill="currentColor" fillOpacity={0.45}>
-              {data[data.length - 1].date}
+              {day(data[data.length - 1].date)}
             </text>
           </>
         )}
@@ -89,7 +94,7 @@ export function BarList({
   items,
   valueKey = "count",
   labelKey = "name",
-  emptyText = "No data",
+  emptyText,
   color = "#2a7ec2",
   maxItems = 10,
 }: {
@@ -100,8 +105,9 @@ export function BarList({
   color?: string;
   maxItems?: number;
 }) {
+  const { t, formatNumber } = useI18n();
   if (!items?.length) {
-    return <div className="text-xs text-muted-foreground/60 px-1 py-3">{emptyText}</div>;
+    return <div className="text-xs text-muted-foreground/60 px-1 py-3">{emptyText ?? t("No data")}</div>;
   }
   const sliced = items.slice(0, maxItems);
   const max = Math.max(1, ...sliced.map((i) => Number(i[valueKey] ?? 0)));
@@ -120,7 +126,7 @@ export function BarList({
               />
               <div className="relative px-2 py-1 text-[12px] truncate text-foreground">{label}</div>
             </div>
-            <div className="text-[12px] tabular-nums text-muted-foreground min-w-[3ch] text-right">{v}</div>
+            <div className="text-[12px] tabular-nums text-muted-foreground min-w-[3ch] text-right">{formatNumber(v)}</div>
           </div>
         );
       })}

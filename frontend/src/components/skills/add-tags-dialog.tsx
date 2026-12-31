@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
 import { Button } from "@/components/ui/button";
 import { 
   Dialog, 
@@ -21,6 +22,7 @@ type AddTagsDialogProps = {
 
 export function AddTagsDialog({ onTagsAdded }: AddTagsDialogProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const { t } = useI18n();
   const [loading, setLoading] = useState(false);
   const [inputValue, setInputValue] = useState("");
 
@@ -29,7 +31,7 @@ export function AddTagsDialog({ onTagsAdded }: AddTagsDialogProps) {
 
     try {
       setLoading(true);
-      const tagNames = inputValue.split(",").map(t => t.trim()).filter(Boolean);
+      const tagNames = inputValue.split(",").map(tag => tag.trim()).filter(Boolean);
       
       await api("/api/tags/bulk", {
         method: "POST",
@@ -40,8 +42,8 @@ export function AddTagsDialog({ onTagsAdded }: AddTagsDialogProps) {
       setInputValue("");
       onTagsAdded();
     } catch (error) {
-      const msg = error instanceof ApiError ? (error.data as any)?.detail || error.message : "Unknown error";
-      alert("Failed to add tags: " + msg);
+      const reason = error instanceof ApiError ? error.message : t("Unknown error");
+      alert(t("Failed to add tags: {error}", { error: reason }));
     } finally {
       setLoading(false);
     }
@@ -60,37 +62,37 @@ export function AddTagsDialog({ onTagsAdded }: AddTagsDialogProps) {
         render={
           <Button className="h-8 bg-primary text-primary-foreground hover:bg-primary/90 shadow-sahara">
             <span className="material-symbols-outlined text-sm mr-1">add</span>
-            Add Tags
+            {t("Add Tags")}
           </Button>
         }
       />
       <DialogContent className="sm:max-w-[400px]">
         <DialogHeader>
-          <DialogTitle>Add New Tags</DialogTitle>
+          <DialogTitle>{t("Add New Tags")}</DialogTitle>
           <DialogDescription>
-            Enter tag names separated by commas (e.g. ai, bot, tool-1).
+            {t("Enter tag names separated by commas (e.g. ai, bot, tool-1).")}
           </DialogDescription>
         </DialogHeader>
 
         <div className="py-4">
-          <Label htmlFor="tag-input">Tag Names</Label>
+          <Label htmlFor="tag-input">{t("Tag Names")}</Label>
           <Input 
             id="tag-input"
-            placeholder="tag1, tag2, tag3..."
+            placeholder={t("tag1, tag2, tag3...")}
             value={inputValue}
             onChange={handleChange}
             className="mt-2"
             autoFocus
           />
           <p className="text-[10px] text-muted-foreground mt-2 italic">
-            * Allowed characters: letters, numbers, underscore, hyphen, and comma.
+            {t("* Allowed characters: letters, numbers, underscore, hyphen, and comma.")}
           </p>
         </div>
 
         <DialogFooter>
-          <Button variant="ghost" onClick={() => setIsOpen(false)}>Cancel</Button>
+          <Button variant="ghost" onClick={() => setIsOpen(false)}>{t("Cancel")}</Button>
           <Button disabled={loading || !inputValue.trim()} onClick={handleSave}>
-            {loading ? "Saving..." : "Save Tags"}
+            {loading ? t("Saving...") : t("Save Tags")}
           </Button>
         </DialogFooter>
       </DialogContent>

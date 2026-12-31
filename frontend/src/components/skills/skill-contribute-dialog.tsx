@@ -23,6 +23,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { useI18n } from "@/lib/i18n/provider";
 import { Checkbox } from "@/components/ui/checkbox";
 
 type SkillContributeDialogProps = {
@@ -36,6 +37,7 @@ type SkillContributeDialogProps = {
 
 export function SkillContributeDialog({ skillId, skillName, versions, onContributionCreated, trigger, allDepartments: externalDepartments }: SkillContributeDialogProps) {
   const { canAccess, hasPermission } = useAuth();
+  const { t, rich, label } = useI18n();
   const [isOpen, setIsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [mode, setMode] = useState<"new" | "fork">(skillId ? "fork" : "new");
@@ -45,6 +47,7 @@ export function SkillContributeDialog({ skillId, skillName, versions, onContribu
     else setMode("new");
   }, [skillId]);
 
+  // i18n-ignore: saved as the title of the contribution
   const [title, setTitle] = useState(skillName ? `Improve ${skillName}` : "");
   const [selectedVersion, setSelectedVersion] = useState<string | null>(
     versions && versions.length > 0 ? String(versions[0].version_number) : null
@@ -86,7 +89,7 @@ export function SkillContributeDialog({ skillId, skillName, versions, onContribu
       onContributionCreated(data.id);
       setIsOpen(false);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Failed to create contribution");
+      alert(err instanceof Error ? err.message : t("Failed to create contribution"));
     } finally {
       setLoading(false);
     }
@@ -135,7 +138,7 @@ export function SkillContributeDialog({ skillId, skillName, versions, onContribu
             trigger || (
               <Button variant="outline" className="gap-2 border-primary/20 hover:bg-primary/5 text-primary">
                 <span className="material-symbols-outlined text-sm">edit_square</span>
-                Contribute
+                {t("Contribute")}
               </Button>
             )
           }
@@ -145,30 +148,30 @@ export function SkillContributeDialog({ skillId, skillName, versions, onContribu
         <form onSubmit={handleContribute}>
           <DialogHeader>
             <DialogTitle className="text-xl font-heading">
-              {skillId ? `Contribute to ${skillName}` : "Create New Skill"}
+              {skillId ? t("Contribute to {name}", { name: skillName ?? "" }) : t("Create New Skill")}
             </DialogTitle>
             <DialogDescription className="font-manrope">
               {skillId
-                ? "Propose changes to improve this skill."
-                : "Propose a brand new skill to the Arkon platform."}
+                ? t("Propose changes to improve this skill.")
+                : t("Propose a brand new skill to the Arkon platform.")}
             </DialogDescription>
           </DialogHeader>
 
           <div className="grid gap-6 py-6">
             {!skillId && (
               <div className="grid gap-2">
-                <Label htmlFor="title">Title</Label>
+                <Label htmlFor="title">{t("Title")}</Label>
                 <Input
                   id="title"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. SRS-writing-skill"
+                  placeholder={t("e.g. SRS-writing-skill")}
                   required
                   className={cn(!isTitleValid && "border-destructive focus-visible:ring-destructive")}
                 />
                 {!isTitleValid && (
                   <p className="text-[11px] text-destructive font-medium animate-in fade-in slide-in-from-top-1">
-                    Title contains invalid characters. Use only letters, numbers, spaces, - and _.
+                    {t("Title contains invalid characters. Use only letters, numbers, spaces, - and _.")}
                   </p>
                 )}
               </div>
@@ -178,7 +181,7 @@ export function SkillContributeDialog({ skillId, skillName, versions, onContribu
             {!skillId && (
               <>
                 <div className="grid gap-2">
-                  <Label>Visibility</Label>
+                  <Label>{t("Visibility")}</Label>
                   <Select value={scopeType} onValueChange={(v) => {
                     if (v) setScopeType(v);
                     setDeptIds([]);
@@ -188,22 +191,20 @@ export function SkillContributeDialog({ skillId, skillName, versions, onContribu
                         <span className="material-symbols-outlined text-base text-muted-foreground">
                           {scopeType === "global" ? "public" : "corporate_fare"}
                         </span>
-                        <span className="capitalize">
-                          {scopeType === "global" ? "Global" : "Department"}
-                        </span>
+                        <span>{label("scope", scopeType)}</span>
                       </div>
                     </SelectTrigger>
                     <SelectContent className="min-w-[240px]">
                       <SelectItem value="global">
                         <div className="flex items-center gap-2">
                           <span className="material-symbols-outlined text-base text-muted-foreground">public</span>
-                          Global (All Departments)
+                          {t("Global (All Departments)")}
                         </div>
                       </SelectItem>
                       <SelectItem value="department">
                         <div className="flex items-center gap-2">
                           <span className="material-symbols-outlined text-base text-muted-foreground">corporate_fare</span>
-                          Specific Departments
+                          {t("Specific Departments")}
                         </div>
                       </SelectItem>
                     </SelectContent>
@@ -212,7 +213,7 @@ export function SkillContributeDialog({ skillId, skillName, versions, onContribu
 
                 {scopeType === "department" && (
                   <div className="grid gap-2 animate-in fade-in slide-in-from-top-1">
-                    <Label>Target Departments</Label>
+                    <Label>{t("Target Departments")}</Label>
                     <div className="bg-secondary/5 rounded-xl border border-border p-3">
                       <div className="max-h-[160px] pr-4 overflow-y-auto custom-scrollbar">
                         <div className="grid grid-cols-1 gap-2">
@@ -247,15 +248,15 @@ export function SkillContributeDialog({ skillId, skillName, versions, onContribu
 
             {mode === "fork" && skillId && versions && versions.length > 0 && (
               <div className="grid gap-2 animate-in fade-in slide-in-from-top-1">
-                <Label>Base Version</Label>
+                <Label>{t("Base Version")}</Label>
                 <Select value={selectedVersion || ""} onValueChange={setSelectedVersion}>
                   <SelectTrigger className="bg-secondary/5 h-11">
-                    <SelectValue placeholder="Select version" />
+                    <SelectValue placeholder={t("Select version")} />
                   </SelectTrigger>
                   <SelectContent>
                     {versions.map((v) => (
                       <SelectItem key={v.version_number} value={String(v.version_number)}>
-                        Version {v.version_number}
+                        {t("Version {n}", { n: v.version_number })}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -266,7 +267,7 @@ export function SkillContributeDialog({ skillId, skillName, versions, onContribu
 
           <DialogFooter>
             <Button type="submit" disabled={loading || !isTitleValid || (scopeType === "department" && deptIds.length === 0)} className="w-full sm:w-auto px-8">
-              {loading ? "Initializing..." : (skillId ? "Start Improving" : "Start Creating")}
+              {loading ? t("Initializing...") : (skillId ? t("Start Improving") : t("Start Creating"))}
             </Button>
           </DialogFooter>
         </form>
@@ -278,18 +279,19 @@ export function SkillContributeDialog({ skillId, skillName, versions, onContribu
                 <span className="material-symbols-outlined text-3xl">warning</span>
               </div>
               <div className="space-y-2">
-                <h3 className="text-xl font-serif font-bold italic">Skill Already Exists</h3>
+                <h3 className="text-xl font-serif font-bold italic">{t("Skill Already Exists")}</h3>
                 <p className="text-sm text-muted-foreground leading-relaxed">
-                  A skill named <strong className="text-foreground">"{duplicateSkill.name}"</strong> already exists.
-                  Would you like to contribute to the existing skill instead?
+                  {rich("A skill named {name} already exists. Would you like to contribute to the existing skill instead?", {
+                    name: <strong className="text-foreground">&quot;{duplicateSkill.name}&quot;</strong>,
+                  })}
                 </p>
               </div>
               <div className="flex flex-col gap-2 pt-2">
                 <Button onClick={handleConfirmDuplicate} className="w-full">
-                  Yes, contribute to existing
+                  {t("Yes, contribute to existing")}
                 </Button>
                 <Button variant="ghost" onClick={() => setShowDuplicateWarning(false)} className="w-full">
-                  No, I'll change the name
+                  {t("No, I'll change the name")}
                 </Button>
               </div>
             </div>

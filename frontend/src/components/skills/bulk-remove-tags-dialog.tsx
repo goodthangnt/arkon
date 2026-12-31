@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import { useI18n } from "@/lib/i18n/provider";
 
 type BulkRemoveTagsDialogProps = {
   skillIds: string[];
@@ -30,6 +31,7 @@ export function BulkRemoveTagsDialog({
   onOpenChange, 
   onSuccess 
 }: BulkRemoveTagsDialogProps) {
+  const { t } = useI18n();
   const [loading, setLoading] = useState(false);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState("");
@@ -54,27 +56,27 @@ export function BulkRemoveTagsDialog({
       onSuccess();
       onOpenChange(false);
     } catch (error) {
-      const msg = error instanceof ApiError ? (error.data as any)?.detail || error.message : "Unknown error";
-      alert("Failed to remove tags from skills: " + msg);
+      const reason = error instanceof ApiError ? error.message : t("Unknown error");
+      alert(t("Failed to remove tags from skills: {error}", { error: reason }));
     } finally {
       setLoading(false);
     }
   };
 
-  const toggleTag = (t: string) => {
-    if (selectedTags.includes(t)) {
-      setSelectedTags(selectedTags.filter(item => item !== t));
+  const toggleTag = (tag: string) => {
+    if (selectedTags.includes(tag)) {
+      setSelectedTags(selectedTags.filter(item => item !== tag));
     } else {
-      setSelectedTags([...selectedTags, t]);
+      setSelectedTags([...selectedTags, tag]);
       setTagInput("");
     }
   };
 
   const filteredSuggestions = useMemo(() => {
     if (!tagInput) return allTags.slice(0, 10); // Show some suggestions by default
-    return allTags.filter(t => 
-      t.toLowerCase().includes(tagInput.toLowerCase()) && 
-      !selectedTags.includes(t)
+    return allTags.filter(tag => 
+      tag.toLowerCase().includes(tagInput.toLowerCase()) && 
+      !selectedTags.includes(tag)
     ).slice(0, 10);
   }, [allTags, tagInput, selectedTags]);
 
@@ -90,15 +92,17 @@ export function BulkRemoveTagsDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <span className="material-symbols-outlined text-destructive">label_off</span>
-            Remove Tags from {skillIds.length} Skills
+            {skillIds.length === 1
+              ? t("Remove Tags from {n} Skill", { n: skillIds.length })
+              : t("Remove Tags from {n} Skills", { n: skillIds.length })}
           </DialogTitle>
           <DialogDescription>
-            Select the tags you want to remove from all selected skills.
+            {t("Select the tags you want to remove from all selected skills.")}
           </DialogDescription>
         </DialogHeader>
 
         <div className="py-4 grid gap-2 relative">
-          <Label>Selected Tags to Remove</Label>
+          <Label>{t("Selected Tags to Remove")}</Label>
           <div 
             className={cn(
               "flex flex-wrap gap-1.5 p-2 min-h-[42px] border border-border rounded-md bg-secondary/5 transition-all cursor-text",
@@ -106,16 +110,16 @@ export function BulkRemoveTagsDialog({
             )}
             onClick={() => inputRef.current?.focus()}
           >
-            {selectedTags.map(t => (
+            {selectedTags.map(tag => (
               <Badge 
-                key={t}
+                key={tag}
                 variant="secondary" 
                 className="pl-2 pr-1.5 py-0.5 h-7 text-[12px] font-medium border-destructive/30 bg-destructive/5 text-destructive rounded-full flex items-center gap-1"
               >
-                {t}
+                {tag}
                 <button 
                   type="button" 
-                  onClick={(e) => { e.stopPropagation(); toggleTag(t); }}
+                  onClick={(e) => { e.stopPropagation(); toggleTag(tag); }}
                   className="w-4 h-4 rounded-full bg-destructive/10 hover:bg-destructive hover:text-white transition-all flex items-center justify-center ml-0.5"
                 >
                   <span className="material-symbols-outlined" style={{ fontSize: '8px' }}>close</span>
@@ -126,7 +130,7 @@ export function BulkRemoveTagsDialog({
               ref={inputRef}
               type="text"
               className="flex-1 bg-transparent border-none outline-none text-sm min-w-[120px] py-0.5"
-              placeholder={selectedTags.length === 0 ? "Type to search tags..." : ""}
+              placeholder={selectedTags.length === 0 ? t("Type to search tags...") : ""}
               value={tagInput}
               onChange={(e) => setTagInput(e.target.value)}
             />
@@ -135,17 +139,17 @@ export function BulkRemoveTagsDialog({
           {/* Suggestions Dropdown */}
           {filteredSuggestions.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1 max-h-[120px] overflow-y-auto p-1 border border-border rounded-md">
-              {filteredSuggestions.map(t => (
+              {filteredSuggestions.map(tag => (
                 <Badge
-                  key={t}
+                  key={tag}
                   variant="outline"
                   className={cn(
                     "cursor-pointer hover:bg-primary/10 transition-colors",
-                    selectedTags.includes(t) && "bg-primary/20 border-primary"
+                    selectedTags.includes(tag) && "bg-primary/20 border-primary"
                   )}
-                  onClick={() => toggleTag(t)}
+                  onClick={() => toggleTag(tag)}
                 >
-                  {t}
+                  {tag}
                 </Badge>
               ))}
             </div>
@@ -153,13 +157,13 @@ export function BulkRemoveTagsDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>
           <Button 
             variant="destructive"
             disabled={loading || selectedTags.length === 0} 
             onClick={handleSave}
           >
-            {loading ? "Removing..." : "Remove Tags"}
+            {loading ? t("Removing...") : t("Remove Tags")}
           </Button>
         </DialogFooter>
       </DialogContent>

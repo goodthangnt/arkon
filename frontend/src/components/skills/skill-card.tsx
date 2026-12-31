@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
+import { useI18n } from "@/lib/i18n/provider";
 
 export type Skill = {
   id: string;
@@ -35,10 +36,7 @@ export function SkillCard({
   onClick
 }: SkillCardProps) {
   const { canAccess, hasPermission } = useAuth();
-  const dateStr = (() => {
-    const d = new Date(skill.updated_at);
-    return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
-  })();
+  const { t, label, formatDate } = useI18n();
 
   return (
     <div
@@ -69,6 +67,7 @@ export function SkillCard({
               {skill.name}
             </h3>
             <div className="flex flex-wrap items-center gap-2 mt-1">
+              {/* i18n-ignore: version number */}
               <Badge variant="secondary" className="text-[10px] px-1.5 py-0 font-bold bg-secondary/50">v{skill.current_version}</Badge>
               {skill.department_names && skill.department_names.length > 0 ? (
                 skill.department_names.map((dept, idx) => (
@@ -80,7 +79,7 @@ export function SkillCard({
               ) : (
                 <div className="flex items-center gap-1 text-[10px] text-muted-foreground font-semibold uppercase tracking-wider">
                   <span className="material-symbols-outlined text-[12px]">public</span>
-                  Global
+                  {t("Global")}
                 </div>
               )}
               <span className={cn(
@@ -88,7 +87,7 @@ export function SkillCard({
                 skill.status === "active" ? "text-green-500" :
                   skill.status === "deleting" ? "text-destructive animate-pulse" :
                     "text-yellow-500"
-              )}>{skill.status}</span>
+              )}>{label("skillStatus", skill.status)}</span>
             </div>
           </div>
         </div>
@@ -96,7 +95,7 @@ export function SkillCard({
 
       <div className="pt-3 border-t border-border mt-auto flex items-center justify-between">
         <span className="text-[10px] text-muted-foreground">
-          {dateStr}
+          {formatDate(skill.updated_at)}
         </span>
 
         <div className="flex gap-0.5 flex-nowrap" onClick={(e) => e.stopPropagation()}>
@@ -107,7 +106,7 @@ export function SkillCard({
             onClick={() => onClick?.(skill.slug)}
             disabled={skill.status === "deleting"}
           >
-            Details
+            {t("Details")}
           </Button>
           {canAccess("skill", "edit") && (
             <Button
@@ -117,7 +116,7 @@ export function SkillCard({
               onClick={() => onEdit?.(skill.slug)}
               disabled={skill.status === "deleting"}
             >
-              Edit
+              {t("Edit")}
             </Button>
           )}
           {canAccess("skill", "delete") && (
@@ -128,7 +127,7 @@ export function SkillCard({
               onClick={() => onDelete(skill.id, skill.name)}
               disabled={skill.status === "deleting"}
             >
-              Delete
+              {t("Delete")}
             </Button>
           )}
         </div>

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
+import { useI18n, type I18n } from "@/lib/i18n/provider";
 import { WikiPageSummary } from "@/types/wiki";
 import { wikiTypeIcon, wikiTypeColor, wikiTypeGroupLabel } from "./wiki-type-badge";
 
@@ -28,10 +29,10 @@ function scopeGroupKey(p: WikiPageSummary): string {
   return p.scope_id ? `${st}:${p.scope_id}` : st;
 }
 
-function scopeGroupLabel(p: WikiPageSummary): string {
+function scopeGroupLabel(p: WikiPageSummary, label: I18n["label"]): string {
   const st = p.scope_type || "global";
-  if (st === "global") return "Global";
-  return p.scope_name || (st === "department" ? "Department" : "Workspace");
+  if (st === "global") return label("scope", st);
+  return p.scope_name || label("scope", st === "department" ? st : "project");
 }
 
 function pageKey(p: WikiPageSummary): string {
@@ -77,6 +78,7 @@ export function WikiPageTree({
   onCreatePage?: (scope: { scope_type: string; scope_id: string | null }) => void;
 }) {
   const pathname = usePathname();
+  const { t, label } = useI18n();
   const [pages, setPages] = React.useState<WikiPageSummary[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [search, setSearch] = React.useState("");
@@ -194,7 +196,7 @@ export function WikiPageTree({
       if (!bucket) {
         bucket = {
           key: k,
-          label: scopeGroupLabel(p),
+          label: scopeGroupLabel(p, label),
           scope_type: p.scope_type || "global",
           scope_id: p.scope_id ?? null,
           pages: [],
@@ -218,7 +220,7 @@ export function WikiPageTree({
       if (ao !== bo) return ao - bo;
       return a.label.localeCompare(b.label);
     });
-  }, [filtered]);
+  }, [filtered, label]);
 
   const totalCount = filtered.filter(
     (p) => p.page_type !== "index" && p.page_type !== "log" && p.page_type !== "hot"
@@ -281,12 +283,7 @@ export function WikiPageTree({
       mature: "bg-[#2e8b8b]/20 border-[#2e8b8b]/50",
       evergreen: "bg-[#3a8a3f]/20 border-[#3a8a3f]/50",
     };
-    const statusText: Record<string, string> = {
-      seed: "Seed",
-      developing: "Developing",
-      mature: "Mature",
-      evergreen: "Evergreen",
-    };
+    const statusTitle = t("Status: {status}", { status: label("wikiStatus", page.status || "seed") });
 
     return (
       <div
@@ -308,7 +305,7 @@ export function WikiPageTree({
           >
             <span
               className={cn("w-1.5 h-1.5 rounded-full shrink-0 border", statusColors[page.status || "seed"])}
-              title={`Status: ${statusText[page.status || "seed"]}`}
+              title={statusTitle}
             />
             <span className="truncate">{page.title}</span>
           </button>
@@ -323,7 +320,7 @@ export function WikiPageTree({
           >
             <span
               className={cn("w-1.5 h-1.5 rounded-full shrink-0 border", statusColors[page.status || "seed"])}
-              title={`Status: ${statusText[page.status || "seed"]}`}
+              title={statusTitle}
             />
             <span className="truncate">{page.title}</span>
           </Link>
@@ -340,9 +337,9 @@ export function WikiPageTree({
               handleDelete(page);
             }}
             className="shrink-0 mr-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-destructive text-destructive-foreground hover:bg-destructive/90 animate-pulse transition-colors"
-            title={`Click again to confirm delete "${page.title}"`}
+            title={t("Click again to confirm delete \"{title}\"", { title: page.title })}
           >
-            Confirm
+            {t("Confirm")}
           </button>
         ) : (
           <button
@@ -352,7 +349,7 @@ export function WikiPageTree({
               handleDelete(page);
             }}
             className="shrink-0 mr-1 opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive transition-all"
-            title={`Delete "${page.title}"`}
+            title={t("Delete \"{title}\"", { title: page.title })}
           >
             <span className="material-symbols-outlined" style={{ fontSize: 14 }}>delete</span>
           </button>
@@ -367,7 +364,7 @@ export function WikiPageTree({
         <button
           onClick={() => setCollapsed(false)}
           className="text-muted-foreground hover:text-foreground transition-colors"
-          title="Expand page tree"
+          title={t("Expand page tree")}
         >
           <span className="material-symbols-outlined text-base">left_panel_open</span>
         </button>
@@ -382,7 +379,7 @@ export function WikiPageTree({
       {/* Header */}
       <div className="flex items-center gap-2 px-4 py-3 border-b border-border">
         <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider flex-1">
-          Pages
+          {t("Pages")}
         </span>
         <span className="text-xs text-muted-foreground tabular-nums bg-muted rounded-md px-1.5 py-0.5">
           {totalCount}
@@ -390,7 +387,7 @@ export function WikiPageTree({
         <button
           onClick={() => setCollapsed(true)}
           className="text-muted-foreground hover:text-foreground transition-colors"
-          title="Collapse"
+          title={t("Collapse")}
         >
           <span className="material-symbols-outlined text-base">left_panel_close</span>
         </button>
@@ -404,7 +401,7 @@ export function WikiPageTree({
           </span>
           <input
             type="text"
-            placeholder="Filter pages..."
+            placeholder={t("Filter pages...")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="flex-1 text-xs bg-transparent outline-none text-foreground placeholder:text-muted-foreground"
@@ -434,7 +431,7 @@ export function WikiPageTree({
           </div>
         ) : groupByScope ? (
           scopeGrouped.length === 0 ? (
-            <p className="text-xs text-muted-foreground px-4 py-3">No pages found.</p>
+            <p className="text-xs text-muted-foreground px-4 py-3">{t("No pages found.")}</p>
           ) : (
             scopeGrouped.map((bucket) => {
               const scopeExpanded = expandedScopes.has(bucket.key);
@@ -456,7 +453,7 @@ export function WikiPageTree({
                     <button
                       onClick={() => toggleScope(bucket.key)}
                       className="shrink-0 p-1 text-muted-foreground hover:text-foreground transition-colors"
-                      title={scopeExpanded ? "Collapse" : "Expand"}
+                      title={scopeExpanded ? t("Collapse") : t("Expand")}
                     >
                       <span className="material-symbols-outlined text-xs">
                         {scopeExpanded ? "expand_more" : "chevron_right"}
@@ -465,7 +462,7 @@ export function WikiPageTree({
                     <Link
                       href={scopeHref}
                       className="flex-1 flex items-center gap-2 py-1.5 min-w-0 text-left"
-                      title={`Open ${bucket.label} wiki`}
+                      title={t("Open {name} wiki", { name: bucket.label })}
                     >
                       <span
                         className="material-symbols-outlined text-xs text-muted-foreground"
@@ -506,10 +503,10 @@ export function WikiPageTree({
                           className="shrink-0 mr-1 w-5 h-5 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
                           title={
                             mode === "direct"
-                              ? `New page in ${bucket.label}`
-                              : `Propose new page in ${bucket.label}`
+                              ? t("New page in {name}", { name: bucket.label })
+                              : t("Propose new page in {name}", { name: bucket.label })
                           }
-                          aria-label={`Create page in ${bucket.label}`}
+                          aria-label={t("Create page in {name}", { name: bucket.label })}
                         >
                           <span className="material-symbols-outlined" style={{ fontSize: 14 }}>
                             add
@@ -521,7 +518,7 @@ export function WikiPageTree({
                   {scopeExpanded && (
                     <div className="ml-5 mt-1 space-y-0.5 border-l border-border/30 pl-2">
                       {bucket.pages.length === 0 ? (
-                        <p className="text-[10px] text-muted-foreground px-3 py-1 italic">Empty</p>
+                        <p className="text-[10px] text-muted-foreground px-3 py-1 italic">{t("Empty")}</p>
                       ) : (
                         bucket.pages.map((page) => renderPageItem(page))
                       )}
@@ -532,7 +529,7 @@ export function WikiPageTree({
             })
           )
         ) : grouped.length === 0 ? (
-          <p className="text-xs text-muted-foreground px-4 py-3">No pages found.</p>
+          <p className="text-xs text-muted-foreground px-4 py-3">{t("No pages found.")}</p>
         ) : (
           <div className="space-y-0.5">
             {grouped.map((page) => renderPageItem(page))}
@@ -554,7 +551,7 @@ export function WikiPageTree({
             </span>
           </button>
           <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider flex-1">
-            Sources
+            {t("Sources")}
           </span>
           <span className="text-xs text-muted-foreground tabular-nums bg-muted rounded-md px-1.5 py-0.5">
             {sources.length}
@@ -571,7 +568,7 @@ export function WikiPageTree({
                 ))}
               </div>
             ) : sources.length === 0 ? (
-              <p className="text-[10px] text-muted-foreground px-4 py-2 italic">No sources uploaded.</p>
+              <p className="text-[10px] text-muted-foreground px-4 py-2 italic">{t("No sources uploaded.")}</p>
             ) : (
               <div className="space-y-0.5">
                 {sources.map((src) => (
@@ -589,7 +586,7 @@ export function WikiPageTree({
                     <span className="material-symbols-outlined shrink-0" style={{ fontSize: 14 }}>
                       {src.source_type === "url" ? "link" : "description"}
                     </span>
-                    <span className="truncate">{src.title || src.file_name || "Untitled"}</span>
+                    <span className="truncate">{src.title || src.file_name || t("Untitled")}</span>
                   </Link>
                 ))}
               </div>

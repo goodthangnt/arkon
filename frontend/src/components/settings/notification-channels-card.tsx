@@ -2,6 +2,7 @@
 
 import React from "react";
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -25,6 +26,7 @@ const WEBHOOK_KEYS = [
 ] as const;
 
 export function NotificationChannelsCard() {
+  const { t, rich, formatTime } = useI18n();
   const [settings, setSettings] = React.useState<Settings>({});
   const [loading, setLoading] = React.useState(true);
   const [busy, setBusy] = React.useState(false);
@@ -62,7 +64,7 @@ export function NotificationChannelsCard() {
       });
       setSavedAt(Date.now());
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Save failed");
+      setError(err instanceof Error ? err.message : t("Save failed"));
     } finally {
       setBusy(false);
     }
@@ -78,9 +80,9 @@ export function NotificationChannelsCard() {
           campaign
         </span>
         <div>
-          <h2 className="font-semibold">Notification channels</h2>
+          <h2 className="font-semibold">{t("Notification channels")}</h2>
           <p className="text-sm text-muted-foreground">
-            Fan out in-app notifications to email and outbound webhooks. Disabled by default.
+            {t("Fan out in-app notifications to email and outbound webhooks. Disabled by default.")}
           </p>
         </div>
       </div>
@@ -90,7 +92,7 @@ export function NotificationChannelsCard() {
       {/* SMTP */}
       <fieldset className="rounded-lg border border-border p-4 flex flex-col gap-3">
         <div className="flex items-center justify-between">
-          <legend className="text-sm font-medium px-1">Email (SMTP)</legend>
+          <legend className="text-sm font-medium px-1">{t("Email (SMTP)")}</legend>
           <label className="flex items-center gap-2 text-sm cursor-pointer">
             <input
               type="checkbox"
@@ -98,22 +100,23 @@ export function NotificationChannelsCard() {
               onChange={(e) => update("smtp_enabled", e.target.checked ? "true" : "false")}
               disabled={loading}
             />
-            Enabled
+            {t("Enabled")}
           </label>
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div className="grid gap-1">
-            <Label htmlFor="smtp-host">Host</Label>
+            <Label htmlFor="smtp-host">{t("Host")}</Label>
             <Input
               id="smtp-host"
               value={settings.smtp_host || ""}
               onChange={(e) => update("smtp_host", e.target.value)}
+              // i18n-ignore: example
               placeholder="smtp.gmail.com"
               disabled={!smtpEnabled || loading}
             />
           </div>
           <div className="grid gap-1">
-            <Label htmlFor="smtp-port">Port</Label>
+            <Label htmlFor="smtp-port">{t("Port")}</Label>
             <Input
               id="smtp-port"
               value={settings.smtp_port || ""}
@@ -123,7 +126,7 @@ export function NotificationChannelsCard() {
             />
           </div>
           <div className="grid gap-1">
-            <Label htmlFor="smtp-user">Username</Label>
+            <Label htmlFor="smtp-user">{t("Username")}</Label>
             <Input
               id="smtp-user"
               value={settings.smtp_username || ""}
@@ -132,22 +135,23 @@ export function NotificationChannelsCard() {
             />
           </div>
           <div className="grid gap-1">
-            <Label htmlFor="smtp-pass">Password</Label>
+            <Label htmlFor="smtp-pass">{t("Password")}</Label>
             <Input
               id="smtp-pass"
               type="password"
               value={settings.smtp_password || ""}
               onChange={(e) => update("smtp_password", e.target.value)}
-              placeholder={settings.smtp_password === "" ? "(unchanged)" : ""}
+              placeholder={settings.smtp_password === "" ? t("(unchanged)") : ""}
               disabled={!smtpEnabled || loading}
             />
           </div>
           <div className="grid gap-1 col-span-2">
-            <Label htmlFor="smtp-from">From address</Label>
+            <Label htmlFor="smtp-from">{t("From address")}</Label>
             <Input
               id="smtp-from"
               value={settings.smtp_from || ""}
               onChange={(e) => update("smtp_from", e.target.value)}
+              // i18n-ignore: example
               placeholder='Arkon <noreply@your-org.example>'
               disabled={!smtpEnabled || loading}
             />
@@ -160,11 +164,11 @@ export function NotificationChannelsCard() {
             onChange={(e) => update("smtp_use_tls", e.target.checked ? "true" : "false")}
             disabled={!smtpEnabled || loading}
           />
-          Use STARTTLS
+          {t("Use STARTTLS")}
         </label>
         <div className="flex justify-end">
           <Button size="sm" onClick={() => save(SMTP_KEYS)} disabled={busy || loading}>
-            Save SMTP settings
+            {t("Save SMTP settings")}
           </Button>
         </div>
       </fieldset>
@@ -172,7 +176,7 @@ export function NotificationChannelsCard() {
       {/* Webhook */}
       <fieldset className="rounded-lg border border-border p-4 flex flex-col gap-3">
         <div className="flex items-center justify-between">
-          <legend className="text-sm font-medium px-1">Outbound webhook</legend>
+          <legend className="text-sm font-medium px-1">{t("Outbound webhook")}</legend>
           <label className="flex items-center gap-2 text-sm cursor-pointer">
             <input
               type="checkbox"
@@ -180,25 +184,28 @@ export function NotificationChannelsCard() {
               onChange={(e) => update("webhook_enabled", e.target.checked ? "true" : "false")}
               disabled={loading}
             />
-            Enabled
+            {t("Enabled")}
           </label>
         </div>
         <p className="text-xs text-muted-foreground">
-          Every notification event is POSTed as JSON to this URL. If you set a secret, Arkon
-          signs each payload with HMAC-SHA256 in the <code>X-Arkon-Signature</code> header.
+          {rich(
+            "Every notification event is POSTed as JSON to this URL. If you set a secret, Arkon signs each payload with HMAC-SHA256 in the {header} header.",
+            { header: <code>X-Arkon-Signature</code> },
+          )}
         </p>
         <div className="grid gap-1">
-          <Label htmlFor="wh-url">Endpoint URL</Label>
+          <Label htmlFor="wh-url">{t("Endpoint URL")}</Label>
           <Input
             id="wh-url"
             value={settings.webhook_url || ""}
             onChange={(e) => update("webhook_url", e.target.value)}
+            // i18n-ignore: example
             placeholder="https://relay.example.com/arkon"
             disabled={!webhookEnabled || loading}
           />
         </div>
         <div className="grid gap-1">
-          <Label htmlFor="wh-secret">HMAC secret (optional)</Label>
+          <Label htmlFor="wh-secret">{t("HMAC secret (optional)")}</Label>
           <Input
             id="wh-secret"
             type="password"
@@ -209,14 +216,14 @@ export function NotificationChannelsCard() {
         </div>
         <div className="flex justify-end">
           <Button size="sm" onClick={() => save(WEBHOOK_KEYS)} disabled={busy || loading}>
-            Save webhook settings
+            {t("Save webhook settings")}
           </Button>
         </div>
       </fieldset>
 
       {savedAt && (
         <p className="text-xs text-muted-foreground">
-          Saved at {new Date(savedAt).toLocaleTimeString()}.
+          {t("Saved at {time}.", { time: formatTime(savedAt) })}
         </p>
       )}
     </div>

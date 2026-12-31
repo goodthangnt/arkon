@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { BarList, LineChart } from "@/components/stats/charts";
 import { WikiStatusBadge } from "@/components/wiki/wiki-status-badge";
 import WikiIndexPage from "./wiki/page";
+import { msg, type Message } from "@/lib/i18n/dictionary";
+import { useI18n, type I18n } from "@/lib/i18n/provider";
 
 /* ──────────────────────────────────────────────────────────────────────── */
 /* Types                                                                    */
@@ -78,20 +80,50 @@ function isoDaysAgo(n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-function fmtNumber(n: number | null | undefined): string {
-  if (n === null || n === undefined) return "—";
-  if (!Number.isFinite(n)) return "—";
-  if (Math.abs(n) >= 1000) return n.toLocaleString();
-  if (Number.isInteger(n)) return String(n);
-  return n.toFixed(1);
+function fmtNumber({ formatNumber }: I18n, n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(n)) return "—";
+  if (Math.abs(n) >= 1000 || Number.isInteger(n)) return formatNumber(n);
+  return formatNumber(n, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 }
 
-function fmtDuration(seconds: number | null | undefined): string {
+function fmtDuration({ t, formatNumber }: I18n, seconds: number | null | undefined): string {
   if (!seconds || !Number.isFinite(seconds)) return "—";
-  if (seconds < 60) return `${seconds.toFixed(0)}s`;
-  if (seconds < 3600) return `${(seconds / 60).toFixed(1)}m`;
-  if (seconds < 86400) return `${(seconds / 3600).toFixed(1)}h`;
-  return `${(seconds / 86400).toFixed(1)}d`;
+  const oneDigit = (n: number) => formatNumber(n, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  if (seconds < 60) return t("{n}s", { n: formatNumber(seconds, { maximumFractionDigits: 0 }) });
+  if (seconds < 3600) return t("{n}m", { n: oneDigit(seconds / 60) });
+  if (seconds < 86400) return t("{n}h", { n: oneDigit(seconds / 3600) });
+  return t("{n}d", { n: oneDigit(seconds / 86400) });
+}
+
+/** Local midnight, so that the day does not shift with the timezone. */
+const dayStart = (date: string) => `${date}T00:00:00`;
+
+const TABS: { key: TabKey; label: Message }[] = [
+  { key: "overview", label: msg("Overview") },
+  { key: "content", label: msg("Content") },
+  { key: "contribution", label: msg("Contribution") },
+  { key: "usage", label: msg("Usage") },
+  { key: "gaps", label: msg("Gaps") },
+  { key: "diagnostics", label: msg("Linter") },
+];
+
+/** The labels call these three "Page"; the chart has to tell them apart. */
+const PAGE_TYPES: Record<string, Message> = {
+  entity: msg("Entity"),
+  concept: msg("Concept"),
+  topic: msg("Topic"),
+  unknown: msg("Unknown"),
+};
+
+const DRAFT_SOURCES: Record<string, Message> = {
+  web_ui: msg("Web portal"),
+  mcp_claude_desktop: msg("Claude Desktop (MCP)"),
+  unknown: msg("Unknown"),
+};
+
+/** The server writes "(unknown)" for people whose account no longer exists. */
+function namedPeople({ t }: I18n, items: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  return items.map((item) => (item.name === "(unknown)" ? { ...item, name: t("(unknown)") } : item));
 }
 
 /* ──────────────────────────────────────────────────────────────────────── */
@@ -134,6 +166,7 @@ function KpiCard({
 /* ──────────────────────────────────────────────────────────────────────── */
 
 export default function DashboardPage() {
+  const { t, formatDate } = useI18n();
   const { user } = useAuth();
   const router = useRouter();
 
@@ -172,11 +205,11 @@ export default function DashboardPage() {
       setGaps(gp);
       setLint(ln);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load statistics");
+      setError(e instanceof Error ? e.message : t("Failed to load statistics"));
     } finally {
       setLoading(false);
     }
-  }, [range]);
+  }, [range, t]);
 
   useEffect(() => {
     if (user && user.role === "admin") {
@@ -190,7 +223,7 @@ export default function DashboardPage() {
       await api(`/api/admin/stats/rollup?target=${toDate}`, { method: "POST" });
       await loadAll();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Backfill failed");
+      setError(e instanceof Error ? e.message : t("Backfill failed"));
     } finally {
       setBackfilling(false);
     }
@@ -201,7 +234,7 @@ export default function DashboardPage() {
     const token = typeof window !== "undefined" ? localStorage.getItem("arkon_token") : null;
     if (!token) return;
     fetch(`${base}/api/admin/stats/export/${section}.csv?${range}`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token}` }, // i18n-ignore: HTTP header
     })
       .then((r) => r.blob())
       .then((blob) => {
@@ -225,21 +258,21 @@ export default function DashboardPage() {
   return (
     <>
       <PageHeader
-        title="Statistics & Diagnostics"
-        description="Measure knowledge health, contribution velocity, knowledge gaps, and monitor active MCP queries."
+        title={t("Statistics & Diagnostics")}
+        description={t("Measure knowledge health, contribution velocity, knowledge gaps, and monitor active MCP queries.")}
         action={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => loadAll()} disabled={loading}>
               <span className={`material-symbols-outlined text-base mr-2 ${loading ? "animate-spin" : ""}`}>
                 refresh
               </span>
-              Refresh
+              {t("Refresh")}
             </Button>
             <Button variant="outline" onClick={triggerBackfill} disabled={backfilling}>
               <span className={`material-symbols-outlined text-base mr-2 ${backfilling ? "animate-spin" : ""}`}>
                 calculate
               </span>
-              {backfilling ? "Computing…" : `Rollup ${toDate}`}
+              {backfilling ? t("Computing…") : t("Rollup {date}", { date: formatDate(dayStart(toDate)) })}
             </Button>
           </div>
         }
@@ -248,7 +281,7 @@ export default function DashboardPage() {
       {/* Filter bar */}
       <div className="mt-4 flex flex-wrap items-end gap-3 rounded-xl border bg-card p-3">
         <div>
-          <label className="block text-[11px] uppercase tracking-wide text-muted-foreground mb-1">From</label>
+          <label className="block text-[11px] uppercase tracking-wide text-muted-foreground mb-1">{t("From")}</label>
           <input
             type="date"
             value={fromDate}
@@ -257,7 +290,7 @@ export default function DashboardPage() {
           />
         </div>
         <div>
-          <label className="block text-[11px] uppercase tracking-wide text-muted-foreground mb-1">To</label>
+          <label className="block text-[11px] uppercase tracking-wide text-muted-foreground mb-1">{t("To")}</label>
           <input
             type="date"
             value={toDate}
@@ -265,16 +298,16 @@ export default function DashboardPage() {
             className="h-9 rounded-md border bg-background px-2 text-sm"
           />
         </div>
-        <div className="flex gap-1 ml-auto">
-          {(["overview", "content", "contribution", "usage", "gaps", "diagnostics"] as TabKey[]).map((t) => (
+        <div className="flex flex-wrap gap-1 ml-auto">
+          {TABS.map(({ key, label }) => (
             <button
-              key={t}
-              onClick={() => setTab(t)}
+              key={key}
+              onClick={() => setTab(key)}
               className={`px-3 h-9 text-sm rounded-md border transition-colors ${
-                tab === t ? "bg-foreground text-background border-foreground" : "bg-background hover:bg-black/[0.03]"
+                tab === key ? "bg-foreground text-background border-foreground" : "bg-background hover:bg-black/[0.03]"
               }`}
             >
-              {t === "diagnostics" ? "Linter" : t[0].toUpperCase() + t.slice(1)}
+              {t(label)}
             </button>
           ))}
         </div>
@@ -299,7 +332,8 @@ export default function DashboardPage() {
   );
 }
 
-function LoadingTransition({ message = "Loading data and resolving workspace scope..." }: { message?: string }) {
+function LoadingTransition() {
+  const { t } = useI18n();
   return (
     <div className="flex min-h-[60vh] flex-col items-center justify-center p-6 text-center">
       <div className="relative flex flex-col items-center gap-6 rounded-2xl border border-white/[0.08] bg-black/20 p-12 backdrop-blur-xl shadow-2xl transition-all duration-300">
@@ -310,10 +344,10 @@ function LoadingTransition({ message = "Loading data and resolving workspace sco
         </div>
         <div className="space-y-2 z-10">
           <h2 className="text-lg font-semibold tracking-wide text-foreground animate-pulse">
-            Resolving Workspace Scope
+            {t("Resolving Workspace Scope")}
           </h2>
           <p className="text-xs text-muted-foreground max-w-[280px]">
-            {message}
+            {t("Loading data and resolving workspace scope...")}
           </p>
         </div>
       </div>
@@ -326,30 +360,32 @@ function LoadingTransition({ message = "Loading data and resolving workspace sco
 /* ──────────────────────────────────────────────────────────────────────── */
 
 function OverviewTab({ data }: { data: OverviewResponse | null }) {
+  const i18n = useI18n();
+  const { t, formatDate } = i18n;
   if (!data) return <SkeletonGrid />;
   const k = data.kpis;
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <KpiCard label="Total wiki pages" value={fmtNumber(k["wiki.pages.total"])} icon="auto_stories" />
+        <KpiCard label={t("Total wiki pages")} value={fmtNumber(i18n, k["wiki.pages.total"])} icon="auto_stories" />
         <KpiCard
-          label="Stale pages (30d)"
-          value={fmtNumber(k["wiki.pages.stale_30d"])}
+          label={t("Stale pages (30d)")}
+          value={fmtNumber(i18n, k["wiki.pages.stale_30d"])}
           icon="hourglass_empty"
           tone={k["wiki.pages.stale_30d"] && k["wiki.pages.stale_30d"]! > 0 ? "warn" : "default"}
         />
-        <KpiCard label="Orphan pages" value={fmtNumber(k["wiki.pages.orphan"])} icon="link_off" tone={k["wiki.pages.orphan"] && k["wiki.pages.orphan"]! > 0 ? "warn" : "default"} />
-        <KpiCard label="Pages updated today" value={fmtNumber(k["wiki.pages.updated"])} icon="edit_note" />
-        <KpiCard label="Drafts pending" value={fmtNumber(k["draft.pending"])} icon="rate_review" />
-        <KpiCard label="Avg time-to-review" value={fmtDuration(k["draft.time_to_review_avg_seconds"])} icon="schedule" />
-        <KpiCard label="Plans awaiting review" value={fmtNumber(k["compile_plan.pending_review"])} icon="task_alt" />
-        <KpiCard label="Denied access (today)" value={fmtNumber(k["audit.denied"])} icon="block" tone={k["audit.denied"] && k["audit.denied"]! > 0 ? "warn" : "default"} />
-        <KpiCard label="MCP active users (today)" value={fmtNumber(k["mcp.active_users"])} icon="person" />
-        <KpiCard label="MCP WAU" value={fmtNumber(k["mcp.weekly_active_users"])} icon="group" />
-        <KpiCard label="MCP queries (today)" value={fmtNumber(k["mcp.queries.total"])} icon="search" />
+        <KpiCard label={t("Orphan pages")} value={fmtNumber(i18n, k["wiki.pages.orphan"])} icon="link_off" tone={k["wiki.pages.orphan"] && k["wiki.pages.orphan"]! > 0 ? "warn" : "default"} />
+        <KpiCard label={t("Pages updated today")} value={fmtNumber(i18n, k["wiki.pages.updated"])} icon="edit_note" />
+        <KpiCard label={t("Drafts pending")} value={fmtNumber(i18n, k["draft.pending"])} icon="rate_review" />
+        <KpiCard label={t("Avg time-to-review")} value={fmtDuration(i18n, k["draft.time_to_review_avg_seconds"])} icon="schedule" />
+        <KpiCard label={t("Plans awaiting review")} value={fmtNumber(i18n, k["compile_plan.pending_review"])} icon="task_alt" />
+        <KpiCard label={t("Denied access (today)")} value={fmtNumber(i18n, k["audit.denied"])} icon="block" tone={k["audit.denied"] && k["audit.denied"]! > 0 ? "warn" : "default"} />
+        <KpiCard label={t("MCP active users (today)")} value={fmtNumber(i18n, k["mcp.active_users"])} icon="person" />
+        <KpiCard label={t("MCP WAU")} value={fmtNumber(i18n, k["mcp.weekly_active_users"])} icon="group" />
+        <KpiCard label={t("MCP queries (today)")} value={fmtNumber(i18n, k["mcp.queries.total"])} icon="search" />
         <KpiCard
-          label="Zero-result queries (today)"
-          value={fmtNumber(k["mcp.queries.zero_result"])}
+          label={t("Zero-result queries (today)")}
+          value={fmtNumber(i18n, k["mcp.queries.zero_result"])}
           icon="search_off"
           tone={k["mcp.queries.zero_result"] && k["mcp.queries.zero_result"]! > 0 ? "warn" : "default"}
         />
@@ -357,32 +393,39 @@ function OverviewTab({ data }: { data: OverviewResponse | null }) {
 
       <div className="grid md:grid-cols-2 gap-4">
         <div className="rounded-xl border bg-card p-4">
-          <div className="text-sm font-medium mb-2">Top knowledge gap</div>
+          <div className="text-sm font-medium mb-2">{t("Top knowledge gap")}</div>
           {data.top_gap_topic ? (
             <>
               <div className="text-lg">{data.top_gap_topic.normalized || "—"}</div>
               <div className="text-xs text-muted-foreground mt-1">
-                Asked {data.top_gap_topic.count} times. Sample: “{data.top_gap_topic.samples?.[0] || ""}”
+                {t(data.top_gap_topic.count === 1 ? "Asked {n} time. Sample: “{sample}”" : "Asked {n} times. Sample: “{sample}”", {
+                  n: data.top_gap_topic.count ?? 0,
+                  sample: data.top_gap_topic.samples?.[0] || "",
+                })}
               </div>
             </>
           ) : (
-            <div className="text-sm text-muted-foreground">No zero-result queries — KB is covering everything.</div>
+            <div className="text-sm text-muted-foreground">{t("No zero-result queries — KB is covering everything.")}</div>
           )}
         </div>
         <div className="rounded-xl border bg-card p-4">
-          <div className="text-sm font-medium mb-2">Top contributor (last 30d)</div>
+          <div className="text-sm font-medium mb-2">{t("Top contributor (last 30d)")}</div>
           {data.top_contributor ? (
             <>
-              <div className="text-lg">{data.top_contributor.name || "—"}</div>
-              <div className="text-xs text-muted-foreground mt-1">{data.top_contributor.count} drafts submitted</div>
+              <div className="text-lg">{data.top_contributor.name === "(unknown)" ? t("(unknown)") : data.top_contributor.name || "—"}</div>
+              <div className="text-xs text-muted-foreground mt-1">
+                {data.top_contributor.count === 1
+                  ? t("{n} draft submitted", { n: 1 })
+                  : t("{n} drafts submitted", { n: data.top_contributor.count ?? 0 })}
+              </div>
             </>
           ) : (
-            <div className="text-sm text-muted-foreground">No drafts in the window.</div>
+            <div className="text-sm text-muted-foreground">{t("No drafts in the window.")}</div>
           )}
         </div>
       </div>
 
-      <div className="text-[11px] text-muted-foreground">As of {data.as_of}</div>
+      <div className="text-[11px] text-muted-foreground">{t("As of {date}", { date: formatDate(dayStart(data.as_of)) })}</div>
     </div>
   );
 }
@@ -405,30 +448,38 @@ function seriesPoints(data: SectionResponse | null, key: string): { date: string
 }
 
 function ExportButton({ onClick }: { onClick: () => void }) {
+  const { t } = useI18n();
   return (
     <button onClick={onClick} className="text-xs text-muted-foreground hover:text-foreground underline-offset-2 hover:underline">
-      Export CSV
+      {t("Export CSV")}
     </button>
   );
 }
 
 function ContentTab({ data, onExport }: { data: SectionResponse | null; onExport: () => void }) {
+  const { t, label } = useI18n();
   if (!data) return <SkeletonGrid />;
   const byType = data.latest_lists["wiki.pages.by_type"] || [];
   const topPages = data.latest_lists["wiki.top_pages"] || [];
   return (
     <div className="space-y-4">
       <div className="grid md:grid-cols-2 gap-4">
-        <Card title="Pages updated per day"><LineChart data={seriesPoints(data, "wiki.pages.updated")} /></Card>
-        <Card title="Revisions per day"><LineChart data={seriesPoints(data, "wiki.revisions.daily")} color="#c2652a" /></Card>
-        <Card title="Stale pages (>30d, snapshot)"><LineChart data={seriesPoints(data, "wiki.pages.stale_30d")} color="#a04848" /></Card>
-        <Card title="Orphan pages (snapshot)"><LineChart data={seriesPoints(data, "wiki.pages.orphan")} color="#8a6dba" /></Card>
+        <Card title={t("Pages updated per day")}><LineChart data={seriesPoints(data, "wiki.pages.updated")} /></Card>
+        <Card title={t("Revisions per day")}><LineChart data={seriesPoints(data, "wiki.revisions.daily")} color="#c2652a" /></Card>
+        <Card title={t("Stale pages (>30d, snapshot)")}><LineChart data={seriesPoints(data, "wiki.pages.stale_30d")} color="#a04848" /></Card>
+        <Card title={t("Orphan pages (snapshot)")}><LineChart data={seriesPoints(data, "wiki.pages.orphan")} color="#8a6dba" /></Card>
       </div>
       <div className="grid md:grid-cols-2 gap-4">
-        <Card title="Pages by type">
-          <BarList items={byType.map((b) => ({ name: (b.dimensions as { page_type?: string } | null)?.page_type || b.page_type || "—", count: Number(b.count ?? 0) }))} />
+        <Card title={t("Pages by type")}>
+          <BarList items={byType.map((b) => {
+            const type = String((b.dimensions as { page_type?: string } | null)?.page_type || b.page_type || "—");
+            return {
+              name: Object.hasOwn(PAGE_TYPES, type) ? t(PAGE_TYPES[type]) : label("wikiPageType", type),
+              count: Number(b.count ?? 0),
+            };
+          })} />
         </Card>
-        <Card title="Top edited pages" action={<ExportButton onClick={onExport} />}>
+        <Card title={t("Top edited pages")} action={<ExportButton onClick={onExport} />}>
           <BarList items={topPages.map((p) => ({ name: p.title || p.slug, count: Number(p.revisions ?? 0) }))} />
         </Card>
       </div>
@@ -437,6 +488,8 @@ function ContentTab({ data, onExport }: { data: SectionResponse | null; onExport
 }
 
 function ContributionTab({ data, onExport }: { data: SectionResponse | null; onExport: () => void }) {
+  const i18n = useI18n();
+  const { t, label } = i18n;
   if (!data) return <SkeletonGrid />;
   const topAuthors = data.latest_lists["draft.top_contributors"] || [];
   const topReviewers = data.latest_lists["draft.top_reviewers"] || [];
@@ -444,29 +497,32 @@ function ContributionTab({ data, onExport }: { data: SectionResponse | null; onE
   return (
     <div className="space-y-4">
       <div className="grid md:grid-cols-2 gap-4">
-        <Card title="Drafts created per day"><LineChart data={seriesPoints(data, "draft.created")} /></Card>
-        <Card title="Drafts approved / rejected">
-          <LineChart data={seriesPoints(data, "draft.approved")} color="#3d8a4e" label="Approved" />
-          <LineChart data={seriesPoints(data, "draft.rejected")} color="#a04848" label="Rejected" />
+        <Card title={t("Drafts created per day")}><LineChart data={seriesPoints(data, "draft.created")} /></Card>
+        <Card title={t("Drafts approved / rejected")}>
+          <LineChart data={seriesPoints(data, "draft.approved")} color="#3d8a4e" label={label("draftStatus", "approved")} />
+          <LineChart data={seriesPoints(data, "draft.rejected")} color="#a04848" label={label("draftStatus", "rejected")} />
         </Card>
-        <Card title="Pending drafts (snapshot)"><LineChart data={seriesPoints(data, "draft.pending")} color="#c2652a" /></Card>
-        <Card title="Avg time-to-review (seconds)">
+        <Card title={t("Pending drafts (snapshot)")}><LineChart data={seriesPoints(data, "draft.pending")} color="#c2652a" /></Card>
+        <Card title={t("Avg time-to-review (seconds)")}>
           <LineChart data={seriesPoints(data, "draft.time_to_review_avg_seconds")} />
         </Card>
       </div>
       <div className="grid md:grid-cols-3 gap-4">
-        <Card title="Top contributors" action={<ExportButton onClick={onExport} />}>
-          <BarList items={topAuthors as Array<Record<string, unknown>>} labelKey="name" valueKey="count" />
+        <Card title={t("Top contributors")} action={<ExportButton onClick={onExport} />}>
+          <BarList items={namedPeople(i18n, topAuthors)} labelKey="name" valueKey="count" />
         </Card>
-        <Card title="Top reviewers">
-          <BarList items={topReviewers as Array<Record<string, unknown>>} labelKey="name" valueKey="count" />
+        <Card title={t("Top reviewers")}>
+          <BarList items={namedPeople(i18n, topReviewers)} labelKey="name" valueKey="count" />
         </Card>
-        <Card title="By source">
+        <Card title={t("By source")}>
           <BarList
-            items={bySource.map((b) => ({
-              name: (b.dimensions as { source?: string } | null)?.source || "—",
-              count: Number(b.count ?? 0),
-            }))}
+            items={bySource.map((b) => {
+              const source = (b.dimensions as { source?: string } | null)?.source || "—";
+              return {
+                name: Object.hasOwn(DRAFT_SOURCES, source) ? t(DRAFT_SOURCES[source]) : source,
+                count: Number(b.count ?? 0),
+              };
+            })}
           />
         </Card>
       </div>
@@ -475,23 +531,25 @@ function ContributionTab({ data, onExport }: { data: SectionResponse | null; onE
 }
 
 function UsageTab({ data, onExport }: { data: SectionResponse | null; onExport: () => void }) {
+  const i18n = useI18n();
+  const { t } = i18n;
   if (!data) return <SkeletonGrid />;
   const byTool = data.latest_lists["mcp.queries.by_tool"] || [];
   const topEmp = data.latest_lists["mcp.top_employees"] || [];
   return (
     <div className="space-y-4">
       <div className="grid md:grid-cols-2 gap-4">
-        <Card title="MCP queries per day"><LineChart data={seriesPoints(data, "mcp.queries.total")} /></Card>
-        <Card title="Zero-result queries"><LineChart data={seriesPoints(data, "mcp.queries.zero_result")} color="#a04848" /></Card>
-        <Card title="Daily active users"><LineChart data={seriesPoints(data, "mcp.active_users")} color="#3d8a4e" /></Card>
-        <Card title="Avg latency (ms)"><LineChart data={seriesPoints(data, "mcp.latency_ms_avg")} color="#8a6dba" /></Card>
+        <Card title={t("MCP queries per day")}><LineChart data={seriesPoints(data, "mcp.queries.total")} /></Card>
+        <Card title={t("Zero-result queries")}><LineChart data={seriesPoints(data, "mcp.queries.zero_result")} color="#a04848" /></Card>
+        <Card title={t("Daily active users")}><LineChart data={seriesPoints(data, "mcp.active_users")} color="#3d8a4e" /></Card>
+        <Card title={t("Avg latency (ms)")}><LineChart data={seriesPoints(data, "mcp.latency_ms_avg")} color="#8a6dba" /></Card>
       </div>
       <div className="grid md:grid-cols-2 gap-4">
-        <Card title="Queries by tool" action={<ExportButton onClick={onExport} />}>
+        <Card title={t("Queries by tool")} action={<ExportButton onClick={onExport} />}>
           <BarList items={byTool as Array<Record<string, unknown>>} labelKey="tool_name" valueKey="count" />
         </Card>
-        <Card title="Top employees by query count">
-          <BarList items={topEmp as Array<Record<string, unknown>>} labelKey="name" valueKey="count" />
+        <Card title={t("Top employees by query count")}>
+          <BarList items={namedPeople(i18n, topEmp)} labelKey="name" valueKey="count" />
         </Card>
       </div>
     </div>
@@ -499,34 +557,35 @@ function UsageTab({ data, onExport }: { data: SectionResponse | null; onExport: 
 }
 
 function GapsTab({ data, onExport }: { data: { items: GapItem[] } | null; onExport: () => void }) {
+  const { t, formatNumber } = useI18n();
   if (!data) return <SkeletonGrid />;
   if (!data.items.length) {
     return (
       <div className="rounded-xl border bg-card p-8 text-center text-sm text-muted-foreground">
-        No zero-result queries in this window — your KB is covering what people search for.
+        {t("No zero-result queries in this window — your KB is covering what people search for.")}
       </div>
     );
   }
   return (
     <div className="rounded-xl border bg-card overflow-hidden">
       <div className="flex items-center justify-between px-4 py-3 border-b">
-        <div className="text-sm font-medium">Top knowledge gaps (zero-result queries)</div>
+        <div className="text-sm font-medium">{t("Top knowledge gaps (zero-result queries)")}</div>
         <ExportButton onClick={onExport} />
       </div>
       <table className="w-full text-sm">
         <thead className="text-[11px] uppercase tracking-wide text-muted-foreground bg-black/[0.02]">
           <tr>
-            <th className="text-left px-4 py-2 font-medium">Topic (normalized)</th>
-            <th className="text-right px-4 py-2 font-medium">Count</th>
-            <th className="text-left px-4 py-2 font-medium">Sample queries</th>
-            <th className="text-right px-4 py-2 font-medium">Action</th>
+            <th className="text-left px-4 py-2 font-medium">{t("Topic (normalized)")}</th>
+            <th className="text-right px-4 py-2 font-medium">{t("Count")}</th>
+            <th className="text-left px-4 py-2 font-medium">{t("Sample queries")}</th>
+            <th className="text-right px-4 py-2 font-medium">{t("Action")}</th>
           </tr>
         </thead>
         <tbody>
           {data.items.map((g, i) => (
             <tr key={i} className="border-t hover:bg-black/[0.02]">
               <td className="px-4 py-2 font-medium">{g.normalized}</td>
-              <td className="px-4 py-2 text-right tabular-nums">{g.count}</td>
+              <td className="px-4 py-2 text-right tabular-nums">{formatNumber(g.count)}</td>
               <td className="px-4 py-2 text-xs text-muted-foreground">
                 {g.samples.slice(0, 2).map((s, idx) => (
                   <div key={idx} className="truncate max-w-[420px]">“{s}”</div>
@@ -537,7 +596,7 @@ function GapsTab({ data, onExport }: { data: { items: GapItem[] } | null; onExpo
                   href={`/wiki?new=1&title=${encodeURIComponent(g.samples[0] || g.normalized)}`}
                   className="text-xs text-foreground/80 hover:text-foreground underline-offset-2 hover:underline"
                 >
-                  Create draft →
+                  {t("Create draft →")}
                 </a>
               </td>
             </tr>
@@ -559,6 +618,7 @@ function SkeletonGrid() {
 }
 
 function DiagnosticsTab({ data, loading }: { data: LintResponse | null; loading?: boolean }) {
+  const { t, rich, formatNumber } = useI18n();
   if (loading || !data) return <SkeletonGrid />;
 
   const { dead_links = [], orphans = [], contradictions = [] } = data;
@@ -570,36 +630,36 @@ function DiagnosticsTab({ data, loading }: { data: LintResponse | null; loading?
         <div className={`rounded-xl border p-4 ${dead_links.length > 0 ? "border-amber-500/20 bg-amber-50/40" : "border-border bg-card"}`}>
           <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-muted-foreground">
             <span className="material-symbols-outlined text-[16px] text-amber-600">link_off</span>
-            <span>Dead Links</span>
+            <span>{t("Dead Links")}</span>
           </div>
-          <div className="mt-1 text-2xl font-semibold tabular-nums">{dead_links.length}</div>
-          <div className="mt-0.5 text-xs text-muted-foreground">Broken internal links pointing to non-existent wiki pages.</div>
+          <div className="mt-1 text-2xl font-semibold tabular-nums">{formatNumber(dead_links.length)}</div>
+          <div className="mt-0.5 text-xs text-muted-foreground">{t("Broken internal links pointing to non-existent wiki pages.")}</div>
         </div>
 
         <div className={`rounded-xl border p-4 ${orphans.length > 0 ? "border-[#c2652a]/20 bg-[#c2652a]/5" : "border-border bg-card"}`}>
           <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-muted-foreground">
             <span className="material-symbols-outlined text-[16px] text-amber-600">article</span>
-            <span>Orphan Pages</span>
+            <span>{t("Orphan Pages")}</span>
           </div>
-          <div className="mt-1 text-2xl font-semibold tabular-nums">{orphans.length}</div>
-          <div className="mt-0.5 text-xs text-muted-foreground">Wiki pages that have no incoming links from other pages.</div>
+          <div className="mt-1 text-2xl font-semibold tabular-nums">{formatNumber(orphans.length)}</div>
+          <div className="mt-0.5 text-xs text-muted-foreground">{t("Wiki pages that have no incoming links from other pages.")}</div>
         </div>
 
         <div className={`rounded-xl border p-4 ${contradictions.length > 0 ? "border-red-500/20 bg-red-50/40" : "border-border bg-card"}`}>
           <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-muted-foreground">
             <span className="material-symbols-outlined text-[16px] text-red-500">warning</span>
-            <span>Contradictions</span>
+            <span>{t("Contradictions")}</span>
           </div>
-          <div className="mt-1 text-2xl font-semibold tabular-nums">{contradictions.length}</div>
-          <div className="mt-0.5 text-xs text-muted-foreground">Wiki pages containing logical conflicts identified by AI Verifier.</div>
+          <div className="mt-1 text-2xl font-semibold tabular-nums">{formatNumber(contradictions.length)}</div>
+          <div className="mt-0.5 text-xs text-muted-foreground">{t("Wiki pages containing logical conflicts identified by AI Verifier.")}</div>
         </div>
       </div>
 
       {totalErrors === 0 ? (
         <div className="rounded-xl border border-emerald-500/20 bg-emerald-50/30 p-8 text-center text-sm text-emerald-800 flex flex-col items-center justify-center gap-2">
           <span className="material-symbols-outlined text-4xl text-emerald-600">check_circle</span>
-          <div className="font-semibold text-base">Knowledge Base is perfectly healthy!</div>
-          <p className="text-xs text-emerald-700/80 max-w-md">No dead links, orphan pages, or logical contradictions were detected in your flat wiki workspace.</p>
+          <div className="font-semibold text-base">{t("Knowledge Base is perfectly healthy!")}</div>
+          <p className="text-xs text-emerald-700/80 max-w-md">{t("No dead links, orphan pages, or logical contradictions were detected in your flat wiki workspace.")}</p>
         </div>
       ) : (
         <div className="space-y-6">
@@ -608,15 +668,15 @@ function DiagnosticsTab({ data, loading }: { data: LintResponse | null; loading?
             <div className="rounded-xl border bg-card overflow-hidden">
               <div className="flex items-center gap-2 px-4 py-3 border-b bg-amber-500/5">
                 <span className="material-symbols-outlined text-[18px] text-amber-600">link_off</span>
-                <div className="text-sm font-medium text-amber-900">Dead Links</div>
-                <span className="ml-auto text-xs font-mono px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-800 font-semibold">{dead_links.length} errors</span>
+                <div className="text-sm font-medium text-amber-900">{t("Dead Links")}</div>
+                <span className="ml-auto text-xs font-mono px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-800 font-semibold">{dead_links.length === 1 ? t("{n} error", { n: 1 }) : t("{n} errors", { n: dead_links.length })}</span>
               </div>
               <table className="w-full text-sm">
                 <thead className="text-[11px] uppercase tracking-wide text-muted-foreground bg-black/[0.02]">
                   <tr className="border-b">
-                    <th className="text-left px-4 py-2 font-medium">Source Page</th>
-                    <th className="text-left px-4 py-2 font-medium">Broken Target Link</th>
-                    <th className="text-right px-4 py-2 font-medium">Action</th>
+                    <th className="text-left px-4 py-2 font-medium">{t("Source Page")}</th>
+                    <th className="text-left px-4 py-2 font-medium">{t("Broken Target Link")}</th>
+                    <th className="text-right px-4 py-2 font-medium">{t("Action")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -629,7 +689,7 @@ function DiagnosticsTab({ data, loading }: { data: LintResponse | null; loading?
                         >
                           {link.from_title}
                         </a>
-                        <div className="text-[10px] text-muted-foreground font-mono">slug: {link.from_slug}</div>
+                        <div className="text-[10px] text-muted-foreground font-mono">{t("slug: {slug}", { slug: link.from_slug })}</div>
                       </td>
                       <td className="px-4 py-3 text-destructive font-mono text-xs font-semibold">
                         {`[[${link.to_slug}]]`}
@@ -640,7 +700,7 @@ function DiagnosticsTab({ data, loading }: { data: LintResponse | null; loading?
                           className="inline-flex items-center gap-1 text-xs text-foreground/80 hover:text-foreground font-medium underline-offset-4 hover:underline"
                         >
                           <span className="material-symbols-outlined text-[14px]">edit</span>
-                          Edit Source →
+                          {t("Edit Source →")}
                         </a>
                       </td>
                     </tr>
@@ -655,15 +715,15 @@ function DiagnosticsTab({ data, loading }: { data: LintResponse | null; loading?
             <div className="rounded-xl border bg-card overflow-hidden">
               <div className="flex items-center gap-2 px-4 py-3 border-b bg-[#c2652a]/5">
                 <span className="material-symbols-outlined text-[18px] text-[#c2652a]">article</span>
-                <div className="text-sm font-medium text-[#c2652a]">Orphan Pages</div>
-                <span className="ml-auto text-xs font-mono px-2 py-0.5 rounded-full bg-[#c2652a]/10 text-[#c2652a] font-semibold">{orphans.length} pages</span>
+                <div className="text-sm font-medium text-[#c2652a]">{t("Orphan Pages")}</div>
+                <span className="ml-auto text-xs font-mono px-2 py-0.5 rounded-full bg-[#c2652a]/10 text-[#c2652a] font-semibold">{orphans.length === 1 ? t("{n} page", { n: 1 }) : t("{n} pages", { n: orphans.length })}</span>
               </div>
               <table className="w-full text-sm">
                 <thead className="text-[11px] uppercase tracking-wide text-muted-foreground bg-black/[0.02]">
                   <tr className="border-b">
-                    <th className="text-left px-4 py-2 font-medium">Page Title</th>
-                    <th className="text-left px-4 py-2 font-medium">Status</th>
-                    <th className="text-right px-4 py-2 font-medium">Action</th>
+                    <th className="text-left px-4 py-2 font-medium">{t("Page Title")}</th>
+                    <th className="text-left px-4 py-2 font-medium">{t("Status")}</th>
+                    <th className="text-right px-4 py-2 font-medium">{t("Action")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -676,7 +736,7 @@ function DiagnosticsTab({ data, loading }: { data: LintResponse | null; loading?
                         >
                           {orphan.title}
                         </a>
-                        <div className="text-[10px] text-muted-foreground font-mono">slug: {orphan.slug}</div>
+                        <div className="text-[10px] text-muted-foreground font-mono">{t("slug: {slug}", { slug: orphan.slug })}</div>
                       </td>
                       <td className="px-4 py-3">
                         <WikiStatusBadge status={orphan.status} />
@@ -687,7 +747,7 @@ function DiagnosticsTab({ data, loading }: { data: LintResponse | null; loading?
                           className="inline-flex items-center gap-1 text-xs text-foreground/80 hover:text-foreground font-medium underline-offset-4 hover:underline"
                         >
                           <span className="material-symbols-outlined text-[14px]">visibility</span>
-                          View Page →
+                          {t("View Page →")}
                         </a>
                       </td>
                     </tr>
@@ -702,15 +762,15 @@ function DiagnosticsTab({ data, loading }: { data: LintResponse | null; loading?
             <div className="rounded-xl border bg-card overflow-hidden">
               <div className="flex items-center gap-2 px-4 py-3 border-b bg-red-500/5">
                 <span className="material-symbols-outlined text-[18px] text-red-600">warning</span>
-                <div className="text-sm font-medium text-red-900">Knowledge Contradictions</div>
-                <span className="ml-auto text-xs font-mono px-2 py-0.5 rounded-full bg-red-500/10 text-red-800 font-semibold">{contradictions.length} issues</span>
+                <div className="text-sm font-medium text-red-900">{t("Knowledge Contradictions")}</div>
+                <span className="ml-auto text-xs font-mono px-2 py-0.5 rounded-full bg-red-500/10 text-red-800 font-semibold">{contradictions.length === 1 ? t("{n} issue", { n: 1 }) : t("{n} issues", { n: contradictions.length })}</span>
               </div>
               <table className="w-full text-sm">
                 <thead className="text-[11px] uppercase tracking-wide text-muted-foreground bg-black/[0.02]">
                   <tr className="border-b">
-                    <th className="text-left px-4 py-2 font-medium">Conflicted Page</th>
-                    <th className="text-left px-4 py-2 font-medium">Error Details</th>
-                    <th className="text-right px-4 py-2 font-medium">Action</th>
+                    <th className="text-left px-4 py-2 font-medium">{t("Conflicted Page")}</th>
+                    <th className="text-left px-4 py-2 font-medium">{t("Error Details")}</th>
+                    <th className="text-right px-4 py-2 font-medium">{t("Action")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -723,10 +783,14 @@ function DiagnosticsTab({ data, loading }: { data: LintResponse | null; loading?
                         >
                           {node.title}
                         </a>
-                        <div className="text-[10px] text-muted-foreground font-mono">slug: {node.slug}</div>
+                        <div className="text-[10px] text-muted-foreground font-mono">{t("slug: {slug}", { slug: node.slug })}</div>
                       </td>
                       <td className="px-4 py-3 text-xs text-red-700/80">
-                        Detected a <code className="bg-red-50 px-1.5 py-0.5 border border-red-200/50 rounded font-mono text-[10px] text-red-600">[!contradiction]</code> alert badge pinned on this page by the AI Verifier.
+                        {rich("Detected a {badge} alert badge pinned on this page by the AI Verifier.", {
+                          badge: (
+                            <code className="bg-red-50 px-1.5 py-0.5 border border-red-200/50 rounded font-mono text-[10px] text-red-600">[!contradiction]</code>
+                          ),
+                        })}
                       </td>
                       <td className="px-4 py-3 text-right">
                         <a
@@ -734,7 +798,7 @@ function DiagnosticsTab({ data, loading }: { data: LintResponse | null; loading?
                           className="inline-flex items-center gap-1 text-xs text-foreground/80 hover:text-foreground font-medium underline-offset-4 hover:underline"
                         >
                           <span className="material-symbols-outlined text-[14px]">rule</span>
-                          Review Contradiction →
+                          {t("Review Contradiction →")}
                         </a>
                       </td>
                     </tr>

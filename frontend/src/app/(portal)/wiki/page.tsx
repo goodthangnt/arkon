@@ -16,6 +16,7 @@ import { WikiScopeSwitcher } from "@/components/wiki/wiki-scope-switcher";
 import { WikiCreatePageDialog } from "@/components/wiki/wiki-create-page-dialog";
 import { EmptyState } from "@/components/shared/empty-state";
 import { useAuth } from "@/lib/auth";
+import { useI18n } from "@/lib/i18n/provider";
 
 const WORKSPACE_ROLE_LEVEL: Record<string, number> = {
   viewer: 0,
@@ -35,6 +36,7 @@ export default function WikiIndexPage() {
   const urlScopeType = searchParams.get("scope_type");
   const urlScopeId = searchParams.get("scope_id");
 
+  const { t, label, formatDate } = useI18n();
   const { user, getWorkspaceRole, hasPermission } = useAuth();
 
   const [indexMd, setIndexMd] = React.useState<string | null>(null);
@@ -64,10 +66,10 @@ export default function WikiIndexPage() {
         (s) => s.scope_type === urlScopeType && (s.scope_id ?? null) === (urlScopeId ?? null),
       );
       if (match) return match;
-      return { scope_type: urlScopeType, scope_id: urlScopeId, name: urlScopeType };
+      return { scope_type: urlScopeType, scope_id: urlScopeId, name: label("scope", urlScopeType) };
     }
-    return { scope_type: "global", scope_id: null, name: "Global" };
-  }, [urlScopeType, urlScopeId, scopes]);
+    return { scope_type: "global", scope_id: null, name: label("scope", "global") };
+  }, [urlScopeType, urlScopeId, scopes, label]);
 
   // Fetch available scopes once so we can resolve the display name for the URL
   // scope. The switcher fetches its own copy — caching could optimise this but
@@ -173,8 +175,8 @@ export default function WikiIndexPage() {
   return (
     <>
       <PageHeader
-        title="Knowledge Wiki"
-        description="Compiled knowledge from your organization's documents."
+        title={t("Knowledge Wiki")}
+        description={t("Compiled knowledge from your organization's documents.")}
         action={
           <div className="flex items-center gap-2">
             <WikiScopeSwitcher current={selectedScope} />
@@ -184,7 +186,7 @@ export default function WikiIndexPage() {
               className="gap-2"
             >
               <span className="material-symbols-outlined text-base">search</span>
-              Search
+              {t("Search")}
               <kbd className="hidden sm:inline-block ml-1 px-1.5 py-0.5 rounded border border-border text-xs font-mono text-muted-foreground">
                 ⌘K
               </kbd>
@@ -199,22 +201,22 @@ export default function WikiIndexPage() {
                 className="gap-2"
                 title={
                   createMode === "direct"
-                    ? `Create a new page in ${selectedScope.name}`
-                    : `Propose a new page in ${selectedScope.name} (reviewer approves)`
+                    ? t("Create a new page in {scope}", { scope: selectedScope.name })
+                    : t("Propose a new page in {scope} (reviewer approves)", { scope: selectedScope.name })
                 }
               >
                 <span className="material-symbols-outlined text-base">add</span>
-                {createMode === "direct" ? "New page" : "Propose page"}
+                {createMode === "direct" ? t("New page") : t("Propose page")}
               </Button>
             )}
             {user && (
               <Link
                 href="/wiki/review"
                 className="inline-flex h-8 items-center gap-1.5 px-2.5 rounded-lg text-sm font-medium border border-border bg-background hover:bg-muted transition-colors"
-                title="Drafts you authored and drafts waiting for your review"
+                title={t("Drafts you authored and drafts waiting for your review")}
               >
                 <span className="material-symbols-outlined" style={{ fontSize: 16 }}>edit_note</span>
-                Contributions
+                {t("Contributions")}
               </Link>
             )}
             <Link
@@ -222,7 +224,7 @@ export default function WikiIndexPage() {
               className="inline-flex h-8 items-center gap-1.5 px-2.5 rounded-lg text-sm font-medium bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
             >
               <span className="material-symbols-outlined" style={{ fontSize: 16 }}>hub</span>
-              Graph View
+              {t("Graph View")}
             </Link>
           </div>
         }
@@ -252,7 +254,7 @@ export default function WikiIndexPage() {
               match ?? {
                 scope_type: scope.scope_type,
                 scope_id: scope.scope_id,
-                name: scope.scope_type,
+                name: label("scope", scope.scope_type),
               },
             );
             setCreateOpen(true);
@@ -275,7 +277,7 @@ export default function WikiIndexPage() {
                   <div className="flex items-center gap-2 bg-card border border-border rounded-xl px-4 py-2.5 shadow-sahara">
                     <span className="material-symbols-outlined text-base text-primary">article</span>
                     <span className="text-sm font-semibold text-foreground">{totalPages}</span>
-                    <span className="text-xs text-muted-foreground">Pages</span>
+                    <span className="text-xs text-muted-foreground">{t("Pages")}</span>
                   </div>
                   {Object.entries(typeCounts).sort((a, b) => b[1] - a[1]).map(([type, count]) => (
                     <div
@@ -290,9 +292,8 @@ export default function WikiIndexPage() {
                     <div className="flex items-center gap-2 bg-card border border-border rounded-xl px-4 py-2.5 shadow-sahara ml-auto">
                       <span className="material-symbols-outlined text-base text-muted-foreground">schedule</span>
                       <span className="text-xs text-muted-foreground">
-                        Updated {new Date(lastUpdated).toLocaleDateString("en-US", {
-                          month: "short",
-                          day: "numeric",
+                        {t("Updated {date}", {
+                          date: formatDate(lastUpdated, { month: "short", day: "numeric" }),
                         })}
                       </span>
                     </div>
@@ -316,13 +317,13 @@ export default function WikiIndexPage() {
                         <button
                           key={tab}
                           onClick={() => setActiveTab(tab)}
-                          className={`px-3 py-2 text-xs font-medium capitalize border-b-2 transition-colors ${
+                          className={`px-3 py-2 text-xs font-medium border-b-2 transition-colors ${
                             activeTab === tab
                               ? "border-primary text-primary"
                               : "border-transparent text-muted-foreground hover:text-foreground"
                           }`}
                         >
-                          {tab === "all" ? "All" : wikiTypeGroupLabel(tab)}
+                          {tab === "all" ? t("All") : t(wikiTypeGroupLabel(tab))}
                           <span className="ml-1.5 tabular-nums text-muted-foreground">
                             {count}
                           </span>
@@ -351,6 +352,7 @@ export default function WikiIndexPage() {
                             )}
                           </div>
                           <span className="text-xs text-muted-foreground shrink-0">
+                            {/* i18n-ignore: version mark, the same in both languages */}
                             v{page.version}
                           </span>
                         </div>
@@ -363,7 +365,7 @@ export default function WikiIndexPage() {
                           </p>
                         )}
                         <p className="text-xs text-muted-foreground mt-3">
-                          {new Date(page.updated_at).toLocaleDateString()}
+                          {formatDate(page.updated_at)}
                         </p>
                       </Link>
                       );
@@ -375,8 +377,8 @@ export default function WikiIndexPage() {
           ) : (
             <EmptyState
               icon="auto_stories"
-              title="Wiki is empty"
-              description="Upload and compile documents to start building your knowledge wiki."
+              title={t("Wiki is empty")}
+              description={t("Upload and compile documents to start building your knowledge wiki.")}
             />
           )}
         </div>

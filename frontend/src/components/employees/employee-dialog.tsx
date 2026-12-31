@@ -18,6 +18,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useI18n } from "@/lib/i18n/provider";
 
 type Department = { id: string; name: string };
 type Role = { id: string; name: string };
@@ -47,6 +48,7 @@ export function EmployeeDialog({
   roles = [],
   onSaved,
 }: Props) {
+  const { t } = useI18n();
   const isEdit = !!employee;
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -73,8 +75,8 @@ export function EmployeeDialog({
   const handleCreateDepartment = () => {
     setInlinePrompt({
       open: true,
-      title: "Create Department",
-      label: "Department Name",
+      title: t("Create Department"),
+      label: t("Department Name"),
       value: "",
       saving: false,
       error: "",
@@ -96,7 +98,7 @@ export function EmployeeDialog({
     try {
       await inlinePrompt.onSubmit(inlinePrompt.value.trim());
     } catch (err) {
-      setInlinePrompt(p => ({ ...p, saving: false, error: err instanceof Error ? err.message : String(err) }));
+      setInlinePrompt(p => ({ ...p, saving: false, error: err instanceof Error ? err.message : t("Save failed") }));
     }
   };
 
@@ -136,7 +138,7 @@ export function EmployeeDialog({
         await api(`/api/employees/${employee.id}`, { method: "PUT", body });
       } else {
         if (!password) {
-          setError("Password is required");
+          setError(t("Password is required"));
           setSaving(false);
           return;
         }
@@ -146,7 +148,7 @@ export function EmployeeDialog({
       onSaved();
       onOpenChange(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Save failed");
+      setError(err instanceof Error ? err.message : t("Save failed"));
     } finally {
       setSaving(false);
     }
@@ -158,13 +160,13 @@ export function EmployeeDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="text-xl">
-            {isEdit ? "Edit Employee" : "Add Employee"}
+            {isEdit ? t("Edit Employee") : t("Add Employee")}
           </DialogTitle>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-4 mt-2">
           <div className="flex flex-col gap-2">
-            <Label htmlFor="emp-name">Name</Label>
+            <Label htmlFor="emp-name">{t("Name")}</Label>
             <Input
               id="emp-name"
               value={name}
@@ -175,7 +177,7 @@ export function EmployeeDialog({
           </div>
 
           <div className="flex flex-col gap-2">
-            <Label htmlFor="emp-email">Email</Label>
+            <Label htmlFor="emp-email">{t("Email")}</Label>
             <Input
               id="emp-email"
               type="email"
@@ -188,24 +190,24 @@ export function EmployeeDialog({
 
           <div className="flex flex-col gap-2">
             <Label htmlFor="emp-password">
-              Password {isEdit && "(leave blank to keep current)"}
+              {isEdit ? t("Password (leave blank to keep current)") : t("Password")}
             </Label>
             <Input
               id="emp-password"
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder={isEdit ? "••••••••" : "Min 8 characters"}
+              placeholder={isEdit ? "••••••••" : t("Min 8 characters")}
               className="bg-background"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-4">
             <div className="flex flex-col gap-2">
-              <Label>Role</Label>
+              <Label>{t("Role")}</Label>
               <Select value={globalRole} onValueChange={(v) => v && setGlobalRole(v)}>
                 <SelectTrigger className="bg-background">
-                  <SelectValue />
+                  <SelectValue>{(v: string) => roles.find((r) => r.id === v)?.name ?? v}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {roles.map((r) => (
@@ -218,7 +220,7 @@ export function EmployeeDialog({
             </div>
 
             <div className="flex flex-col gap-2">
-              <Label>Departments</Label>
+              <Label>{t("Departments")}</Label>
               <Select
                 value=""
                 onValueChange={(v) => {
@@ -231,7 +233,7 @@ export function EmployeeDialog({
                 }}
               >
                 <SelectTrigger className="bg-background">
-                  <span className="text-muted-foreground">Add department…</span>
+                  <span className="text-muted-foreground">{t("Add department…")}</span>
                 </SelectTrigger>
                 <SelectContent className="!w-max min-w-(--anchor-width)">
                   {localDepartments
@@ -245,7 +247,7 @@ export function EmployeeDialog({
                   <SelectItem value="__new__" className="text-primary font-medium focus:text-primary">
                     <span className="flex items-center gap-2">
                       <span className="material-symbols-outlined text-sm">add</span>
-                      Create new department...
+                      {t("Create new department...")}
                     </span>
                   </SelectItem>
                 </SelectContent>
@@ -253,7 +255,7 @@ export function EmployeeDialog({
               <div className="flex flex-wrap gap-1.5 min-h-7">
                 {deptIds.length === 0 ? (
                   <span className="text-xs text-muted-foreground italic">
-                    No departments — user will only see global resources
+                    {t("No departments — user will only see global resources")}
                   </span>
                 ) : (
                   deptIds.map((id) => {
@@ -268,7 +270,7 @@ export function EmployeeDialog({
                           type="button"
                           onClick={() => setDeptIds(prev => prev.filter(x => x !== id))}
                           className="hover:text-destructive transition-colors"
-                          aria-label={`Remove ${d?.name || id}`}
+                          aria-label={t("Remove {name}", { name: d?.name || id })}
                         >
                           <span className="material-symbols-outlined text-sm leading-none">close</span>
                         </button>
@@ -292,14 +294,14 @@ export function EmployeeDialog({
               variant="outline"
               onClick={() => onOpenChange(false)}
             >
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button
               type="submit"
               disabled={saving}
               className="bg-primary text-primary-foreground hover:bg-primary/90"
             >
-              {saving ? "Saving..." : isEdit ? "Update" : "Create"}
+              {saving ? t("Saving...") : isEdit ? t("Update") : t("Create")}
             </Button>
           </div>
         </form>
@@ -332,13 +334,13 @@ export function EmployeeDialog({
           </div>
           <div className="flex justify-end gap-2 mt-2">
             <Button type="button" variant="outline" onClick={() => setInlinePrompt(p => ({ ...p, open: false }))}>
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button 
               disabled={inlinePrompt.saving || !inlinePrompt.value.trim()} 
               onClick={submitInlinePrompt}
             >
-              {inlinePrompt.saving ? "Saving..." : "Create"}
+              {inlinePrompt.saving ? t("Saving...") : t("Create")}
             </Button>
           </div>
         </DialogContent>

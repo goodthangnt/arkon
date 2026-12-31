@@ -3,6 +3,10 @@
  * closing the dialog or opening another page neither stops it nor loses the results.
  */
 
+// Node runs the tests on this file directly and needs the file extension.
+// @ts-expect-error -- TypeScript refuses ".ts" in an import, but still reads the types
+import { serverMsg } from "./i18n/core.ts";
+
 export type UploadSettings = {
   typeId: string;
   departmentIds: string[];
@@ -14,6 +18,7 @@ export type UploadItem = {
   id: string;
   file: File;
   status: "queued" | "uploading" | "done" | "failed";
+  /** In English; show it with serverText(). */
   error?: string;
 };
 
@@ -44,13 +49,14 @@ export function getFileExtension(name: string): string {
   return (name.split(".").pop() || "").toLowerCase();
 }
 
+/** The reason in English, to be shown with serverText(), or null for a good file. */
 export function validateFile(f: File): string | null {
   const ext = getFileExtension(f.name);
   if (!ACCEPTED_EXTENSIONS.includes(ext) && !ACCEPTED_MIMES.includes(f.type)) {
-    return `Unsupported file type ".${ext}". Accepted: ${ACCEPTED_EXTENSIONS.join(", ")}`;
+    return serverMsg(`Unsupported file type ".${ext}". Accepted: ${ACCEPTED_EXTENSIONS.join(", ")}`);
   }
   if (f.size > 50 * 1024 * 1024) {
-    return "File too large. Maximum size is 50 MB.";
+    return serverMsg("File too large. Maximum size is 50 MB.");
   }
   return null;
 }
@@ -163,7 +169,7 @@ export function createUploadQueue(send: SendFile, currentUser: () => string | nu
           const user = currentUser();
           if (user && user !== owner) {
             throw Object.assign(
-              new Error("Another account is signed in. Sign in again as the person who picked these files, or clear the list."),
+              new Error(serverMsg("Another account is signed in. Sign in again as the person who picked these files, or clear the list.")),
               { status: 401 },
             );
           }
@@ -173,7 +179,7 @@ export function createUploadQueue(send: SendFile, currentUser: () => string | nu
           set({ uploadedCount: state.uploadedCount + 1 });
         } catch (err) {
           if (current !== run) return false;
-          const error = err instanceof Error ? err.message : "Upload failed";
+          const error = err instanceof Error ? err.message : serverMsg("Upload failed");
           patchItem(item.id, { status: "failed", error });
           // Signed out, or not allowed with these settings: every other file would fail too
           const status = (err as { status?: number } | null)?.status;

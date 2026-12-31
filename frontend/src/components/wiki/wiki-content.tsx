@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/table";
 import { WikiImage } from "@/components/wiki/wiki-image";
 import { useImageResolver } from "@/lib/hooks/use-image-resolver";
+import { useI18n } from "@/lib/i18n/provider";
 
 const IMAGE_REF_RE = /image:\/\/([0-9a-fA-F-]{36})/g;
 
@@ -32,6 +33,7 @@ export function preprocessWikilinks(md: string): string {
 }
 
 function CopyButton({ text }: { text: string }) {
+  const { t } = useI18n();
   const [copied, setCopied] = React.useState(false);
   return (
     <button
@@ -41,7 +43,7 @@ function CopyButton({ text }: { text: string }) {
         setTimeout(() => setCopied(false), 2000);
       }}
       className="absolute top-2 right-2 opacity-0 group-hover/code:opacity-100 transition-opacity px-2 py-1 rounded-md bg-muted/80 hover:bg-muted text-xs text-muted-foreground hover:text-foreground border border-border"
-      title="Copy code"
+      title={t("Copy code")}
     >
       <span className="material-symbols-outlined" style={{ fontSize: 13 }}>
         {copied ? "check" : "content_copy"}
@@ -79,6 +81,7 @@ export function WikiContent({
    *  so inline navigation preserves the current scope context. */
   linkSuffix?: string;
 }) {
+  const { t } = useI18n();
   const processed = preprocessWikilinks(markdown);
   const headings = React.useMemo(() => extractHeadings(markdown), [markdown]);
   const [activeHeading, setActiveHeading] = React.useState<string | null>(null);
@@ -117,7 +120,7 @@ export function WikiContent({
         <div className="mb-8 rounded-xl border border-border bg-card/50 px-5 py-4">
           <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
             <span className="material-symbols-outlined" style={{ fontSize: 13 }}>toc</span>
-            Contents
+            {t("Contents")}
           </p>
           <nav className="flex flex-col gap-0.5">
             {headings.map((h) => (

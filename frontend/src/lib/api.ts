@@ -3,6 +3,10 @@
  * All API calls go through this module.
  */
 
+import { errorDetail, validationMessages } from "@/lib/i18n/core";
+import { currentServerText, currentText } from "@/lib/i18n/current";
+import { msg, type Message } from "@/lib/i18n/dictionary";
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL !== undefined ? process.env.NEXT_PUBLIC_API_URL : "http://localhost:5055";
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -22,6 +26,38 @@ class ApiError extends Error {
     this.status = status;
     this.data = data;
   }
+}
+
+/** Texts for answers without a readable reason, for example from the gateway. */
+const STATUS_TEXTS: Record<number, Message> = {
+  401: msg("You are signed out. Sign in again."),
+  403: msg("You do not have permission to do this."),
+  404: msg("This item was not found."),
+  413: msg("The file or request is too large."),
+  429: msg("Too many requests. Wait a minute and try again."),
+};
+
+/** The error of a refused request, with a message in the language of the page. */
+async function refusal(res: Response): Promise<ApiError> {
+  const data: unknown = await res.json().catch(() => null);
+  const reasons = validationMessages(data).map(currentServerText);
+  const detail = errorDetail(data);
+  if (detail) reasons.push(currentServerText(detail));
+  const message =
+    reasons.join(" ") ||
+    (Object.hasOwn(STATUS_TEXTS, res.status)
+      ? currentText(STATUS_TEXTS[res.status])
+      : res.status >= 500
+        ? currentText("The server cannot answer right now. Try again later. (Error {status})", { status: res.status })
+        : currentText("The request failed. (Error {status})", { status: res.status }));
+  return new ApiError(res.status, message, data);
+}
+
+/** The error of a request that got no answer at all. */
+function connectionError(err: unknown, timedOut: string): ApiError {
+  return err instanceof DOMException && err.name === "AbortError"
+    ? new ApiError(0, timedOut)
+    : new ApiError(0, currentText("Cannot reach the server. Check your connection and try again."));
 }
 
 function getToken(): string | null {
@@ -52,7 +88,7 @@ export async function api<T = unknown>(
     signal: controller.signal,
     headers: {
       "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}), // i18n-ignore: HTTP header
       ...headers,
     },
   };
@@ -66,25 +102,12 @@ export async function api<T = unknown>(
   try {
     res = await fetch(fullUrl, config);
   } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") {
-      throw new ApiError(0, "Request timed out");
-    }
-    throw err;
+    throw connectionError(err, currentText("The server took too long to answer."));
   } finally {
     clearTimeout(timerId);
   }
 
-  if (!res.ok) {
-    let data;
-    try {
-      data = await res.json();
-    } catch {
-      data = null;
-    }
-    const message =
-      (data as { detail?: string })?.detail || `API Error ${res.status}`;
-    throw new ApiError(res.status, message, data);
-  }
+  if (!res.ok) throw await refusal(res);
 
   // Handle empty responses (204, etc.)
   const text = await res.text();
@@ -110,30 +133,17 @@ export async function apiUpload<T = unknown>(
       method: "POST",
       signal: controller.signal,
       headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}), // i18n-ignore: HTTP header
       },
       body: formData,
     });
   } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") {
-      throw new ApiError(0, "Upload timed out");
-    }
-    throw err;
+    throw connectionError(err, currentText("The upload took too long and was stopped."));
   } finally {
     clearTimeout(timerId);
   }
 
-  if (!res.ok) {
-    let data;
-    try {
-      data = await res.json();
-    } catch {
-      data = null;
-    }
-    const message =
-      (data as { detail?: string })?.detail || `Upload Error ${res.status}`;
-    throw new ApiError(res.status, message, data);
-  }
+  if (!res.ok) throw await refusal(res);
 
   return res.json();
 }

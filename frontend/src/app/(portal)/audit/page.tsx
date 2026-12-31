@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { PageHeader } from "@/components/shared/page-header";
 import { AuditTable, AuditLogEntry } from "@/components/audit/audit-table";
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/lib/i18n/provider";
 
 type AuditResponse = {
   items: AuditLogEntry[];
@@ -15,6 +16,7 @@ type AuditResponse = {
 };
 
 export default function AuditPage() {
+  const { t } = useI18n();
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -30,11 +32,11 @@ export default function AuditPage() {
       setTotalPages(data.pages);
       setPage(data.page);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load audit logs");
+      setError(err instanceof Error ? err.message : t("Failed to load audit logs"));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     loadLogs(1);
@@ -43,8 +45,8 @@ export default function AuditPage() {
   return (
     <>
       <PageHeader
-        title="Audit Log"
-        description="Review access control decisions and policy evaluations across the system."
+        title={t("Audit Log")}
+        description={t("Review access control decisions and policy evaluations across the system.")}
         action={
           <Button
             variant="outline"
@@ -54,7 +56,7 @@ export default function AuditPage() {
             <span className={`material-symbols-outlined text-base mr-2 ${loading ? 'animate-spin' : ''}`}>
               refresh
             </span>
-            Refresh
+            {t("Refresh")}
           </Button>
         }
       />
@@ -73,7 +75,7 @@ export default function AuditPage() {
         {totalPages > 1 && (
           <div className="flex items-center justify-between bg-card rounded-xl border border-border px-4 py-3">
             <span className="text-sm text-muted-foreground">
-              Page {page} of {totalPages}
+              {t("Page {page} of {total}", { page, total: totalPages })}
             </span>
             <div className="flex gap-2">
               <Button
@@ -82,7 +84,7 @@ export default function AuditPage() {
                 disabled={page <= 1 || loading}
                 onClick={() => loadLogs(page - 1)}
               >
-                Previous
+                {t("Previous")}
               </Button>
               <Button
                 variant="outline"
@@ -90,7 +92,7 @@ export default function AuditPage() {
                 disabled={page >= totalPages || loading}
                 onClick={() => loadLogs(page + 1)}
               >
-                Next
+                {t("Next")}
               </Button>
             </div>
           </div>

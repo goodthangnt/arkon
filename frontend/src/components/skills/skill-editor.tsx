@@ -6,6 +6,7 @@ import { api, apiUpload } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useI18n } from "@/lib/i18n/provider";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkFrontmatter from "remark-frontmatter";
@@ -39,6 +40,7 @@ type SkillEditorProps = {
 
 export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode = "review" }: SkillEditorProps) {
   const { user, hasPermission } = useAuth();
+  const { t } = useI18n();
   const [files, setFiles] = useState<SkillFile[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -152,9 +154,9 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
     };
 
     const labels = {
-      M: "Modified",
-      A: "Added",
-      D: "Deleted",
+      M: t("Modified"),
+      A: t("Added"),
+      D: t("Deleted"),
     };
 
     return (
@@ -212,13 +214,13 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
       if (err.status === 400) {
         window.location.reload();
       } else {
-        setError("An error occurred while loading files.");
+        setError(t("An error occurred while loading files."));
       }
     } finally {
       setLoading(false);
       loadDiffStatus();
     }
-  }, [contributionId, selectedPath, loadDiffStatus]);
+  }, [contributionId, selectedPath, loadDiffStatus, t]);
 
 
   const loadContent = useCallback(async (path: string) => {
@@ -291,11 +293,11 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
       }
     } catch (err) {
       console.error("Failed to load file content:", err);
-      setContent("Error loading file content.");
+      setContent(t("Error loading file content."));
     } finally {
       setContentLoading(false);
     }
-  }, [contributionId, contribution, user, hasPermission, rootFolderName]);
+  }, [contributionId, contribution, user, hasPermission, rootFolderName, t]);
 
   useEffect(() => {
     // Load contribution metadata to know skill_id and base_version
@@ -378,7 +380,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
     }
     if (!base) base = "skill";
 
-    const name = prompt(`Enter file name inside ${base}/ (e.g. src/utils.py):`);
+    const name = prompt(t("Enter file name inside {folder}/ (e.g. src/utils.py):", { folder: base }));
     if (!name) return;
     const fullPath = `${base}/${name.replace(/^\/+/, "")}`;
     try {
@@ -405,7 +407,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
     }
     if (!base) base = "skill";
 
-    const name = prompt(`Enter folder name inside ${base}/:`);
+    const name = prompt(t("Enter folder name inside {folder}/:", { folder: base }));
     if (!name) return;
     const folderPath = `${base}/${name.replace(/^\/+/, "")}`;
     const path = folderPath.endsWith("/") ? `${folderPath}.gitkeep` : `${folderPath}/.gitkeep`;
@@ -441,7 +443,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
       e.target.value = "";
     } catch (err) {
       console.error("Failed to upload file:", err);
-      alert("Upload failed");
+      alert(t("Upload failed"));
     }
   };
 
@@ -454,15 +456,17 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
 
   const handleDelete = async (path: string, type: "file" | "folder") => {
     if (path === rootFolderName) {
-      alert("Cannot delete the root folder.");
+      alert(t("Cannot delete the root folder."));
       return;
     }
     if (path === `${rootFolderName}/SKILL.md`) {
-      alert("Cannot delete the SKILL.md file.");
+      alert(t("Cannot delete the SKILL.md file."));
       return;
     }
 
-    if (!confirm(`Are you sure you want to delete this ${type}: ${path}?`)) return;
+    if (!confirm(type === "folder"
+      ? t("Are you sure you want to delete this folder: {path}?", { path })
+      : t("Are you sure you want to delete this file: {path}?", { path }))) return;
     try {
       await api(`/api/skill-contributions/${contributionId}/files?path=${encodeURIComponent(path)}`, {
         method: "DELETE"
@@ -474,22 +478,22 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
       }
     } catch (err) {
       console.error("Failed to delete item:", err);
-      alert("Delete failed: " + (err instanceof Error ? err.message : "Unknown error"));
+      alert(t("Delete failed: {error}", { error: err instanceof Error ? err.message : t("Unknown error") }));
     }
   };
 
   const handleRename = async (oldPath: string, type: "file" | "folder") => {
     if (oldPath === rootFolderName) {
-      alert("Cannot rename the root folder.");
+      alert(t("Cannot rename the root folder."));
       return;
     }
     if (oldPath === `${rootFolderName}/SKILL.md`) {
-      alert("Cannot rename the SKILL.md file.");
+      alert(t("Cannot rename the SKILL.md file."));
       return;
     }
 
     const oldName = oldPath.split("/").pop() || "";
-    const newName = prompt(`Enter new name for ${type}:`, oldName);
+    const newName = prompt(type === "folder" ? t("Enter new name for folder:") : t("Enter new name for file:"), oldName);
     if (!newName || newName === oldName) return;
 
     const pathParts = oldPath.split("/");
@@ -508,7 +512,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
       }
     } catch (err) {
       console.error("Failed to rename item:", err);
-      alert("Rename failed: " + (err instanceof Error ? err.message : "Unknown error"));
+      alert(t("Rename failed: {error}", { error: err instanceof Error ? err.message : t("Unknown error") }));
     }
   };
 
@@ -545,7 +549,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
               <DropdownMenu>
                 <DropdownMenuTrigger
                   className="h-7 w-7 flex items-center justify-center opacity-0 group-hover:opacity-100 hover:bg-muted rounded-md transition-all outline-none"
-                  title="Actions"
+                  title={t("Actions")}
                 >
                   <span className="material-symbols-outlined text-[18px]">more_vert</span>
                 </DropdownMenuTrigger>
@@ -555,21 +559,21 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
                     className="gap-2"
                   >
                     <span className="material-symbols-outlined text-[18px]">add_box</span>
-                    New File
+                    {t("New File")}
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => handleCreateFolder(node.path)}
                     className="gap-2"
                   >
                     <span className="material-symbols-outlined text-[18px]">create_new_folder</span>
-                    New Folder
+                    {t("New Folder")}
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => triggerUpload(node.path)}
                     className="gap-2"
                   >
                     <span className="material-symbols-outlined text-[18px]">upload_file</span>
-                    Upload File
+                    {t("Upload File")}
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => handleRename(node.path, "folder")}
@@ -577,7 +581,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
                     disabled={node.path === rootFolderName}
                   >
                     <span className="material-symbols-outlined text-[18px]">edit</span>
-                    Rename
+                    {t("Rename")}
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     variant="destructive"
@@ -586,7 +590,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
                     disabled={node.path === rootFolderName}
                   >
                     <span className="material-symbols-outlined text-[18px]">delete</span>
-                    Delete
+                    {t("Delete")}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -622,7 +626,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
                 "h-7 w-7 flex items-center justify-center transition-all mr-1 hover:bg-muted rounded-md outline-none",
                 isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
               )}
-              title="Actions"
+              title={t("Actions")}
             >
               <span className="material-symbols-outlined text-[18px]">more_vert</span>
             </DropdownMenuTrigger>
@@ -633,7 +637,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
                 disabled={node.path === `${rootFolderName}/SKILL.md`}
               >
                 <span className="material-symbols-outlined text-[18px]">edit</span>
-                Rename
+                {t("Rename")}
               </DropdownMenuItem>
               <DropdownMenuItem
                 variant="destructive"
@@ -642,7 +646,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
                 disabled={node.path === `${rootFolderName}/SKILL.md`}
               >
                 <span className="material-symbols-outlined text-[18px]">delete</span>
-                Delete
+                {t("Delete")}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -656,7 +660,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
         <div className="w-16 h-16 rounded-full bg-amber-100 flex items-center justify-center mb-4">
           <span className="material-symbols-outlined text-amber-600 text-3xl">lock</span>
         </div>
-        <h3 className="text-lg font-bold text-foreground mb-2">Read Only Mode</h3>
+        <h3 className="text-lg font-bold text-foreground mb-2">{t("Read Only Mode")}</h3>
         <p className="text-sm text-muted-foreground max-w-md">
           {error}
         </p>
@@ -670,7 +674,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
         {/* Sidebar */}
         <div className="w-full lg:w-80 border-b lg:border-b-0 lg:border-r border-border bg-secondary/5 flex flex-col overflow-hidden shrink-0">
           <div className="px-5 py-4 border-b border-border bg-secondary/10 flex items-center justify-between">
-            <h4 className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">Files</h4>
+            <h4 className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">{t("Files")}</h4>
             <div className="flex gap-1">
               <input
                 type="file"
@@ -678,13 +682,13 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
                 className="hidden"
                 onChange={handleUploadFile}
               />
-              <Button variant="ghost" size="icon" className="h-7 w-7" onClick={loadFiles} title="Refresh">
+              <Button variant="ghost" size="icon" className="h-7 w-7" onClick={loadFiles} title={t("Refresh")}>
                 <span className="material-symbols-outlined text-sm">refresh</span>
               </Button>
             </div>
           </div>
           <div className="flex-1 overflow-y-auto p-3 no-scrollbar">
-            {loading ? <div className="p-4 text-xs opacity-50">Loading...</div> : renderTree(fileTree)}
+            {loading ? <div className="p-4 text-xs opacity-50">{t("Loading...")}</div> : renderTree(fileTree)}
           </div>
           
         </div>
@@ -708,7 +712,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
                         onClick={() => { setIsEditMode(true); setDiffMode(false); }}
                         className={cn("h-7 px-3 text-[10px] font-bold uppercase tracking-wider rounded-md", (isEditMode && !diffMode) && "shadow-sm")}
                       >
-                        Edit
+                        {t("Edit")}
                       </Button>
                       <Button
                         variant={(!isEditMode && !diffMode) ? "secondary" : "ghost"}
@@ -716,7 +720,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
                         onClick={() => { setIsEditMode(false); setDiffMode(false); }}
                         className={cn("h-7 px-3 text-[10px] font-bold uppercase tracking-wider rounded-md", (!isEditMode && !diffMode) && "shadow-sm")}
                       >
-                        Preview
+                        {t("Preview")}
                       </Button>
                     </div>
                   )}
@@ -729,7 +733,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
                       className={cn("h-7 px-3 text-[10px] font-bold uppercase tracking-wider rounded-md gap-2", diffMode && "shadow-sm")}
                     >
                       <span className="material-symbols-outlined text-[16px]">difference</span>
-                      Diff
+                      {t("Diff")}
                     </Button>
                   )}
                   <div className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-secondary/20 border border-border/40">
@@ -740,9 +744,9 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
                           saveStatus === "error" ? "bg-destructive" : "bg-muted-foreground/30"
                     )} />
                     <span className="text-[10px] font-bold uppercase tracking-tighter text-muted-foreground min-w-[70px]">
-                      {saveStatus === "saving" ? "Saving..." :
-                        saveStatus === "saved" ? "All Saved" :
-                          saveStatus === "error" ? "Save Error" : "Ready"}
+                      {saveStatus === "saving" ? t("Saving...") :
+                        saveStatus === "saved" ? t("All Saved") :
+                          saveStatus === "error" ? t("Save Error") : t("Ready")}
                     </span>
                   </div>
                 </div>
@@ -750,7 +754,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
 
               <div className="flex-1 overflow-hidden">
                 {contentLoading ? (
-                  <div className="flex items-center justify-center h-full text-xs opacity-50">Loading content...</div>
+                  <div className="flex items-center justify-center h-full text-xs opacity-50">{t("Loading content...")}</div>
                 ) : content !== null ? (
                   diffMode ? (
                     <div className="h-full overflow-y-auto bg-muted/5 font-mono text-[12px] no-scrollbar">
@@ -763,7 +767,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
                           className="w-full h-full p-6 md:p-8 font-mono text-[13px] bg-transparent outline-none resize-none no-scrollbar"
                           value={content}
                           onChange={(e) => setContent(e.target.value)}
-                          placeholder="Enter markdown here..."
+                          placeholder={t("Enter markdown here...")}
                         />
                       </div>
                       <div className="flex-1 overflow-y-auto p-6 md:p-8 no-scrollbar bg-muted/5">
@@ -777,7 +781,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
                       className="w-full h-full p-6 md:p-8 font-mono text-[13px] bg-transparent outline-none resize-none no-scrollbar"
                       value={content}
                       onChange={(e) => setContent(e.target.value)}
-                      placeholder="Enter code or markdown here..."
+                      placeholder={t("Enter code or markdown here...")}
                     />
                   ) : (
                     <div className="h-full overflow-y-auto p-6 md:p-8 no-scrollbar bg-muted/5">
@@ -788,7 +792,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
                   )
                 ) : (
                   <div className="flex items-center justify-center h-full text-xs opacity-50 text-center">
-                    Binary file or no preview available.
+                    {t("Binary file or no preview available.")}
                   </div>
                 )}
               </div>
@@ -796,7 +800,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
           ) : (
             <div className="flex flex-col items-center justify-center h-full opacity-30">
               <span className="material-symbols-outlined text-8xl mb-4">edit_note</span>
-              <p className="text-sm font-bold uppercase tracking-widest">Select a file to start editing</p>
+              <p className="text-sm font-bold uppercase tracking-widest">{t("Select a file to start editing")}</p>
             </div>
           )}
         </div>
@@ -828,6 +832,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
 }
 
 function DiffViewer({ original, modified }: { original: string; modified: string }) {
+  const { t } = useI18n();
   // Normalize line endings to avoid CRLF vs LF issues
   const cleanOriginal = (original || "").replace(/\r\n/g, "\n");
   const cleanModified = (modified || "").replace(/\r\n/g, "\n");
@@ -840,8 +845,8 @@ function DiffViewer({ original, modified }: { original: string; modified: string
   return (
     <div className="flex flex-col w-full h-full bg-background font-mono text-[13px] overflow-y-auto no-scrollbar">
       <div className="flex bg-muted/30 border-b border-border font-bold text-[10px] uppercase tracking-wider sticky top-0 z-10">
-        <div className="w-[100px] px-4 py-2 border-r border-border text-center text-muted-foreground">Line</div>
-        <div className="flex-1 px-4 py-2">Content</div>
+        <div className="w-[100px] px-4 py-2 border-r border-border text-center text-muted-foreground">{t("Line")}</div>
+        <div className="flex-1 px-4 py-2">{t("Content")}</div>
       </div>
 
       <div className="flex-1">

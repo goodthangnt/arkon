@@ -17,6 +17,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import { useI18n } from "@/lib/i18n/provider";
 import {
   Select,
   SelectContent,
@@ -33,6 +34,7 @@ type UploadSkillDialogProps = {
 
 export function UploadSkillDialog({ allDepartments, onUploaded }: UploadSkillDialogProps) {
   const { canAccess, hasPermission } = useAuth();
+  const { t, label } = useI18n();
   const [isOpen, setIsOpen] = useState(false);
   const [uploadLoading, setUploadLoading] = useState(false);
 
@@ -83,7 +85,7 @@ export function UploadSkillDialog({ allDepartments, onUploaded }: UploadSkillDia
       if (err instanceof ApiError && err.status === 409) {
         setConflictFiles((err.data as any)?.detail?.conflicts || []);
       } else {
-        alert(err instanceof Error ? err.message : "Upload failed");
+        alert(err instanceof Error ? err.message : t("Upload failed"));
       }
     } finally {
       setUploadLoading(false);
@@ -101,7 +103,7 @@ export function UploadSkillDialog({ allDepartments, onUploaded }: UploadSkillDia
           render={
             <Button className="bg-primary text-primary-foreground hover:bg-primary/90 shadow-sahara">
               <span className="material-symbols-outlined text-base mr-1">upload</span>
-              Upload Skill
+              {t("Upload Skill")}
             </Button>
           }
         />
@@ -109,15 +111,15 @@ export function UploadSkillDialog({ allDepartments, onUploaded }: UploadSkillDia
       <DialogContent className="sm:max-w-[500px]">
         <form onSubmit={handleUpload}>
           <DialogHeader>
-            <DialogTitle className="text-xl font-heading">Upload AI Skill</DialogTitle>
+            <DialogTitle className="text-xl font-heading">{t("Upload AI Skill")}</DialogTitle>
             <DialogDescription className="font-manrope">
-              Select one or more ZIP packages containing AI skills.
+              {t("Select one or more ZIP packages containing AI skills.")}
             </DialogDescription>
           </DialogHeader>
 
           <div className="grid gap-6 py-6">
             <div className="grid gap-2">
-              <Label htmlFor="files">Skill Packages (ZIP)</Label>
+              <Label htmlFor="files">{t("Skill Packages (ZIP)")}</Label>
               <Input
                 id="files"
                 type="file"
@@ -128,13 +130,15 @@ export function UploadSkillDialog({ allDepartments, onUploaded }: UploadSkillDia
               />
               {selectedFiles && selectedFiles.length > 0 && (
                 <p className="text-[11px] text-primary font-medium animate-in fade-in">
-                  {selectedFiles.length} file(s) selected
+                  {selectedFiles.length === 1
+                    ? t("{n} file selected", { n: selectedFiles.length })
+                    : t("{n} files selected", { n: selectedFiles.length })}
                 </p>
               )}
             </div>
 
             <div className="grid gap-2">
-              <Label>Visibility</Label>
+              <Label>{t("Visibility")}</Label>
               <Select value={scopeType} onValueChange={(v) => {
                 setScopeType(v || "global");
                 setDeptIds([]);
@@ -144,22 +148,20 @@ export function UploadSkillDialog({ allDepartments, onUploaded }: UploadSkillDia
                     <span className="material-symbols-outlined text-base text-muted-foreground">
                       {scopeType === "global" ? "public" : "corporate_fare"}
                     </span>
-                    <span className="capitalize">
-                      {scopeType === "global" ? "Global" : "Department"}
-                    </span>
+                    <span>{label("scope", scopeType)}</span>
                   </div>
                 </SelectTrigger>
                 <SelectContent className="min-w-[240px]">
                   <SelectItem value="global">
                     <div className="flex items-center gap-2">
                       <span className="material-symbols-outlined text-base text-muted-foreground">public</span>
-                      Global (All Departments)
+                      {t("Global (All Departments)")}
                     </div>
                   </SelectItem>
                   <SelectItem value="department">
                     <div className="flex items-center gap-2">
                       <span className="material-symbols-outlined text-base text-muted-foreground">corporate_fare</span>
-                      Specific Departments
+                      {t("Specific Departments")}
                     </div>
                   </SelectItem>
                 </SelectContent>
@@ -168,7 +170,7 @@ export function UploadSkillDialog({ allDepartments, onUploaded }: UploadSkillDia
 
             {scopeType === "department" && (
               <div className="grid gap-2 animate-in fade-in slide-in-from-top-1">
-                <Label>Target Departments</Label>
+                <Label>{t("Target Departments")}</Label>
                 <div className="bg-secondary/5 rounded-xl border border-border p-3">
                   <div className="max-h-[200px] pr-4 overflow-y-auto custom-scrollbar">
                     <div className="grid grid-cols-1 gap-2">
@@ -205,10 +207,10 @@ export function UploadSkillDialog({ allDepartments, onUploaded }: UploadSkillDia
               <div className="bg-destructive/5 border border-destructive/20 p-4 rounded-lg flex flex-col gap-2">
                 <div className="flex items-center gap-2 text-destructive font-semibold text-sm">
                   <span className="material-symbols-outlined text-lg">warning</span>
-                  Duplicate names detected
+                  {t("Duplicate names detected")}
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Existing skills: {conflictFiles.join(", ")}. Overwrite them?
+                  {t("Existing skills: {names}. Overwrite them?", { names: conflictFiles.join(", ") })}
                 </p>
                 <div className="flex items-center gap-2 mt-2">
                   <input
@@ -218,7 +220,7 @@ export function UploadSkillDialog({ allDepartments, onUploaded }: UploadSkillDia
                     onChange={(e) => setForce(e.target.checked)}
                     className="w-4 h-4 cursor-pointer"
                   />
-                  <Label htmlFor="force-check" className="text-xs cursor-pointer">I confirm to overwrite</Label>
+                  <Label htmlFor="force-check" className="text-xs cursor-pointer">{t("I confirm to overwrite")}</Label>
                 </div>
               </div>
             )}
@@ -226,7 +228,7 @@ export function UploadSkillDialog({ allDepartments, onUploaded }: UploadSkillDia
 
           <DialogFooter>
             <Button type="submit" disabled={uploadLoading || !selectedFiles || (conflictFiles.length > 0 && !force)}>
-              {uploadLoading ? "Processing..." : "Start Upload"}
+              {uploadLoading ? t("Processing...") : t("Start Upload")}
             </Button>
           </DialogFooter>
         </form>

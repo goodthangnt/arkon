@@ -2,6 +2,7 @@
 
 import React from "react";
 import { NotificationItem } from "@/types/notification";
+import { useI18n } from "@/lib/i18n/provider";
 
 type Props = {
   open: boolean;
@@ -11,16 +12,6 @@ type Props = {
   onMarkAllRead: () => void;
   onItemClick: (n: NotificationItem) => void;
 };
-
-function relativeTime(iso: string): string {
-  const date = new Date(iso);
-  const diff = (Date.now() - date.getTime()) / 1000;
-  if (diff < 60) return "just now";
-  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-  if (diff < 604800) return `${Math.floor(diff / 86400)}d ago`;
-  return date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
-}
 
 function typeIcon(type: string): string {
   if (type.includes("approved")) return "check_circle";
@@ -47,6 +38,7 @@ export function NotificationDrawer({
   onMarkAllRead,
   onItemClick,
 }: Props) {
+  const { t, eventText, relativeTime } = useI18n();
   if (!open) return null;
 
   const hasUnread = items.some((n) => !n.read_at);
@@ -56,7 +48,7 @@ export function NotificationDrawer({
       className="fixed inset-0 z-50 flex justify-end"
       onClick={onClose}
       role="dialog"
-      aria-label="Notifications"
+      aria-label={t("Notifications")}
     >
       <div
         className="absolute inset-0 bg-black/30 backdrop-blur-[1px]"
@@ -71,7 +63,7 @@ export function NotificationDrawer({
             <span className="material-symbols-outlined text-muted-foreground" style={{ fontSize: 20 }}>
               notifications
             </span>
-            <h2 className="text-sm font-semibold">Notifications</h2>
+            <h2 className="text-sm font-semibold">{t("Notifications")}</h2>
           </div>
           <div className="flex items-center gap-1">
             {hasUnread && (
@@ -80,14 +72,14 @@ export function NotificationDrawer({
                 onClick={onMarkAllRead}
                 className="text-xs text-primary hover:underline px-2 py-1"
               >
-                Mark all read
+                {t("Mark all read")}
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
               className="w-7 h-7 flex items-center justify-center rounded hover:bg-secondary"
-              aria-label="Close"
+              aria-label={t("Close")}
             >
               <span className="material-symbols-outlined" style={{ fontSize: 18 }}>
                 close
@@ -98,10 +90,10 @@ export function NotificationDrawer({
 
         <div className="flex-1 overflow-y-auto">
           {loading && items.length === 0 ? (
-            <div className="p-6 text-center text-sm text-muted-foreground">Loading…</div>
+            <div className="p-6 text-center text-sm text-muted-foreground">{t("Loading…")}</div>
           ) : items.length === 0 ? (
             <div className="p-10 text-center text-sm text-muted-foreground">
-              No notifications yet.
+              {t("No notifications yet.")}
             </div>
           ) : (
             <ul className="divide-y divide-border">
@@ -126,10 +118,12 @@ export function NotificationDrawer({
                           n.read_at ? "text-muted-foreground" : "font-medium"
                         }`}
                       >
-                        {n.subject}
+                        {eventText("notification", n.type, "subject", n.subject)}
                       </p>
                       {n.body && (
-                        <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">{n.body}</p>
+                        <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">
+                          {eventText("notification", n.type, "body", n.body)}
+                        </p>
                       )}
                       <p className="text-[11px] text-muted-foreground mt-1 tabular-nums">
                         {relativeTime(n.created_at)}
@@ -138,7 +132,7 @@ export function NotificationDrawer({
                     {!n.read_at && (
                       <span
                         className="shrink-0 mt-1 w-2 h-2 rounded-full bg-primary"
-                        aria-label="Unread"
+                        aria-label={t("Unread")}
                       />
                     )}
                   </button>

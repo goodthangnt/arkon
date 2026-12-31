@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useI18n } from "@/lib/i18n/provider";
 import {
   Dialog,
   DialogContent,
@@ -25,6 +26,7 @@ export function SkillDetailDialog({
   onClose,
 }: SkillDetailDialogProps) {
   const { user, hasPermission,canAccess } = useAuth();
+  const { t } = useI18n();
   const [versions, setVersions] = useState<{ version_number: number }[]>([]);
   const [activeContributionId, setActiveContributionId] = useState<string | null>(null);
 
@@ -51,12 +53,12 @@ export function SkillDetailDialog({
                   <span className="material-symbols-outlined text-primary">edit_note</span>
                 </div>
                 <div>
-                  <DialogTitle className="text-xl font-heading">Editing Contribution</DialogTitle>
-                  <p className="text-xs text-muted-foreground font-manrope">Draft Mode</p>
+                  <DialogTitle className="text-xl font-heading">{t("Editing Contribution")}</DialogTitle>
+                  <p className="text-xs text-muted-foreground font-manrope">{t("Draft Mode")}</p>
                 </div>
               </div>
               <Button variant="ghost" size="sm" onClick={() => setActiveContributionId(null)}>
-                <span className="material-symbols-outlined text-sm mr-1">close</span> Close Editor
+                <span className="material-symbols-outlined text-sm mr-1">close</span> {t("Close Editor")}
               </Button>
             </div>
           </DialogHeader>
@@ -65,7 +67,7 @@ export function SkillDetailDialog({
               contributionId={activeContributionId} 
               mode="edit"
               onSubmitted={() => {
-                alert("Contribution submitted successfully!");
+                alert(t("Contribution submitted successfully!"));
                 setActiveContributionId(null);
                 onClose();
               }}
@@ -87,7 +89,7 @@ export function SkillDetailDialog({
               </div>
               <div>
                 <DialogTitle className="text-xl font-heading">{skillName}</DialogTitle>
-                <p className="text-xs text-muted-foreground font-manrope">Package Explorer</p>
+                <p className="text-xs text-muted-foreground font-manrope">{t("Package Explorer")}</p>
               </div>
             </div>
             <div className="flex items-center gap-3">

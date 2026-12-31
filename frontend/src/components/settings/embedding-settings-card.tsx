@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
+import { TEST_TIMEOUT_MS } from "./omniroute-card";
 
 type EmbeddingSpec = {
   id: string;
@@ -13,7 +15,8 @@ type EmbeddingSpec = {
   label: string;
   cost_per_1m_tokens: number | null;
   notes: string | null;
-  api_key_configured: boolean;
+  api_key_configured: boolean; // a switch to this model needs no new key
+  via_router: boolean;
 };
 
 type CatalogResp = {
@@ -37,63 +40,61 @@ type JobResp = {
   error_message: string | null;
 };
 
-export function EmbeddingSettingsCard() {
+export function EmbeddingSettingsCard({
+  routerAddress,
+  revision,
+  onChanged,
+}: {
+  routerAddress: string | null; // of the saved OmniRoute connection
+  revision: number; // reloads the card when it changes
+  onChanged: () => void;
+}) {
+  const { t, rich, serverText } = useI18n();
   const [catalog, setCatalog] = useState<CatalogResp | null>(null);
   const [status, setStatus] = useState<StatusResp | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  // Masked keys per provider, e.g. {"google": "••••••••P258"}. Loaded from
-  // /api/settings; the bullet character means "key already saved server-side".
-  const [maskedKeys, setMaskedKeys] = useState<Record<string, string>>({});
+  const [address, setAddress] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
     void refresh();
-  }, []);
-
-  // When the user picks a different model, prefill the input with that
-  // provider's masked key (or empty if none).
-  useEffect(() => {
-    const provider = catalog?.specs.find((s) => s.id === selected)?.provider;
-    setApiKey(provider ? maskedKeys[provider] ?? "" : "");
-  }, [selected, maskedKeys, catalog]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revision]);
 
   // Poll active job every 2s while one is running.
   useEffect(() => {
     const job = status?.current_job;
     if (!job || (job.status !== "pending" && job.status !== "running")) return;
-    const t = setInterval(() => {
+    const timer = setInterval(() => {
       void refreshStatus();
     }, 2000);
-    return () => clearInterval(t);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status?.current_job?.id, status?.current_job?.status]);
 
   async function refresh() {
     try {
-      const [c, s, settings] = await Promise.all([
+      const [c, s] = await Promise.all([
         api<CatalogResp>("/api/settings/embeddings/catalog"),
         api<StatusResp>("/api/settings/embeddings/status"),
-        api<Record<string, unknown>>("/api/settings"),
       ]);
       setCatalog(c);
       setStatus(s);
-      const masked: Record<string, string> = {};
-      for (const provider of new Set(c.specs.map((sp) => sp.provider))) {
-        const v = settings[`embedding_api_key__${provider}`];
-        if (typeof v === "string" && v.length > 0) masked[provider] = v;
-      }
-      setMaskedKeys(masked);
-      if (!selected) setSelected(c.active_spec_id ?? c.specs[0]?.id ?? null);
+      setSelected((prev) => prev ?? c.active_spec_id);
+      setError("");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load embedding catalog");
+      setError(e instanceof Error ? e.message : t("Failed to load the models"));
     }
   }
 
   async function refreshStatus() {
     try {
       const s = await api<StatusResp>("/api/settings/embeddings/status");
-      setStatus(s);
+      const running = s.current_job?.status === "pending" || s.current_job?.status === "running";
+      if (running) setStatus(s);
+      else onChanged(); // the model in use may be another one now
     } catch {
       // ignore — keep last known
     }
@@ -104,13 +105,16 @@ export function EmbeddingSettingsCard() {
   const jobBusy = job && (job.status === "pending" || job.status === "running");
   const isActiveSelected = selectedSpec?.id === catalog?.active_spec_id;
   const willSwitch = !!selectedSpec && !isActiveSelected;
-  // The current input value is "the saved masked one" if it contains the
-  // bullet character — in that case treat it as "no change".
-  const isMaskedKey = apiKey.includes("•");
-  const hasNewKey = apiKey.trim().length > 0 && !isMaskedKey;
+  // A model that runs through OmniRoute uses the connection saved in its card. Only if
+  // there is none yet, the address and key are entered here.
+  const viaRouter = !!selectedSpec?.via_router;
+  const needsAddress = viaRouter && !isActiveSelected && !routerAddress;
+  const showsKey = !!selectedSpec && (!viaRouter || needsAddress);
+  const hasNewKey = showsKey && apiKey.trim().length > 0;
   const canSave =
     !!selectedSpec &&
     !jobBusy &&
+    (!needsAddress || address.trim().length > 0) &&
     (hasNewKey || (willSwitch && selectedSpec.api_key_configured));
 
   async function handleSave() {
@@ -118,27 +122,22 @@ export function EmbeddingSettingsCard() {
     setSaving(true);
     setError("");
     try {
-      // 1. Save API key for this provider only if user typed a new one.
-      if (hasNewKey) {
-        await api("/api/settings", {
-          method: "PUT",
-          body: {
-            settings: {
-              [`embedding_api_key__${selectedSpec.provider}`]: apiKey.trim(),
-            },
-          },
-        });
-      }
-      // 2. Trigger switch if the selected model differs from active.
-      if (willSwitch) {
-        await api("/api/settings/embeddings/switch", {
-          method: "POST",
-          body: { model_spec_id: selectedSpec.id },
-        });
-      }
-      await refresh();
+      // The server tests the model first. A new key alone needs no rebuild.
+      await api("/api/settings/embeddings/switch", {
+        method: "POST",
+        timeoutMs: TEST_TIMEOUT_MS,
+        body: {
+          model_spec_id: selectedSpec.id,
+          reembed: willSwitch,
+          ...(hasNewKey ? { api_key: apiKey.trim() } : {}),
+          ...(needsAddress ? { base_url: address.trim() } : {}),
+        },
+      });
+      setApiKey("");
+      setAddress("");
+      onChanged();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Save failed");
+      setError(e instanceof Error ? e.message : t("Save failed"));
     } finally {
       setSaving(false);
     }
@@ -152,14 +151,18 @@ export function EmbeddingSettingsCard() {
       });
       await refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Cancel failed");
+      setError(e instanceof Error ? e.message : t("Cancel failed"));
     }
   }
 
   if (!catalog || !status) {
     return (
       <div className="bg-card rounded-xl p-6 border border-border shadow-sahara">
-        <p className="text-sm text-muted-foreground">Loading embedding catalog…</p>
+        {error ? (
+          <p className="text-sm text-destructive">{error}</p>
+        ) : (
+          <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
+        )}
       </div>
     );
   }
@@ -171,9 +174,9 @@ export function EmbeddingSettingsCard() {
           <span className="material-symbols-outlined text-primary text-base">data_array</span>
         </div>
         <div className="flex-1">
-          <h3 className="text-base font-semibold text-foreground">Embedding Model</h3>
+          <h3 className="text-base font-semibold text-foreground">{t("Search model")}</h3>
           <p className="text-xs text-muted-foreground">
-            Choose a model and save its API key.
+            {t("Finds the right passages for a question. Changing the model rebuilds the search data of the whole wiki.")}
           </p>
         </div>
       </div>
@@ -183,10 +186,14 @@ export function EmbeddingSettingsCard() {
         <div className="mb-4 p-3 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800">
           <div className="flex items-center justify-between text-xs mb-1.5">
             <span>
-              Migrating to <strong>{job.model_spec_id}</strong> — {job.done_pages}/{job.total_pages} pages
+              {rich("Rebuilding the search data for {model}: {done} of {total} pages", {
+                model: <strong>{job.model_spec_id}</strong>,
+                done: job.done_pages,
+                total: job.total_pages,
+              })}
             </span>
             <button onClick={cancelJob} className="text-xs underline hover:no-underline">
-              Cancel
+              {t("Cancel")}
             </button>
           </div>
           <div className="h-2 rounded bg-blue-100 dark:bg-blue-900 overflow-hidden">
@@ -204,7 +211,8 @@ export function EmbeddingSettingsCard() {
 
       {job?.status === "failed" && (
         <div className="mb-4 p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-xs">
-          <strong>Migration failed:</strong> {job.error_message || "unknown"}
+          <strong>{t("The search data could not be rebuilt:")}</strong>{" "}
+          {serverText(job.error_message) || t("Unknown")}
         </div>
       )}
 
@@ -225,14 +233,19 @@ export function EmbeddingSettingsCard() {
                 name="embedding-spec"
                 value={spec.id}
                 checked={isChecked}
-                onChange={() => setSelected(spec.id)}
-                disabled={!!jobBusy}
+                onChange={() => {
+                  setSelected(spec.id);
+                  setApiKey(""); // it belongs to the provider chosen before
+                }}
+                disabled={!!jobBusy || saving}
               />
               <span className="text-sm font-medium flex-1">{spec.model_id}</span>
-              <span className="text-xs text-muted-foreground">{spec.provider}</span>
+              <span className="text-xs text-muted-foreground">
+                {spec.via_router ? "OmniRoute" : spec.provider}
+              </span>
               {isActive && (
                 <span className="text-[10px] uppercase tracking-wide bg-green-500/15 text-green-700 dark:text-green-400 px-1.5 py-0.5 rounded">
-                  Active
+                  {t("Active||model in use")}
                 </span>
               )}
             </label>
@@ -240,24 +253,45 @@ export function EmbeddingSettingsCard() {
         })}
       </div>
 
-      {/* API key */}
-      {selectedSpec && (
+      {viaRouter && !needsAddress && (
+        <p className="mb-4 text-xs text-muted-foreground">
+          {isActiveSelected
+            ? t("Change the address and API key of this model in the OmniRoute card.")
+            : t("This model uses the saved OmniRoute connection: {address}", { address: routerAddress ?? "" })}
+        </p>
+      )}
+      {needsAddress && (
         <div className="mb-4 flex flex-col gap-1.5">
-          <Label className="text-xs">
-            API key for {selectedSpec.provider}
+          <Label htmlFor="embedding-address" className="text-xs">{t("Address of OmniRoute")}</Label>
+          <Input
+            id="embedding-address"
+            type="url"
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+            // i18n-ignore: example
+            placeholder="http://router.example/v1"
+            className="bg-background"
+          />
+        </div>
+      )}
+
+      {/* API key */}
+      {showsKey && (
+        <div className="mb-4 flex flex-col gap-1.5">
+          <Label htmlFor="embedding-key" className="text-xs">
+            {t("API key for {provider}", { provider: viaRouter ? "OmniRoute" : selectedSpec.provider })}
             {selectedSpec.api_key_configured && (
-              <span className="ml-2 text-green-600 dark:text-green-400">✓ saved</span>
+              <span className="ml-2 text-green-600 dark:text-green-400">✓ {t("saved")}</span>
             )}
           </Label>
           <Input
-            type={isMaskedKey ? "text" : "password"}
+            id="embedding-key"
+            type="password"
+            autoComplete="new-password"
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
-            onFocus={() => {
-              if (isMaskedKey) setApiKey("");
-            }}
             placeholder={
-              selectedSpec.api_key_configured ? "Replace existing key…" : "Paste API key"
+              selectedSpec.api_key_configured ? t("Replace existing key…") : t("Paste API key")
             }
             className="bg-background"
           />
@@ -271,7 +305,7 @@ export function EmbeddingSettingsCard() {
           onClick={handleSave}
           className="bg-primary text-primary-foreground px-4 py-2 rounded-lg text-sm font-medium hover:bg-primary/90 disabled:opacity-50"
         >
-          {saving ? "Saving…" : "Save"}
+          {saving ? t("Testing and saving…") : t("Save")}
         </button>
         {error && <p className="text-xs text-destructive">{error}</p>}
       </div>

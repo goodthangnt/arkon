@@ -4,6 +4,7 @@ import React from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -58,6 +59,7 @@ export function KnowledgeTable({
   search,
   onSearch,
 }: Props) {
+  const { t, formatDate } = useI18n();
   const [actionError, setActionError] = React.useState<string | null>(null);
   const [editSource, setEditSource] = React.useState<Source | null>(null);
   const [reviewPlanSource, setReviewPlanSource] = React.useState<Source | null>(null);
@@ -67,13 +69,13 @@ export function KnowledgeTable({
   const router = useRouter();
 
   const handleDelete = async (id: string) => {
-    if (!confirm("Delete this document? This cannot be undone.")) return;
+    if (!confirm(t("Delete this document? This cannot be undone."))) return;
     setActionError(null);
     try {
       await api(`/api/sources/${id}`, { method: "DELETE" });
       onRefresh();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Failed to delete");
+      setActionError(err instanceof Error ? err.message : t("Failed to delete"));
     }
   };
 
@@ -84,7 +86,7 @@ export function KnowledgeTable({
       await api(`/api/sources/${id}/retry`, { method: "POST" });
       onRefresh();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Failed to retry");
+      setActionError(err instanceof Error ? err.message : t("Failed to retry"));
     } finally {
       setRetryingIds((prev) => { const s = new Set(prev); s.delete(id); return s; });
     }
@@ -115,7 +117,7 @@ export function KnowledgeTable({
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search documents..."
+              placeholder={t("Search documents...")}
               className="h-9 pl-9 pr-3 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary/50 w-[260px] placeholder:text-muted-foreground/60"
             />
             {searchInput && (
@@ -130,7 +132,7 @@ export function KnowledgeTable({
           </div>
         </form>
         <span className="text-xs text-muted-foreground tabular-nums">
-          {total} document{total !== 1 ? "s" : ""}
+          {total === 1 ? t("{n} document", { n: total }) : t("{n} documents", { n: total })}
         </span>
       </div>
 
@@ -145,22 +147,22 @@ export function KnowledgeTable({
         ) : sources.length === 0 ? (
           <EmptyState
             icon="cloud_upload"
-            title={search ? "No results found" : "No documents found"}
-            description={search ? `No documents matching "${search}"` : "Upload documents to start building your knowledge base."}
+            title={search ? t("No results found") : t("No documents found")}
+            description={search ? t("No documents matching \"{query}\"", { query: search }) : t("Upload documents to start building your knowledge base.")}
           />
         ) : (
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">Document</TableHead>
-                <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">Category</TableHead>
-                <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">Visibility</TableHead>
-                <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">Department</TableHead>
-                <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">Pages</TableHead>
-                <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">Wiki</TableHead>
-                <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">Contributed By</TableHead>
-                <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">Status</TableHead>
-                <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">Created</TableHead>
+                <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Document")}</TableHead>
+                <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Category||column")}</TableHead>
+                <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Visibility||column")}</TableHead>
+                <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Department")}</TableHead>
+                <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Pages||number of pages")}</TableHead>
+                <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Wiki")}</TableHead>
+                <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Contributed By")}</TableHead>
+                <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Status")}</TableHead>
+                <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Created")}</TableHead>
                 <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground text-right w-[60px]"></TableHead>
               </TableRow>
             </TableHeader>
@@ -203,9 +205,9 @@ export function KnowledgeTable({
                         <Badge
                           variant="secondary"
                           className="text-[10px] font-medium h-5 px-2"
-                          title="Keep verbatim — skip wiki generation"
+                          title={t("Keep verbatim — skip wiki generation")}
                         >
-                          Verbatim
+                          {t("Verbatim")}
                         </Badge>
                       )}
                     </div>
@@ -227,7 +229,7 @@ export function KnowledgeTable({
                         ))}
                       </div>
                     ) : (
-                      <span className="text-xs text-muted-foreground/50 italic">Global</span>
+                      <span className="text-xs text-muted-foreground/50 italic">{t("Global")}</span>
                     )}
                   </TableCell>
 
@@ -266,9 +268,7 @@ export function KnowledgeTable({
                   {/* Created date */}
                   <TableCell>
                     <span className="text-xs text-muted-foreground tabular-nums">
-                      {new Date(source.created_at).toLocaleDateString("en-US", {
-                        month: "short", day: "numeric", year: "numeric",
-                      })}
+                      {formatDate(source.created_at)}
                     </span>
                   </TableCell>
 
@@ -281,7 +281,7 @@ export function KnowledgeTable({
                       <DropdownMenuContent align="end">
                         <DropdownMenuItem onClick={() => router.push(`/wiki/source/${source.id}`)}>
                           <span className="material-symbols-outlined mr-2" style={{ fontSize: 16 }}>visibility</span>
-                          View
+                          {t("View")}
                         </DropdownMenuItem>
                         {source.status === "ready" && (
                           <DropdownMenuItem
@@ -293,20 +293,20 @@ export function KnowledgeTable({
                             }}
                           >
                             <span className="material-symbols-outlined mr-2" style={{ fontSize: 16 }}>cloud_download</span>
-                            Download
+                            {t("Download")}
                           </DropdownMenuItem>
                         )}
                         <DropdownMenuSeparator />
                         <DropdownMenuItem onClick={() => setEditSource(source)}>
                           <span className="material-symbols-outlined mr-2" style={{ fontSize: 16 }}>edit</span>
-                          Edit
+                          {t("Edit")}
                         </DropdownMenuItem>
                         {source.status === "plan_ready" && (
                           <DropdownMenuItem onClick={() => setReviewPlanSource(source)}>
                             <span className="material-symbols-outlined mr-2 text-blue-500" style={{ fontSize: 16 }}>
                               fact_check
                             </span>
-                            Review Plan
+                            {t("Review Plan")}
                           </DropdownMenuItem>
                         )}
                         {source.status === "awaiting_approval" && (
@@ -314,7 +314,7 @@ export function KnowledgeTable({
                             <span className="material-symbols-outlined mr-2 text-orange-500" style={{ fontSize: 16 }}>
                               scale
                             </span>
-                            Review Size
+                            {t("Review Size")}
                           </DropdownMenuItem>
                         )}
                         {source.status === "error" && (
@@ -325,7 +325,7 @@ export function KnowledgeTable({
                             <span className={`material-symbols-outlined mr-2 ${retryingIds.has(source.id) ? "animate-spin" : ""}`} style={{ fontSize: 16 }}>
                               refresh
                             </span>
-                            {retryingIds.has(source.id) ? "Retrying..." : "Retry"}
+                            {retryingIds.has(source.id) ? t("Retrying...") : t("Retry")}
                           </DropdownMenuItem>
                         )}
                         <DropdownMenuSeparator />
@@ -334,7 +334,7 @@ export function KnowledgeTable({
                           className="text-destructive"
                         >
                           <span className="material-symbols-outlined mr-2" style={{ fontSize: 16 }}>delete</span>
-                          Delete
+                          {t("Delete")}
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -350,7 +350,7 @@ export function KnowledgeTable({
       {totalPages > 1 && (
         <div className="flex items-center justify-between mt-3">
           <span className="text-xs text-muted-foreground">
-            Page {page} of {totalPages}
+            {t("Page {page} of {total}", { page, total: totalPages })}
           </span>
           <div className="flex items-center gap-1">
             <Button

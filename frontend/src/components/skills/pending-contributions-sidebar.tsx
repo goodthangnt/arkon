@@ -4,6 +4,7 @@ import React, { useEffect, useCallback, useState } from "react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
+import { useI18n } from "@/lib/i18n/provider";
 
 export type PendingContribution = {
   id: string;
@@ -30,6 +31,7 @@ export function PendingContributionsSidebar({
   skillId,
 }: PendingContributionsSidebarProps) {
   const { canAccess, hasPermission } = useAuth();
+  const { t, formatDateTime } = useI18n();
   const [internalContributions, setInternalContributions] = useState<PendingContribution[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -66,7 +68,7 @@ export function PendingContributionsSidebar({
       <div className="flex items-center justify-between mb-4">
         <h4 className="text-sm font-semibold text-foreground tracking-tight flex items-center gap-2">
           <span className="material-symbols-outlined text-primary/70 text-sm">rate_review</span>
-          Pending Review
+          {t("Pending Review")}
         </h4>
         <span className="bg-primary/10 text-primary text-[10px] font-bold px-2 py-0.5 rounded-full">
           {contributions.length}
@@ -84,7 +86,7 @@ export function PendingContributionsSidebar({
           >
             <div className="flex items-center justify-between w-full gap-2">
               <span className="text-[13px] font-bold text-foreground truncate group-hover:text-primary transition-colors font-manrope">
-                {c.skill_id ? c.title : `Create skill: ${c.title || "Untitled Skill"}`}
+                {c.skill_id ? c.title : t("Create skill: {title}", { title: c.title || t("Untitled Skill") })}
               </span>
               <span className="material-symbols-outlined text-[14px] text-muted-foreground/20 group-hover:text-primary/40 transition-all">
                 arrow_forward
@@ -92,18 +94,11 @@ export function PendingContributionsSidebar({
             </div>
             <div className="flex items-center gap-2 w-full">
               <span className="text-[10px] text-muted-foreground/60 truncate font-medium">
-                by {c.contributor_name}
+                {t("by {name}", { name: c.contributor_name })}
               </span>
               <span className="text-[10px] text-muted-foreground/30">•</span>
               <span className="text-[10px] text-muted-foreground/40 font-medium">
-                {new Date(c.created_at).toLocaleString('en-GB', { 
-                  day: '2-digit', 
-                  month: '2-digit', 
-                  year: 'numeric', 
-                  hour: '2-digit', 
-                  minute: '2-digit',
-                  hour12: false 
-                }).replace(',', '')}
+                {formatDateTime(c.created_at)}
               </span>
             </div>
           </button>

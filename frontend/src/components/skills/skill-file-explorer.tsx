@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useMemo } from "react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useI18n } from "@/lib/i18n/provider";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -28,6 +29,7 @@ type SkillFileExplorerProps = {
 };
 
 export function SkillFileExplorer({ skillId, version }: SkillFileExplorerProps) {
+  const { t, formatNumber } = useI18n();
   const [files, setFiles] = useState<SkillFile[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -125,11 +127,11 @@ export function SkillFileExplorer({ skillId, version }: SkillFileExplorerProps) 
       setContent(cleanedContent);
     } catch (err) {
       console.error("[FileExplorer] Failed to load file content:", err);
-      setContent("Error loading file content.");
+      setContent(t("Error loading file content."));
     } finally {
       setContentLoading(false);
     }
-  }, [skillId, version]);
+  }, [skillId, version, t]);
 
   useEffect(() => {
     setFiles([]);
@@ -228,9 +230,10 @@ export function SkillFileExplorer({ skillId, version }: SkillFileExplorerProps) 
   };
 
   const formatSize = (bytes: number) => {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    const oneDecimal = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
+    if (bytes < 1024) return `${formatNumber(bytes)} B`;
+    if (bytes < 1024 * 1024) return `${formatNumber(bytes / 1024, oneDecimal)} KB`;
+    return `${formatNumber(bytes / (1024 * 1024), oneDecimal)} MB`;
   };
 
   return (
@@ -240,7 +243,7 @@ export function SkillFileExplorer({ skillId, version }: SkillFileExplorerProps) 
         <div className="h-[61px] px-5 border-b border-border bg-secondary/10 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <span className="material-symbols-outlined text-sm text-primary/70">account_tree</span>
-            <h4 className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">Skill Explorer</h4>
+            <h4 className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">{t("Skill Explorer")}</h4>
           </div>
           
         </div>
@@ -254,7 +257,7 @@ export function SkillFileExplorer({ skillId, version }: SkillFileExplorerProps) 
           ) : files.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-40 opacity-40 text-center px-4">
               <span className="material-symbols-outlined text-4xl mb-2">folder_open</span>
-              <p className="text-xs font-medium">No files available in this package.</p>
+              <p className="text-xs font-medium">{t("No files available in this package.")}</p>
             </div>
           ) : (
             renderTree(fileTree)
@@ -281,7 +284,7 @@ export function SkillFileExplorer({ skillId, version }: SkillFileExplorerProps) 
                     onClick={() => navigator.clipboard.writeText(content)}
                   >
                     <span className="material-symbols-outlined text-xs">content_copy</span>
-                    Copy
+                    {t("Copy")}
                   </Button>
                 )}
                 <div className="flex flex-col items-end">
@@ -298,7 +301,7 @@ export function SkillFileExplorer({ skillId, version }: SkillFileExplorerProps) 
               {contentLoading ? (
                 <div className="flex flex-col items-center justify-center h-full gap-4">
                   <span className="material-symbols-outlined animate-spin text-primary/30 text-5xl">progress_activity</span>
-                  <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-widest">Loading content...</p>
+                  <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-widest">{t("Loading content...")}</p>
                 </div>
               ) : content === "__FILE_TOO_LARGE__" ? (
                 <div className="flex flex-col items-center justify-center h-full gap-5 bg-yellow-500/5 text-yellow-600">
@@ -306,8 +309,8 @@ export function SkillFileExplorer({ skillId, version }: SkillFileExplorerProps) 
                     <span className="material-symbols-outlined text-5xl">warning</span>
                   </div>
                   <div className="text-center">
-                    <p className="text-sm font-bold uppercase tracking-widest">File Too Large</p>
-                    <p className="text-xs mt-1 opacity-70">This file exceeds the 2MB preview limit.</p>
+                    <p className="text-sm font-bold uppercase tracking-widest">{t("File Too Large")}</p>
+                    <p className="text-xs mt-1 opacity-70">{t("This file exceeds the 2MB preview limit.")}</p>
                   </div>
                 </div>
               ) : content !== null ? (
@@ -330,8 +333,8 @@ export function SkillFileExplorer({ skillId, version }: SkillFileExplorerProps) 
                     <span className="material-symbols-outlined text-5xl">visibility_off</span>
                   </div>
                   <div className="text-center">
-                    <p className="text-sm font-bold uppercase tracking-widest">No Preview Available</p>
-                    <p className="text-xs mt-1 text-muted-foreground">Binary or non-text files cannot be previewed.</p>
+                    <p className="text-sm font-bold uppercase tracking-widest">{t("No Preview Available")}</p>
+                    <p className="text-xs mt-1 text-muted-foreground">{t("Binary or non-text files cannot be previewed.")}</p>
                   </div>
                 </div>
               )}
@@ -343,8 +346,8 @@ export function SkillFileExplorer({ skillId, version }: SkillFileExplorerProps) 
               <span className="material-symbols-outlined text-8xl text-primary/40">account_tree</span>
             </div>
             <div className="text-center">
-              <p className="text-2xl font-serif text-foreground">Skill Explorer</p>
-              <p className="text-xs mt-2 uppercase tracking-widest font-bold">Select a file from the tree to preview its content</p>
+              <p className="text-2xl font-serif text-foreground">{t("Skill Explorer")}</p>
+              <p className="text-xs mt-2 uppercase tracking-widest font-bold">{t("Select a file from the tree to preview its content")}</p>
             </div>
           </div>
         )}

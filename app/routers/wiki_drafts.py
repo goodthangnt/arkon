@@ -763,7 +763,10 @@ async def approve_draft(
     action_label = "created" if draft.draft_kind == "create" else "approved"
     await log_audit(
         db, user, "update", "wiki_draft", str(draft.id),
-        reason=f"{action_label} draft for: {page.slug}",
+        reason=(
+            f"created draft for: {page.slug}" if draft.draft_kind == "create"
+            else f"approved draft for: {page.slug}"
+        ),
     )
     # Keep _index and _log fresh after content lands.
     scope_type = page.scope_type or "global"

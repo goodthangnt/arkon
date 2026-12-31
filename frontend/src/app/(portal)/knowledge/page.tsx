@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { api } from "@/lib/api";
 import { useDocumentUploads } from "@/lib/document-uploads";
+import { useI18n } from "@/lib/i18n/provider";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -34,7 +35,8 @@ export type Source = {
   source_type?: string;
   status: string;
   progress?: number;
-  progress_message?: string;
+  progress_message?: string | null;
+  error_message?: string | null;
   page_count?: number;
   wiki_page_count?: number;
   knowledge_type_id?: string;
@@ -58,6 +60,7 @@ type PaginatedSources = {
 };
 
 export default function KnowledgePage() {
+  const { t } = useI18n();
   const [activeTab, setActiveTab] = useState("documents");
   
   const [sources, setSources] = useState<Source[]>([]);
@@ -76,9 +79,9 @@ export default function KnowledgePage() {
   const { items: uploads, running: uploading } = useDocumentUploads();
   const failedUploads = uploads.filter((i) => i.status === "failed").length;
   const finishedUploads = failedUploads + uploads.filter((i) => i.status === "done").length;
-  let uploadLabel = "Upload Document";
-  if (uploading) uploadLabel = `Uploading ${finishedUploads + 1} of ${uploads.length}`;
-  else if (failedUploads > 0) uploadLabel = `Upload Document (${failedUploads} failed)`;
+  let uploadLabel = t("Upload Document");
+  if (uploading) uploadLabel = t("Uploading {n} of {total}", { n: finishedUploads + 1, total: uploads.length });
+  else if (failedUploads > 0) uploadLabel = t("Upload Document ({n} failed)", { n: failedUploads });
 
   const [typeDialogOpen, setTypeDialogOpen] = useState(false);
   const [editType, setEditType] = useState<KnowledgeType | null>(null);
@@ -159,8 +162,8 @@ export default function KnowledgePage() {
   return (
     <>
       <PageHeader
-        title="Knowledge Base"
-        description="Manage and organize your organization's documents and categories."
+        title={t("Knowledge Base")}
+        description={t("Manage and organize your organization's documents and categories.")}
         action={
           activeTab === "documents" ? (
             <Button
@@ -176,7 +179,7 @@ export default function KnowledgePage() {
               className="bg-primary text-primary-foreground hover:bg-primary/90"
             >
               <span className="material-symbols-outlined text-base mr-1">add</span>
-              Add Category
+              {t("Add Category")}
             </Button>
           )
         }
@@ -186,11 +189,11 @@ export default function KnowledgePage() {
         <TabsList className="mb-6">
           <TabsTrigger value="documents" className="gap-2">
             <span className="material-symbols-outlined text-[18px]">files</span>
-            Documents
+            {t("Documents")}
           </TabsTrigger>
           <TabsTrigger value="types" className="gap-2">
             <span className="material-symbols-outlined text-[18px]">category</span>
-            Categories
+            {t("Categories")}
           </TabsTrigger>
         </TabsList>
 

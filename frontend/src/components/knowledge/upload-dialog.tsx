@@ -8,6 +8,8 @@ import {
   validateFile,
   type UploadItem,
 } from "@/lib/upload-queue";
+import { msg } from "@/lib/i18n/dictionary";
+import { useI18n, type I18n } from "@/lib/i18n/provider";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
@@ -46,29 +48,32 @@ type Props = {
 
 const ACCEPT_STRING = ACCEPTED_EXTENSIONS.map((e) => `.${e}`).join(",");
 
-function formatFileSize(bytes: number): string {
+function formatFileSize(bytes: number, formatNumber: I18n["formatNumber"]): string {
+  const oneDecimal = (value: number) =>
+    formatNumber(value, { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false });
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024 * 1024) return `${oneDecimal(bytes / 1024)} KB`;
+  return `${oneDecimal(bytes / (1024 * 1024))} MB`;
 }
 
 const STATUS_VIEW = {
-  queued: { icon: "schedule", label: "Waiting", className: "text-muted-foreground" },
-  uploading: { icon: "progress_activity", label: "Uploading", className: "text-primary" },
-  done: { icon: "check_circle", label: "Uploaded", className: "text-green-600 dark:text-green-400" },
-  failed: { icon: "error", label: "Failed", className: "text-destructive" },
+  queued: { icon: "schedule", label: msg("Waiting"), className: "text-muted-foreground" },
+  uploading: { icon: "progress_activity", label: msg("Uploading"), className: "text-primary" },
+  done: { icon: "check_circle", label: msg("Uploaded"), className: "text-green-600 dark:text-green-400" },
+  failed: { icon: "error", label: msg("Failed"), className: "text-destructive" },
 } as const;
 
 /** Memoized, so a progress update redraws one row and not the whole list. */
 const UploadRow = memo(function UploadRow({ item, removable }: { item: UploadItem; removable: boolean }) {
+  const { t, serverText, formatNumber } = useI18n();
   const { file, status, error } = item;
   const view = STATUS_VIEW[status];
   return (
     <li className="flex items-start gap-2 px-3 py-2 [content-visibility:auto] [contain-intrinsic-size:auto_3rem]">
       <div className="flex-1 min-w-0">
         <p className="text-sm font-medium text-foreground truncate" title={file.name}>{file.name}</p>
-        <p className="text-xs text-muted-foreground">{formatFileSize(file.size)}</p>
-        {error && <p className="text-xs text-destructive break-words">{error}</p>}
+        <p className="text-xs text-muted-foreground">{formatFileSize(file.size, formatNumber)}</p>
+        {error && <p className="text-xs text-destructive break-words">{serverText(error)}</p>}
       </div>
       <span className={`flex items-center gap-1 text-xs shrink-0 ${view.className}`}>
         <span
@@ -78,12 +83,12 @@ const UploadRow = memo(function UploadRow({ item, removable }: { item: UploadIte
         >
           {view.icon}
         </span>
-        {view.label}
+        {t(view.label)}
       </span>
       {removable && (
         <button
           type="button"
-          aria-label={"Remove " + file.name}
+          aria-label={t("Remove {name}", { name: file.name })}
           onClick={() => documentUploads.remove(item.id)}
           className="rounded-md hover:bg-accent/50 text-muted-foreground hover:text-foreground transition-colors shrink-0"
         >
@@ -94,9 +99,8 @@ const UploadRow = memo(function UploadRow({ item, removable }: { item: UploadIte
   );
 });
 
-const fileCount = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
-
 export function UploadDialog({ open, onOpenChange, types, departments, onUploaded }: Props) {
+  const { t, serverText } = useI18n();
   const { items, running, stopping, settings: saved, uploadedCount } = useDocumentUploads();
   // A batch survives leaving this page, so start from the settings it was sent with
   const [typeId, setTypeId] = useState(saved?.typeId ?? "");
@@ -114,12 +118,16 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
   const typeMissing = needsKnowledgeType(items.length, typeId);
 
   const typePlaceholder = items.length > 1
-    ? "Select type (required for multiple files)"
-    : "Select type (optional)";
+    ? t("Select type (required for multiple files)")
+    : t("Select type (optional)");
 
-  let uploadLabel = "Upload";
-  if (done + failed > 0) uploadLabel = `Retry ${fileCount(items.length - done)}`;
-  else if (items.length > 1) uploadLabel = `Upload ${fileCount(items.length)}`;
+  const remaining = items.length - done;
+  let uploadLabel = t("Upload");
+  if (done + failed > 0) {
+    uploadLabel = remaining === 1
+      ? t("Retry {n} file", { n: remaining })
+      : t("Retry {n} files", { n: remaining });
+  } else if (items.length > 1) uploadLabel = t("Upload {n} files", { n: items.length });
 
   const toggleDept = (deptId: string) => {
     setSelectedDepts((prev) =>
@@ -137,11 +145,11 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
     const problems: string[] = [];
     const valid = files.filter((f) => {
       const problem = validateFile(f);
-      if (problem) problems.push(`${f.name}: ${problem}`);
+      if (problem) problems.push(`${f.name}: ${serverText(problem)}`);
       return !problem;
     });
     const duplicates = documentUploads.add(valid);
-    setRejected([...problems, ...duplicates.map((name) => `${name}: already in the list`)]);
+    setRejected([...problems, ...duplicates.map((name) => t("{name}: already in the list", { name }))]);
   };
 
   const handleDrop = (e: React.DragEvent) => {
@@ -179,13 +187,13 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="text-xl font-heading">Upload Document</DialogTitle>
+          <DialogTitle className="text-xl font-heading">{t("Upload Document")}</DialogTitle>
         </DialogHeader>
 
         <div className="flex flex-col gap-4 mt-2 min-w-0">
           {/* Drag & drop zone */}
           <div className="flex flex-col gap-2 min-w-0">
-            <Label>Files</Label>
+            <Label>{t("Files")}</Label>
             <div
               onDrop={handleDrop}
               onDragOver={handleDragOver}
@@ -227,16 +235,16 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
               </div>
               <div className="text-center">
                 <p className="text-sm text-foreground font-medium">
-                  {dragOver ? "Drop files here" : "Drag & drop or click to browse"}
+                  {dragOver ? t("Drop files here") : t("Drag & drop or click to browse")}
                 </p>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  PDF, DOCX, XLSX, CSV, TXT, MD, PPTX · Max 50 MB each
+                  {t("PDF, DOCX, XLSX, CSV, TXT, MD, PPTX · Max 50 MB each")}
                 </p>
               </div>
             </div>
 
             {items.length > 0 && (
-              <ul className="border rounded-lg divide-y max-h-60 overflow-y-auto bg-background" aria-label="Selected files">
+              <ul className="border rounded-lg divide-y max-h-60 overflow-y-auto bg-background" aria-label={t("Selected files")}>
                 {items.map((item) => (
                   <UploadRow key={item.id} item={item} removable={!running && item.status !== "done"} />
                 ))}
@@ -247,12 +255,12 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
               <div className="flex flex-col gap-1">
                 <progress
                   className="w-full h-2 appearance-none rounded-full overflow-hidden bg-muted [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary [&::-moz-progress-bar]:bg-primary"
-                  aria-label="Upload progress"
+                  aria-label={t("Upload progress")}
                   max={items.length}
                   value={done + failed}
                 />
                 <p aria-live="polite" className="text-xs text-muted-foreground">
-                  {done} of {items.length} uploaded, {failed} failed
+                  {t("{done} of {total} uploaded, {failed} failed", { done, total: items.length, failed })}
                 </p>
               </div>
             )}
@@ -262,7 +270,7 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
                 role="alert"
                 className="text-destructive text-xs bg-destructive/10 px-3 py-2 rounded-lg max-h-32 overflow-y-auto"
               >
-                <p className="font-medium">Not added:</p>
+                <p className="font-medium">{t("Not added:")}</p>
                 <ul>
                   {rejected.map((message, index) => (
                     <li key={index} className="break-words">{message}</li>
@@ -275,7 +283,7 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
           <fieldset disabled={locked} className="contents">
             {/* Knowledge Type */}
             <div className="flex flex-col gap-2">
-              <Label>Knowledge Type</Label>
+              <Label>{t("Knowledge Type")}</Label>
               <Select value={typeId} disabled={locked} onValueChange={(v) => setTypeId(v ?? "")}>
                 <SelectTrigger className="bg-background w-full">
                   {typeId ? (() => { const t = types.find(x => x.id === typeId); return t ? (
@@ -286,7 +294,7 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
                   ) : <SelectValue placeholder={typePlaceholder} />; })() : <SelectValue placeholder={typePlaceholder} />}
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="">None</SelectItem>
+                  <SelectItem value="">{t("None")}</SelectItem>
                   {types.map((t) => (
                     <SelectItem key={t.id} value={t.id}>
                       <div className="flex items-center gap-2">
@@ -299,7 +307,7 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
               </Select>
               {typeMissing && (
                 <p className="text-xs text-amber-600 dark:text-amber-400">
-                  Files uploaded together share one Knowledge Type. Select it to continue.
+                  {t("Files uploaded together share one Knowledge Type. Select it to continue.")}
                 </p>
               )}
             </div>
@@ -314,24 +322,23 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
                   className="rounded border-border mt-0.5"
                 />
                 <span className="text-sm font-medium text-foreground">
-                  Keep verbatim — skip wiki generation
+                  {t("Keep verbatim — skip wiki generation")}
                 </span>
               </label>
               <p className="text-xs text-muted-foreground ml-6">
-                Use for official or high-fidelity documents (contracts, decrees, regulations).
-                The document is stored and searched exactly as-is, skipping AI summarization or rewriting.
+                {t("Use for official or high-fidelity documents (contracts, decrees, regulations). The document is stored and searched exactly as-is, skipping AI summarization or rewriting.")}
               </p>
             </div>
 
             {/* Department access control */}
             <div className="flex flex-col gap-1.5">
-              <Label>Departments</Label>
+              <Label>{t("Departments")}</Label>
               <p className="text-xs text-muted-foreground">
-                Select which departments can access this document. Leave empty for global access.
+                {t("Select which departments can access this document. Leave empty for global access.")}
               </p>
               <div className="border rounded-lg p-2 max-h-40 overflow-y-auto bg-background">
                 {departments.length === 0 ? (
-                  <span className="text-xs text-muted-foreground">No departments available</span>
+                  <span className="text-xs text-muted-foreground">{t("No departments available")}</span>
                 ) : (
                   departments.map((d) => (
                     <label
@@ -368,7 +375,7 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
               {selectedDepts.length === 0 && (
                 <p className="text-xs text-amber-600 dark:text-amber-400 flex items-start gap-1.5 mt-0.5">
                   <span className="material-symbols-outlined shrink-0" style={{ fontSize: 13, marginTop: 1 }}>warning</span>
-                  No department selected: all employees will be able to read this content. Select a department if it is sensitive.
+                  {t("No department selected: all employees will be able to read this content. Select a department if it is sensitive.")}
                 </p>
               )}
             </div>
@@ -376,17 +383,17 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
 
           {running && (
             <p className="text-xs text-muted-foreground">
-              Uploads continue if you close this window. Keep this browser tab open.
+              {t("Uploads continue if you close this window. Keep this browser tab open.")}
             </p>
           )}
 
           <div className="flex flex-wrap justify-end gap-2 mt-2">
             <Button variant="outline" onClick={() => onOpenChange(false)}>
-              {running ? "Close" : "Cancel"}
+              {running ? t("Close") : t("Cancel")}
             </Button>
             {items.length > 1 && (running ? (
               <Button variant="outline" disabled={stopping} onClick={() => documentUploads.stop()}>
-                {stopping ? "Stopping..." : "Stop"}
+                {stopping ? t("Stopping...") : t("Stop")}
               </Button>
             ) : (
               <Button
@@ -396,7 +403,7 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
                   setRejected([]);
                 }}
               >
-                Clear list
+                {t("Clear list")}
               </Button>
             ))}
             <Button
@@ -409,7 +416,7 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
                   <span className="material-symbols-outlined animate-spin text-sm">
                     progress_activity
                   </span>
-                  Uploading...
+                  {t("Uploading...")}
                 </span>
               ) : (
                 uploadLabel

@@ -1,5 +1,6 @@
 import React from "react";
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -31,6 +32,7 @@ export function EditSourceDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { t, rich } = useI18n();
   const [title, setTitle] = React.useState(source.title);
   const [typeId, setTypeId] = React.useState(source.knowledge_type_id || "");
   const [selectedDepts, setSelectedDepts] = React.useState<string[]>(source.department_ids || []);
@@ -81,7 +83,7 @@ export function EditSourceDialog({
       await api(`/api/sources/${source.id}`, { method: "PATCH", body });
       onSaved();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save");
+      setError(err instanceof Error ? err.message : t("Failed to save"));
     } finally {
       setSaving(false);
     }
@@ -99,12 +101,12 @@ export function EditSourceDialog({
     <Dialog open onOpenChange={onClose}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-xl">Edit Document</DialogTitle>
+          <DialogTitle className="text-xl">{t("Edit Document")}</DialogTitle>
         </DialogHeader>
 
         <div className="flex flex-col gap-4 mt-2">
           <div className="flex flex-col gap-1.5">
-            <Label>Title</Label>
+            <Label>{t("Title")}</Label>
             <Input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -113,23 +115,23 @@ export function EditSourceDialog({
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <Label>Knowledge Type</Label>
+            <Label>{t("Knowledge Type")}</Label>
             <Select value={typeId} onValueChange={(v) => setTypeId(v ?? "")}>
               <SelectTrigger className="bg-background">
-                {typeId ? (() => { const t = types.find(x => x.id === typeId); return t ? (
+                {typeId ? (() => { const type = types.find(x => x.id === typeId); return type ? (
                   <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: t.color }} />
-                    <span>{t.name}</span>
+                    <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: type.color }} />
+                    <span>{type.name}</span>
                   </div>
-                ) : <SelectValue placeholder="No type" />; })() : <SelectValue placeholder="No type" />}
+                ) : <SelectValue placeholder={t("No type")} />; })() : <SelectValue placeholder={t("No type")} />}
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="">No type</SelectItem>
-                {types.map((t) => (
-                  <SelectItem key={t.id} value={t.id}>
+                <SelectItem value="">{t("No type")}</SelectItem>
+                {types.map((type) => (
+                  <SelectItem key={type.id} value={type.id}>
                     <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: t.color }} />
-                      {t.name}
+                      <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: type.color }} />
+                      {type.name}
                     </div>
                   </SelectItem>
                 ))}
@@ -141,20 +143,24 @@ export function EditSourceDialog({
             <div className="rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-1.5">
               <span className="material-symbols-outlined shrink-0" style={{ fontSize: 14, marginTop: 1 }}>info</span>
               <span>
-                Tài liệu đang được xử lý. Bạn có thể đổi <strong>tên</strong> và <strong>loại tri thức</strong>, nhưng <strong>phòng ban</strong> chỉ đổi được sau khi xử lý xong (hoặc thất bại) — để tránh wiki page bị ghi nhầm phạm vi.
+                {rich("This document is being processed. You can change its {title} and {type}, but its {departments} can only be changed after processing finishes or fails, so that wiki pages are not saved in the wrong scope.", {
+                  title: <strong>{t("title||field in a sentence")}</strong>,
+                  type: <strong>{t("knowledge type||field in a sentence")}</strong>,
+                  departments: <strong>{t("departments||field in a sentence")}</strong>,
+                })}
               </span>
             </div>
           )}
 
           {/* Multi-department selection */}
           <div className="flex flex-col gap-1.5">
-            <Label className={inFlight ? "text-muted-foreground" : ""}>Departments</Label>
+            <Label className={inFlight ? "text-muted-foreground" : ""}>{t("Departments")}</Label>
             <p className="text-xs text-muted-foreground">
-              Select which departments can access this document. Leave empty for global access.
+              {t("Select which departments can access this document. Leave empty for global access.")}
             </p>
             <div className={`border rounded-lg p-2 max-h-40 overflow-y-auto bg-background ${inFlight ? "opacity-60" : ""}`}>
               {departments.length === 0 ? (
-                <span className="text-xs text-muted-foreground">No departments available</span>
+                <span className="text-xs text-muted-foreground">{t("No departments available")}</span>
               ) : (
                 departments.map((d) => (
                   <label
@@ -198,7 +204,7 @@ export function EditSourceDialog({
             {selectedDepts.length === 0 && (
               <p className="text-xs text-amber-600 dark:text-amber-400 flex items-start gap-1.5 mt-0.5">
                 <span className="material-symbols-outlined shrink-0" style={{ fontSize: 13, marginTop: 1 }}>warning</span>
-                No department selected: all employees will be able to read this content. Select a department if it is sensitive.
+                {t("No department selected: all employees will be able to read this content. Select a department if it is sensitive.")}
               </p>
             )}
           </div>
@@ -206,12 +212,12 @@ export function EditSourceDialog({
           {pendingConfirm && (
             <div className="rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/30 p-3 flex flex-col gap-3">
               <p className="text-sm text-amber-800 dark:text-amber-300">
-                Đổi phòng ban sẽ chuyển các trang wiki của tài liệu sang phòng ban mới. Trong lúc chuyển, các trang này tạm thời không xem được. Tiếp tục?
+                {t("Changing the departments moves the wiki pages of this document to the new departments. The pages cannot be viewed during the move. Continue?")}
               </p>
               <div className="flex justify-end gap-2">
-                <Button variant="outline" size="sm" onClick={() => setPendingConfirm(false)}>Huỷ</Button>
+                <Button variant="outline" size="sm" onClick={() => setPendingConfirm(false)}>{t("Cancel")}</Button>
                 <Button size="sm" onClick={doSave} className="bg-amber-600 hover:bg-amber-700 text-white">
-                  Xác nhận
+                  {t("Confirm")}
                 </Button>
               </div>
             </div>
@@ -224,7 +230,7 @@ export function EditSourceDialog({
           )}
 
           <div className="flex justify-end gap-2 mt-2">
-            <Button variant="outline" onClick={onClose}>Cancel</Button>
+            <Button variant="outline" onClick={onClose}>{t("Cancel")}</Button>
             <Button
               disabled={saving || pendingConfirm}
               onClick={handleSave}
@@ -233,9 +239,9 @@ export function EditSourceDialog({
               {saving ? (
                <span className="flex items-center gap-2">
                  <span className="material-symbols-outlined animate-spin text-sm">progress_activity</span>
-                 Saving...
+                 {t("Saving...")}
                </span>
-              ) : "Save"}
+              ) : t("Save")}
             </Button>
           </div>
         </div>

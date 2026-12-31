@@ -107,6 +107,8 @@ services:
     <<: *backend
     container_name: arkon_worker
     command: python -m arq app.worker.WorkerSettings
+    environment:
+      WORKER_MAX_JOBS: ${WORKER_MAX_JOBS:-5}
     depends_on:
       api:
         condition: service_healthy

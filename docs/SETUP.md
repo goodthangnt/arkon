@@ -507,7 +507,7 @@ See [MCP & Claude](MCP.md) for the full connection guide, tool reference, and ti
 | `REDIS_HOST` | `redis` | Redis host (Docker: service name; local: `localhost`) |
 | `REDIS_PORT` | `6379` | Redis port |
 | `REDIS_PASSWORD` | _(empty)_ | Redis password |
-| `WORKER_MAX_JOBS` | `3` | Max concurrent background jobs |
+| `WORKER_MAX_JOBS` | `5` (document worker in Docker), else `3` | Max concurrent background jobs |
 | `CORS_ORIGINS` | `*` | Allowed CORS origins (comma-separated) |
 | `NEXT_PUBLIC_API_URL` | `http://localhost:5055` | Public API URL (used by the browser) |
 | `INTERNAL_API_URL` | `http://api:5055` | Internal API URL used by the Next.js server for proxying (Docker only) |

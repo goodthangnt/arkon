@@ -29,6 +29,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The OmniRoute card can test and save while the router's list leaves out a
+  model that is in use. The test call decides whether the model works.
 - Text, Markdown and CSV files open with correct Vietnamese characters. The
   link to the original file did not name the encoding, so browsers guessed it.
 - Repeating an upload after a timeout or an error no longer creates a

@@ -462,6 +462,22 @@ async def test_unsuitable_models_are_refused_by_the_server(router, fields, text)
 
 
 @pytest.mark.asyncio
+async def test_models_in_use_may_be_missing_from_the_list(router):
+    router.models = [entry("vendor/new")]
+    db = Db(TODAY)
+    result = await admin_omniroute.test_omniroute(SaveBody(base_url=URL), db, USER)
+    assert {c: r.status for c, r in result.results.items()} == {"llm": "ok", "vision": "ok", "embedding": "ok"}
+
+    # A new key is tested with them, and the test decides
+    router.errors[LLM] = httpx.Response(404)
+    before = dict(db.saved)
+    assert not (await save(db, api_key=NEW_KEY)).saved and db.saved == before
+    del router.errors[LLM]
+    assert (await save(db, api_key=NEW_KEY)).saved
+    assert db.values["llm_api_key"] == NEW_KEY and db.values["active_llm_model_spec_id"] == f"openai/{LLM}"
+
+
+@pytest.mark.asyncio
 async def test_direct_providers_are_left_alone(router):
     direct = {"active_llm_model_spec_id": "anthropic/claude-sonnet-4-6", "llm_api_key": "anthropic-key",
               "llm_base_url": "", "active_embedding_model_spec_id": OPENAI_SEARCH,

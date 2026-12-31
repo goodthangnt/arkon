@@ -243,7 +243,13 @@ def _targets(
         if not requested and not (spec and spec.via_router):
             continue  # not configured, or uses a provider directly
         model_id = requested or spec.model_id
+        in_use = bool(spec and spec.via_router and spec.model_id == model_id)
+        changed = not in_use or capability_connection(values, capability) != connection
         model = by_id.get(model_id)
+        if model is None and in_use:
+            # The list can leave out models that work, so the test call decides
+            targets[capability] = Target(spec, changed)
+            continue
         if model is None:
             raise HTTPException(status_code=400, detail=f"OmniRoute does not offer the model '{model_id}'.")
         if capability == "llm" and not model.llm.usable:
@@ -256,11 +262,6 @@ def _targets(
                 status_code=400,
                 detail=f"The model '{model_id}' cannot read images: {model.vision.reason}",
             )
-        changed = (
-            not (spec and spec.via_router)
-            or spec.model_id != model_id
-            or capability_connection(values, capability) != connection
-        )
         if requested:
             new_spec, active_id, chosen = _choose(capability, model)
             targets[capability] = Target(new_spec, changed, active_id, chosen)

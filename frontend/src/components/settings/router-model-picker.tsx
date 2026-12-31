@@ -80,7 +80,7 @@ export function RouterModelPicker({
             <span className="block text-xs text-muted-foreground">{contextText(model)}</span>
           )}
           {models && !model && (
-            <span className="block text-xs text-destructive">{t("OmniRoute no longer offers this model.")}</span>
+            <span className="block text-xs text-amber-700 dark:text-amber-400">{t("Not in the list of OmniRoute. The test shows whether it works.")}</span>
           )}
           {reason && (
             <span className="block text-xs text-amber-700 dark:text-amber-400">{serverText(reason)}</span>

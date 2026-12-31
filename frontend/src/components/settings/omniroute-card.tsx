@@ -339,7 +339,7 @@ export function OmniRouteCard({ current, onChanged }: { current: OmniRoute; onCh
         )}
         {outcome?.warnings.includes("rollback_model_missing") && (
           <p className="text-amber-700 dark:text-amber-400">
-            {t("Going back to the previous version of Arkon would not work with this connection.")}
+            {t("Going back to the previous version of Arkon may not work with this connection.")}
           </p>
         )}
         {outcome?.needs_confirmation && !tested && (

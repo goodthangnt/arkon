@@ -16,18 +16,11 @@ import { WikiScopeSwitcher } from "@/components/wiki/wiki-scope-switcher";
 import { WikiCreatePageDialog } from "@/components/wiki/wiki-create-page-dialog";
 import { EmptyState } from "@/components/shared/empty-state";
 import { useAuth } from "@/lib/auth";
+import { canCreateIn } from "@/lib/access";
+import { scopeQuery, useWikiScopes } from "@/lib/hooks/use-wiki-scopes";
+import { hideRestrictedLinks } from "@/lib/wiki-links";
+import { NoAccessYet } from "@/components/shared/restricted";
 import { useI18n } from "@/lib/i18n/provider";
-
-const WORKSPACE_ROLE_LEVEL: Record<string, number> = {
-  viewer: 0,
-  contributor: 1,
-  editor: 2,
-  admin: 3,
-};
-function roleAtLeast(role: string | null, min: string): boolean {
-  if (!role) return false;
-  return (WORKSPACE_ROLE_LEVEL[role] ?? -1) >= (WORKSPACE_ROLE_LEVEL[min] ?? 999);
-}
 
 const TYPE_TABS = ["all", "entity", "concept", "topic", "source"] as const;
 
@@ -37,7 +30,8 @@ export default function WikiIndexPage() {
   const urlScopeId = searchParams.get("scope_id");
 
   const { t, label, formatDate } = useI18n();
-  const { user, getWorkspaceRole, hasPermission } = useAuth();
+  const { user, canManage } = useAuth();
+  const scopes = useWikiScopes();
 
   const [indexMd, setIndexMd] = React.useState<string | null>(null);
   const [allPages, setAllPages] = React.useState<WikiPageSummary[]>([]);
@@ -46,7 +40,6 @@ export default function WikiIndexPage() {
   const [createOpen, setCreateOpen] = React.useState(false);
   const [prefillTitle, setPrefillTitle] = React.useState("");
   const [activeTab, setActiveTab] = React.useState<string>("all");
-  const [scopes, setScopes] = React.useState<WikiScope[]>([]);
 
   // `?new=1&title=<gap topic>` deep-link from the knowledge-gaps tab in
   // dashboard — auto-open the create dialog pre-filled with the
@@ -58,34 +51,18 @@ export default function WikiIndexPage() {
     }
   }, [searchParams]);
 
-  // Derive selected scope from URL params; fall back to the matching entry in
-  // `scopes` once it loads so we can show the proper display name.
-  const selectedScope: WikiScope = React.useMemo(() => {
-    if (urlScopeType && urlScopeType !== "global") {
-      const match = scopes.find(
-        (s) => s.scope_type === urlScopeType && (s.scope_id ?? null) === (urlScopeId ?? null),
-      );
-      if (match) return match;
-      return { scope_type: urlScopeType, scope_id: urlScopeId, name: label("scope", urlScopeType) };
-    }
-    return { scope_type: "global", scope_id: null, name: label("scope", "global") };
-  }, [urlScopeType, urlScopeId, scopes, label]);
-
-  // Fetch available scopes once so we can resolve the display name for the URL
-  // scope. The switcher fetches its own copy — caching could optimise this but
-  // /api/wiki/my-scopes is tiny.
-  React.useEffect(() => {
-    api<WikiScope[]>("/api/wiki/my-scopes")
-      .then((s) => setScopes(Array.isArray(s) ? s : []))
-      .catch(() => setScopes([]));
-  }, []);
+  // The scope of the address, or else the first one the person can open: global for
+  // admins, a department for others. Null while the scopes load or without any access.
+  const selectedScope: WikiScope | null = React.useMemo(() => {
+    if (!scopes) return null;
+    return scopes.find((s) => s.scope_type === urlScopeType && (s.scope_id ?? null) === urlScopeId) ?? scopes[0] ?? null;
+  }, [urlScopeType, urlScopeId, scopes]);
 
   // Refetch index + pages whenever the selected scope changes
   React.useEffect(() => {
+    if (!selectedScope) return;
     setLoading(true);
-    const qs = selectedScope.scope_id
-      ? `scope_type=${selectedScope.scope_type}&scope_id=${selectedScope.scope_id}`
-      : `scope_type=${selectedScope.scope_type}`;
+    const qs = scopeQuery(selectedScope);
     Promise.all([
       api<{ content_md: string }>(`/api/wiki/index?${qs}`),
       api<WikiPageSummary[]>(`/api/wiki/pages?${qs}&limit=200`),
@@ -102,7 +79,7 @@ export default function WikiIndexPage() {
         setAllPages([]);
       })
       .finally(() => setLoading(false));
-  }, [selectedScope.scope_type, selectedScope.scope_id]);
+  }, [selectedScope]);
 
   React.useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -115,45 +92,9 @@ export default function WikiIndexPage() {
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
-  // Permission helper: which create flow (if any) is available for the given
-  // scope. Used to gate the header button and to surface per-scope `+`
-  // buttons inside the page tree.
-  const isAdmin = user?.role === "admin";
-  const getCreateModeForScope = React.useCallback(
-    (scope: { scope_type: string; scope_id: string | null }): "direct" | "propose" | null => {
-      if (!user) return null;
-      const st = scope.scope_type;
-      const sid = scope.scope_id;
-      if (st === "project" && sid) {
-        const role = getWorkspaceRole(sid);
-        if (isAdmin || roleAtLeast(role, "editor")) return "direct";
-        if (roleAtLeast(role, "contributor")) return "propose";
-        return null;
-      }
-      if (st === "department" && sid) {
-        if (isAdmin || hasPermission("wiki:write:all")) return "direct";
-        if (
-          hasPermission("wiki:write:own_dept") &&
-          user.department_ids.includes(sid)
-        ) {
-          return "propose";
-        }
-        return null;
-      }
-      // global
-      if (isAdmin || hasPermission("wiki:write:all")) return "direct";
-      if (hasPermission("wiki:write:own_dept")) return "propose";
-      return null;
-    },
-    [user, isAdmin, getWorkspaceRole, hasPermission],
-  );
-  const createMode = getCreateModeForScope(selectedScope);
-
   // Scope the dialog opens against. The header button uses the currently
   // selected scope; the tree's `+` button overrides this on click.
   const [dialogScope, setDialogScope] = React.useState<WikiScope | null>(null);
-  const dialogTargetScope: WikiScope = dialogScope ?? selectedScope;
-  const dialogMode = getCreateModeForScope(dialogTargetScope);
 
   // Stats
   const totalPages = allPages.length;
@@ -172,14 +113,36 @@ export default function WikiIndexPage() {
     return list.slice(0, 24);
   }, [allPages, activeTab]);
 
+  if (scopes && !selectedScope) {
+    return (
+      <>
+        <PageHeader title={t("Knowledge Wiki")} />
+        <NoAccessYet />
+      </>
+    );
+  }
+  if (!scopes || !selectedScope || !user) {
+    return (
+      <div className="flex items-center justify-center h-32">
+        <span className="material-symbols-outlined text-3xl text-muted-foreground animate-spin">
+          progress_activity
+        </span>
+      </div>
+    );
+  }
+
+  const scopeName = selectedScope.scope_type === "global" ? label("scope", "global") : selectedScope.name;
+  const linkSuffix = selectedScope.scope_id
+    ? `?scopeType=${selectedScope.scope_type}&scopeId=${selectedScope.scope_id}` : "";
+
   return (
     <>
       <PageHeader
         title={t("Knowledge Wiki")}
         description={t("Compiled knowledge from your organization's documents.")}
         action={
-          <div className="flex items-center gap-2">
-            <WikiScopeSwitcher current={selectedScope} />
+          <div className="flex flex-wrap items-center gap-2">
+            <WikiScopeSwitcher current={selectedScope} scopes={scopes} />
             <Button
               variant="outline"
               onClick={() => setSearchOpen(true)}
@@ -191,7 +154,7 @@ export default function WikiIndexPage() {
                 ⌘K
               </kbd>
             </Button>
-            {createMode && (
+            {user && canCreateIn(user, selectedScope) && (
               <Button
                 variant="outline"
                 onClick={() => {
@@ -199,17 +162,13 @@ export default function WikiIndexPage() {
                   setCreateOpen(true);
                 }}
                 className="gap-2"
-                title={
-                  createMode === "direct"
-                    ? t("Create a new page in {scope}", { scope: selectedScope.name })
-                    : t("Propose a new page in {scope} (reviewer approves)", { scope: selectedScope.name })
-                }
+                title={t("Create a new page in {scope}", { scope: scopeName })}
               >
                 <span className="material-symbols-outlined text-base">add</span>
-                {createMode === "direct" ? t("New page") : t("Propose page")}
+                {t("New page")}
               </Button>
             )}
-            {user && (
+            {canManage && (
               <Link
                 href="/wiki/review"
                 className="inline-flex h-8 items-center gap-1.5 px-2.5 rounded-lg text-sm font-medium border border-border bg-background hover:bg-muted transition-colors"
@@ -234,29 +193,10 @@ export default function WikiIndexPage() {
         {/* Page Tree */}
         <WikiPageTree
           groupByScope
-          activeScope={{
-            scope_type: selectedScope.scope_type,
-            scope_id: selectedScope.scope_id,
-          }}
-          getCreateModeForScope={(scope) =>
-            getCreateModeForScope({
-              scope_type: scope.scope_type,
-              scope_id: scope.scope_id,
-            })
-          }
+          activeScope={selectedScope}
+          canCreateIn={(scope) => canCreateIn(user, scope)}
           onCreatePage={(scope) => {
-            const match = scopes.find(
-              (s) =>
-                s.scope_type === scope.scope_type &&
-                (s.scope_id ?? null) === (scope.scope_id ?? null),
-            );
-            setDialogScope(
-              match ?? {
-                scope_type: scope.scope_type,
-                scope_id: scope.scope_id,
-                name: label("scope", scope.scope_type),
-              },
-            );
+            setDialogScope(scopes.find((s) => s.scope_type === scope.scope_type && s.scope_id === scope.scope_id) ?? null);
             setCreateOpen(true);
           }}
         />
@@ -301,7 +241,7 @@ export default function WikiIndexPage() {
                 </div>
               )}
 
-              <WikiContent markdown={indexMd} />
+              <WikiContent markdown={indexMd} linkSuffix={linkSuffix} />
 
               {/* Pages grid */}
               {allPages.length > 0 && (
@@ -361,7 +301,7 @@ export default function WikiIndexPage() {
                         </h3>
                         {page.summary && (
                           <p className="text-xs text-muted-foreground line-clamp-2">
-                            {page.summary}
+                            {hideRestrictedLinks(page.summary)}
                           </p>
                         )}
                         <p className="text-xs text-muted-foreground mt-3">
@@ -378,14 +318,16 @@ export default function WikiIndexPage() {
             <EmptyState
               icon="auto_stories"
               title={t("Wiki is empty")}
-              description={t("Upload and compile documents to start building your knowledge wiki.")}
+              description={canManage
+                ? t("Upload and compile documents to start building your knowledge wiki.")
+                : t("There are no pages here that you have access to.")}
             />
           )}
         </div>
       </div>
 
       <WikiSearchDialog open={searchOpen} onOpenChange={setSearchOpen} />
-      {dialogMode && (
+      {canManage && (
         <WikiCreatePageDialog
           open={createOpen}
           onOpenChange={(o) => {
@@ -395,15 +337,8 @@ export default function WikiIndexPage() {
               setPrefillTitle("");
             }
           }}
-          mode={dialogMode}
-          defaultScope={dialogTargetScope}
+          defaultScope={dialogScope ?? selectedScope}
           scopes={scopes}
-          getCreateModeForScope={(s) =>
-            getCreateModeForScope({
-              scope_type: s.scope_type,
-              scope_id: s.scope_id ?? null,
-            })
-          }
           defaultTitle={prefillTitle}
         />
       )}

@@ -200,7 +200,7 @@ export function WikiDraftBanner({
   const notePrompt =
     actionMode === "request_changes"
       ? t("Explain what the author should change before resubmitting…")
-      : t("Tell the contributor why this draft was rejected…");
+      : t("Tell the author why this draft was rejected…");
 
   const noteLabel =
     actionMode === "request_changes"
@@ -502,7 +502,7 @@ export function WikiDraftBanner({
               ? t("Waiting for the author to resubmit.")
               : t("This draft is no longer in review.")}
           </p>
-        ) : (
+        ) : draft.can_review && (
           <>
             <Button
               variant="outline"

@@ -4,7 +4,6 @@ import React from "react";
 import { ScopeBadge } from "@/components/shared/scope-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import {
   Table,
@@ -33,15 +32,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Checkbox } from "@/components/ui/checkbox";
-import { SkillDetailDialog } from "./skill-detail-dialog";
+import { SkillScopeFields } from "./skill-scope-fields";
 
 type Department = {
   id: string;
@@ -71,7 +62,6 @@ export function SkillTable({
   total,
   search,
 }: SkillTableProps) {
-  const { canAccess, hasPermission } = useAuth();
   const { t, label, formatDate } = useI18n();
   const [editSkill, setEditSkill] = React.useState<Skill | null>(null);
   const [uploadSkill, setUploadSkill] = React.useState<Skill | null>(null);
@@ -221,20 +211,17 @@ export function SkillTable({
 
                   {/* Actions */}
                   <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
-                    {!skill.is_system && (canAccess("skill", "edit") || canAccess("skill", "delete")) && (
+                    {skill.can_edit && (
                       <DropdownMenu>
                         <DropdownMenuTrigger className="inline-flex items-center justify-center h-8 w-8 rounded-full hover:bg-secondary text-muted-foreground transition-colors focus:outline-none">
                           <span className="material-symbols-outlined text-lg">more_vert</span>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end" className="w-40 rounded-xl shadow-xl border-border">
-                          {canAccess("skill", "edit") && (
-                            <DropdownMenuItem onClick={() => setEditSkill(skill)} className="flex items-center gap-2 py-2.5 cursor-pointer">
+                                                      <DropdownMenuItem onClick={() => setEditSkill(skill)} className="flex items-center gap-2 py-2.5 cursor-pointer">
                               <span className="material-symbols-outlined text-base">edit</span>
                               {t("Edit Skill")}
                             </DropdownMenuItem>
-                          )}
-                          {(canAccess("skill", "edit") || canAccess("skill", "delete")) && <DropdownMenuSeparator className="bg-border/50" />}
-                          {canAccess("skill", "delete") && (
+                          <DropdownMenuSeparator className="bg-border/50" />
                             <DropdownMenuItem
                               onClick={() => onDelete(skill.id, skill.name)}
                               className="flex items-center gap-2 py-2.5 text-destructive focus:text-destructive cursor-pointer"
@@ -242,7 +229,6 @@ export function SkillTable({
                               <span className="material-symbols-outlined text-base">delete</span>
                               {t("Delete")}
                             </DropdownMenuItem>
-                          )}
                         </DropdownMenuContent>
                       </DropdownMenu>
                     )}
@@ -283,7 +269,7 @@ function EditSkillDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const { t, label } = useI18n();
+  const { t } = useI18n();
   const [name, setName] = React.useState(skill.name);
   const [scopeType, setScopeType] = React.useState(skill.scope_type || "global");
   const [deptIds, setDeptIds] = React.useState<string[]>(skill.department_ids || []);
@@ -337,70 +323,13 @@ function EditSkillDialog({
             )}
           </div>
 
-          <div className="flex flex-col gap-1.5">
-            <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{t("Visibility")}</Label>
-            <Select value={scopeType} onValueChange={(v) => setScopeType(v || "global")}>
-              <SelectTrigger className="bg-background rounded-xl h-11">
-                <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-base text-muted-foreground">
-                    {scopeType === "global" ? "public" : "corporate_fare"}
-                  </span>
-                  <span>{label("scope", scopeType)}</span>
-                </div>
-              </SelectTrigger>
-              <SelectContent className="rounded-xl">
-                <SelectItem value="global">
-                  <div className="flex items-center gap-2">
-                    <span className="material-symbols-outlined text-base text-muted-foreground">public</span>
-                    {t("Global (All Departments)")}
-                  </div>
-                </SelectItem>
-                <SelectItem value="department">
-                  <div className="flex items-center gap-2">
-                    <span className="material-symbols-outlined text-base text-muted-foreground">corporate_fare</span>
-                    {t("Specific Departments")}
-                  </div>
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          {scopeType === "department" && (
-            <div className="flex flex-col gap-1.5 animate-in fade-in slide-in-from-top-2 duration-300">
-              <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{t("Target Departments")}</Label>
-              <div className="bg-background rounded-xl border border-border p-3">
-                <div className="max-h-[200px] pr-4 overflow-y-auto custom-scrollbar">
-                  <div className="grid grid-cols-1 gap-2">
-                    {departments.map((d) => (
-                      <div key={d.id} className="flex items-center space-x-2 group/item">
-                        <Checkbox
-                          id={`dept-${d.id}`}
-                          checked={deptIds.includes(d.id)}
-                          onCheckedChange={(checked) => {
-                            if (checked) {
-                              setDeptIds([...deptIds, d.id]);
-                            } else {
-                              setDeptIds(deptIds.filter(id => id !== d.id));
-                            }
-                          }}
-                        />
-                        <label
-                          htmlFor={`dept-${d.id}`}
-                          className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 cursor-pointer group-hover/item:text-primary transition-colors"
-                        >
-                          {d.name}
-                        </label>
-                      </div>
-                    ))}
-                    {departments.length === 0 && (
-                      <span className="text-xs text-muted-foreground italic">{t("No departments available")}</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
+          <SkillScopeFields
+            idPrefix="edit"
+            departments={departments}
+            scopeType={scopeType}
+            departmentIds={deptIds}
+            onChange={(scope, ids) => { setScopeType(scope); setDeptIds(ids); }}
+          />
 
           {error && (
             <div className="text-destructive text-[11px] font-bold bg-destructive/5 px-3 py-2 rounded-xl flex items-center gap-2 border border-destructive/10">
@@ -412,7 +341,7 @@ function EditSkillDialog({
           <div className="flex justify-end gap-2 mt-4">
             <Button variant="ghost" onClick={onClose} className="rounded-xl h-11 px-6">{t("Cancel")}</Button>
             <Button
-              disabled={saving || !isNameValid}
+              disabled={saving || !isNameValid || (scopeType === "department" && deptIds.length === 0)}
               onClick={handleSave}
               className="bg-primary text-primary-foreground hover:bg-primary/90 rounded-xl h-11 px-8 font-bold shadow-lg shadow-primary/20"
             >

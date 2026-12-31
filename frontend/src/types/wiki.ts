@@ -12,6 +12,8 @@ export type WikiPageSummary = {
   scope_id?: string | null;
   scope_name?: string | null;
   version: number;
+  /** The server allows this person to change the page. */
+  can_edit: boolean;
   updated_at: string;
 };
 
@@ -129,6 +131,8 @@ export type DraftResponse = {
   ai_check_results: AiCheckResults | null;
   ai_checked_at: string | null;
   source: string;
+  /** The server allows this person to approve, return or reject the draft. */
+  can_review: boolean;
   reviewed_by_name: string | null;
   reviewed_at: string | null;
   reviewer_note: string | null;

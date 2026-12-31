@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/table";
 import { WikiImage } from "@/components/wiki/wiki-image";
 import { useImageResolver } from "@/lib/hooks/use-image-resolver";
+import { preprocessWikilinks, RESTRICTED_HREF } from "@/lib/wiki-links";
 import { useI18n } from "@/lib/i18n/provider";
 
 const IMAGE_REF_RE = /image:\/\/([0-9a-fA-F-]{36})/g;
@@ -24,12 +25,6 @@ function wikiUrlTransform(url: string): string {
   if (url.startsWith("image://")) return url;
   if (/^(https?:|mailto:|tel:|#|\/|\.\/|\.\.\/)/i.test(url)) return url;
   return "";
-}
-
-export function preprocessWikilinks(md: string): string {
-  return md
-    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "[$2](/wiki/$1)")
-    .replace(/\[\[([^\]]+)\]\]/g, "[$1](/wiki/$1)");
 }
 
 function CopyButton({ text }: { text: string }) {
@@ -204,6 +199,14 @@ export function WikiContent({
               <p className="text-sm leading-7 text-foreground/90 mb-4">{children}</p>
             ),
             a: ({ href, children }) => {
+              if (href === RESTRICTED_HREF) {
+                return (
+                  <span title={t("Link not available")} className="cursor-help text-muted-foreground">
+                    <span aria-hidden="true">…</span>
+                    <span className="sr-only">{t("Link not available")}</span>
+                  </span>
+                );
+              }
               if (href?.startsWith("/wiki/")) {
                 const slug = href.slice("/wiki/".length);
                 if (onWikiLinkClick) {

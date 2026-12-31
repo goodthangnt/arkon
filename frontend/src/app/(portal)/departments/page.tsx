@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { DepartmentCards } from "@/components/departments/department-cards";
 import { DepartmentDialog } from "@/components/departments/department-dialog";
+import { Restricted } from "@/components/shared/restricted";
 import { useI18n } from "@/lib/i18n/provider";
 
 export type Department = {
@@ -13,9 +14,14 @@ export type Department = {
   name: string;
   description?: string;
   employee_count: number;
+  access_count: number;
 };
 
 export default function DepartmentsPage() {
+  return <Restricted to="admins"><Departments /></Restricted>;
+}
+
+function Departments() {
   const { t } = useI18n();
   const [departments, setDepartments] = useState<Department[]>([]);
   const [loading, setLoading] = useState(true);
@@ -52,7 +58,7 @@ export default function DepartmentsPage() {
     <>
       <PageHeader
         title={t("Departments")}
-        description={t("Organize employees into departments and manage knowledge access.")}
+        description={t("Manage departments and see who has access to them.")}
         action={
           <Button
             onClick={handleCreate}

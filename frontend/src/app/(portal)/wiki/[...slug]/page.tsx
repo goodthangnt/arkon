@@ -4,6 +4,8 @@ import React from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { canCreateIn } from "@/lib/access";
+import { scopeQuery, useWikiScopes } from "@/lib/hooks/use-wiki-scopes";
 import { useI18n } from "@/lib/i18n/provider";
 import { WikiPageDetail, DraftResponse } from "@/types/wiki";
 import { WikiPageTree } from "@/components/wiki/wiki-page-tree";
@@ -28,23 +30,11 @@ import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 
-const WORKSPACE_ROLE_LEVEL: Record<string, number> = {
-  viewer: 0,
-  contributor: 1,
-  editor: 2,
-  admin: 3,
-};
-
-function roleAtLeast(role: string | null, min: string): boolean {
-  if (!role) return false;
-  return (WORKSPACE_ROLE_LEVEL[role] ?? -1) >= (WORKSPACE_ROLE_LEVEL[min] ?? 999);
-}
-
 export default function WikiPageViewer() {
   const params = useParams();
   const searchParams = useSearchParams();
-  const { user, hasPermission } = useAuth();
-  const { t, rich, label, formatDate, formatNumber } = useI18n();
+  const { user, isAdmin, canManage } = useAuth();
+  const { t, label, formatNumber } = useI18n();
   const megabytes = (bytes?: number | null) =>
     formatNumber((bytes || 0) / 1024 / 1024, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -54,43 +44,6 @@ export default function WikiPageViewer() {
   const sourceId = isSourceView ? slugParts[1] : null;
   const scopeType = searchParams.get("scopeType") || undefined;
   const scopeId = searchParams.get("scopeId") || undefined;
-  const isScoped = !!scopeType && scopeType !== "global";
-  const isProjectScoped = false;
-
-  // Where "back" navigates. Projects keep their dedicated workspace page;
-  // department-scoped pages return to the wiki landing with the scope preserved
-  // so the user lands back on that department's tree+index, not global.
-  const backHref = isProjectScoped
-    ? "/workspaces"
-    : isScoped
-      ? `/wiki?scope_type=${scopeType}&scope_id=${scopeId}`
-      : "/wiki";
-
-  // Suffix appended to in-page wiki links (backlinks, outlinks, [[wikilinks]])
-  // so navigation between related pages keeps the current scope context.
-  const scopeLinkSuffix = isScoped
-    ? `?scopeType=${scopeType}&scopeId=${scopeId}`
-    : "";
-
-  // Look up the display name for the current page's scope so the scope
-  // switcher trigger reads e.g. "Phòng Nhân sự" rather than just "department".
-  const [scopes, setScopes] = React.useState<WikiScope[]>([]);
-  React.useEffect(() => {
-    api<WikiScope[]>("/api/wiki/my-scopes")
-      .then((s) => setScopes(Array.isArray(s) ? s : []))
-      .catch(() => setScopes([]));
-  }, []);
-  const currentScope: WikiScope = React.useMemo(() => {
-    if (isScoped && scopeType && scopeId) {
-      const match = scopes.find(
-        (s) => s.scope_type === scopeType && s.scope_id === scopeId,
-      );
-      if (match) return match;
-      return { scope_type: scopeType, scope_id: scopeId, name: label("scope", scopeType) };
-    }
-    return { scope_type: "global", scope_id: null, name: label("scope", "global") };
-  }, [isScoped, scopeType, scopeId, scopes, label]);
-
   const [page, setPage] = React.useState<WikiPageDetail | null>(null);
   const [sourceData, setSourceData] = React.useState<any | null>(null);
   const [citations, setCitations] = React.useState<any[]>([]);
@@ -107,128 +60,26 @@ export default function WikiPageViewer() {
   // Edit mode
   const [mode, setMode] = React.useState<"view" | "edit">("view");
 
-  // Branches context for contributions
-  const [branches, setBranches] = React.useState<any[]>([]);
-  const [activeBranch, setActiveBranch] = React.useState<any | null>(null);
-  const [branchesLoading, setBranchesLoading] = React.useState(false);
-  const [showCreateBranch, setShowCreateBranch] = React.useState(false);
-  const [newBranchName, setNewBranchName] = React.useState("");
-  const [newBranchDesc, setNewBranchDesc] = React.useState("");
-
-  // An effect event, so that changing the language does not load the branches again
-  // and drop the branch the user has chosen.
-  const defaultBranchTexts = React.useEffectEvent(() => ({
-    name: t("Contribution of {date}", {
-      date: formatDate(new Date(), { day: "2-digit", month: "2-digit", year: "numeric" }),
-    }),
-    description: t("Contribution branch created automatically when editing a document."),
-  }));
-
   // Pending drafts (for editors/admins)
   const [drafts, setDrafts] = React.useState<DraftResponse[]>([]);
 
-  // ---------------------------------------------------------------------------
-  // Permission helpers
-  // ---------------------------------------------------------------------------
-  // Workspace role has been deprecated and removed.
-  const wsRole = null;
-  const isGlobalAdmin = user?.role === "admin";
-  const isDeptScoped = scopeType === "department";
-  const isOwnDept =
-    isDeptScoped && !!scopeId && !!user && user.department_ids.includes(scopeId);
+  const loadedScopes = useWikiScopes();
+  const scopes = loadedScopes ?? [];
+  const canEdit = !!page?.can_edit;
 
-  // Can directly edit (PUT /wiki/pages/{slug}). Department-scoped pages
-  // require wiki:write:all — own_dept only grants propose access.
-  const canEdit: boolean = (() => {
-    if (!user) return false;
-    if (isGlobalAdmin) return true;
-    if (isProjectScoped) return roleAtLeast(wsRole, "editor");
-    return hasPermission("wiki:write:all");
-  })();
+  // The scope of the page itself. The address may lack it, for example in a link
+  // from a notification. A document view has none and falls back to the first scope.
+  const shownScope = page?.scope_type ? page : { scope_type: scopeType, scope_id: scopeId };
+  const currentScope: WikiScope = scopes.find(
+    (s) => s.scope_type === shownScope.scope_type && s.scope_id === (shownScope.scope_id ?? null),
+  ) ?? (shownScope.scope_id
+    ? { scope_type: shownScope.scope_type ?? "department", scope_id: shownScope.scope_id, name: page?.scope_name ?? label("scope", shownScope.scope_type ?? "department") }
+    : (!isAdmin && scopes[0]) || { scope_type: "global", scope_id: null, name: label("scope", "global") });
 
-  // Can propose draft (POST /wiki/pages/{slug}/drafts).
-  // - Project: workspace contributor+
-  // - Department: own_dept perm AND the page is in user's department, OR write:all
-  // - Global: any wiki:write permission
-  const canPropose: boolean = (() => {
-    if (!user) return false;
-    if (canEdit) return true; // editors can always propose
-    if (isProjectScoped) return roleAtLeast(wsRole, "contributor");
-    if (isDeptScoped) {
-      if (hasPermission("wiki:write:all")) return true;
-      return hasPermission("wiki:write:own_dept") && isOwnDept;
-    }
-    // Global
-    return hasPermission("wiki:write:own_dept") || hasPermission("wiki:write:all");
-  })();
-
-  // Can review drafts
-  const canReview: boolean = canEdit;
-
-  React.useEffect(() => {
-    if (!user || !(canPropose || canEdit)) return;
-    const loadBranches = async () => {
-      setBranchesLoading(true);
-      try {
-        const scopeQs = isScoped ? `&scope_type=${scopeType}&scope_id=${scopeId}` : "";
-        const list = await api<any[]>(`/api/wiki/branches?mine=true&status=draft${scopeQs}`);
-        setBranches(list);
-        if (list.length > 0) {
-          setActiveBranch(list[0]);
-        } else {
-          const newB = await api<any>("/api/wiki/branches", {
-            method: "POST",
-            body: {
-              ...defaultBranchTexts(),
-              scope_type: isScoped ? scopeType : "global",
-              scope_id: isScoped ? scopeId : undefined,
-            },
-          });
-          setBranches([newB]);
-          setActiveBranch(newB);
-        }
-      } catch {
-        setBranches([]);
-        setActiveBranch(null);
-      } finally {
-        setBranchesLoading(false);
-      }
-    };
-    loadBranches();
-  }, [user, canPropose, canEdit, isScoped, scopeType, scopeId]);
-
-  // Permission helper for the create-page action — mirrors the helper on
-  // /wiki landing so the dialog mode follows whatever scope is chosen.
-  const getCreateModeForScope = React.useCallback(
-    (scope: { scope_type: string; scope_id: string | null }): "direct" | "propose" | null => {
-      if (!user) return null;
-      const st = scope.scope_type;
-      const sid = scope.scope_id;
-      if (st === "department" && sid) {
-        if (isGlobalAdmin || hasPermission("wiki:write:all")) return "direct";
-        if (
-          hasPermission("wiki:write:own_dept") &&
-          user.department_ids.includes(sid)
-        ) {
-          return "propose";
-        }
-        return null;
-      }
-      if (isGlobalAdmin || hasPermission("wiki:write:all")) return "direct";
-      if (hasPermission("wiki:write:own_dept")) return "propose";
-      return null;
-    },
-    [user, isGlobalAdmin, hasPermission],
-  );
-  const headerCreateMode = getCreateModeForScope({
-    scope_type: currentScope.scope_type,
-    scope_id: currentScope.scope_id ?? null,
-  });
-  const dialogTargetScope = dialogScope ?? currentScope;
-  const dialogMode = getCreateModeForScope({
-    scope_type: dialogTargetScope.scope_type,
-    scope_id: dialogTargetScope.scope_id ?? null,
-  });
+  // "Back" and links inside the page keep the scope
+  const backHref = currentScope.scope_id ? `/wiki?${scopeQuery(currentScope)}` : "/wiki";
+  const scopeLinkSuffix = currentScope.scope_id
+    ? `?scopeType=${currentScope.scope_type}&scopeId=${currentScope.scope_id}` : "";
 
   // ---------------------------------------------------------------------------
   // Load page
@@ -255,6 +106,7 @@ export default function WikiPageViewer() {
             knowledge_type_slugs: [],
             source_ids: [sourceId],
             version: 1,
+            can_edit: false,
             updated_at: data.updated_at || new Date().toISOString(),
             content_md: "",
             backlinks: [],
@@ -268,7 +120,7 @@ export default function WikiPageViewer() {
         })
         .finally(() => setLoading(false));
     } else {
-      const scopeParams = isScoped ? `?scope_type=${scopeType}&scope_id=${scopeId}` : "";
+      const scopeParams = scopeId ? `?${scopeQuery({ scope_type: scopeType, scope_id: scopeId })}` : "";
       api<WikiPageDetail>(`/api/wiki/pages/${encodeURIComponent(fullSlug)}${scopeParams}`)
         .then((data) => setPage(data))
         .catch((err) => {
@@ -278,7 +130,7 @@ export default function WikiPageViewer() {
         })
         .finally(() => setLoading(false));
     }
-  }, [fullSlug, scopeType, scopeId, isScoped, isSourceView, sourceId]);
+  }, [fullSlug, scopeType, scopeId, isSourceView, sourceId]);
 
   // Load parallel citations (sources metadata) for page references
   React.useEffect(() => {
@@ -309,12 +161,13 @@ export default function WikiPageViewer() {
   // Load pending drafts (editors/admins only, after page loaded)
   // ---------------------------------------------------------------------------
   const fetchDrafts = React.useCallback(() => {
-    if (!page) return;
-    // Backend returns reviewable drafts to reviewers and author-only drafts
-    // to everyone else — so the same fetch surfaces 'your pending draft'
-    // even when the user is not a reviewer of this page.
+    // Only people who may change the page can do something with its drafts
+    if (!page?.can_edit) {
+      setDrafts([]);
+      return;
+    }
     api<DraftResponse[]>(
-      `/api/wiki/pages/${encodeURIComponent(fullSlug)}/drafts${isScoped ? `?scope_type=${scopeType}&scope_id=${scopeId}` : ""}`
+      `/api/wiki/pages/${encodeURIComponent(fullSlug)}/drafts?${scopeQuery(page)}`
     )
       .then((data) =>
         setDrafts(
@@ -322,7 +175,7 @@ export default function WikiPageViewer() {
         ),
       )
       .catch(() => setDrafts([]));
-  }, [page, fullSlug, isScoped, scopeType, scopeId]);
+  }, [page, fullSlug]);
 
   React.useEffect(() => {
     fetchDrafts();
@@ -349,9 +202,9 @@ export default function WikiPageViewer() {
     // Direct edit endpoint reads scope from query params (it accepts them via
     // FastAPI Query). Pass both via the URL so the backend resolves the page
     // in the correct scope even when the same slug exists elsewhere.
-    const scopeParams = isScoped ? `?scope_type=${scopeType}&scope_id=${scopeId}` : "";
+    if (!page) return;
     const updated = await api<WikiPageDetail>(
-      `/api/wiki/pages/${encodeURIComponent(fullSlug)}${scopeParams}`,
+      `/api/wiki/pages/${encodeURIComponent(fullSlug)}?${scopeQuery(page)}`,
       {
         method: "PUT",
         body: { content_md: content, change_note: note || undefined },
@@ -361,33 +214,11 @@ export default function WikiPageViewer() {
     setMode("view");
   };
 
-  const handleSaveProposal = async (content: string, note: string) => {
-    // propose_draft reads scope from the JSON body (Pydantic model, not Query).
-    // Sending the params via query did nothing — backend fell through to
-    // get_page_by_slug_any_scope, attaching the draft to whichever scope's
-    // copy of the slug happened to be returned first.
-    await api(
-      `/api/wiki/pages/${encodeURIComponent(fullSlug)}/drafts`,
-      {
-        method: "POST",
-        body: {
-          content_md: content,
-          note: note || undefined,
-          scope_type: isScoped ? scopeType : "global",
-          scope_id: isScoped ? scopeId : undefined,
-          base_version: page?.version,
-          branch_id: activeBranch?.id || undefined,
-        },
-      }
-    );
-    setMode("view");
-  };
-
   const handleDraftApproved = (draftId: string) => {
     setDrafts((prev) => prev.filter((d) => d.id !== draftId));
     // Reload page content — the approved draft has been applied
-    const scopeParams = isScoped ? `?scope_type=${scopeType}&scope_id=${scopeId}` : "";
-    api<WikiPageDetail>(`/api/wiki/pages/${encodeURIComponent(fullSlug)}${scopeParams}`)
+    if (!page) return;
+    api<WikiPageDetail>(`/api/wiki/pages/${encodeURIComponent(fullSlug)}?${scopeQuery(page)}`)
       .then(setPage)
       .catch(() => {});
   };
@@ -424,8 +255,8 @@ export default function WikiPageViewer() {
         title={t("Knowledge Wiki")}
         description={t("Compiled knowledge from your organization's documents.")}
         action={
-          <div className="flex items-center gap-2">
-            <WikiScopeSwitcher current={currentScope} />
+          <div className="flex flex-wrap items-center gap-2">
+            <WikiScopeSwitcher current={currentScope} scopes={scopes} />
             <Button
               variant="outline"
               onClick={() => setSearchOpen(true)}
@@ -437,7 +268,7 @@ export default function WikiPageViewer() {
                 ⌘K
               </kbd>
             </Button>
-            {headerCreateMode && (
+            {user && canCreateIn(user, currentScope) && (
               <Button
                 variant="outline"
                 onClick={() => {
@@ -445,17 +276,13 @@ export default function WikiPageViewer() {
                   setCreateOpen(true);
                 }}
                 className="gap-2"
-                title={
-                  headerCreateMode === "direct"
-                    ? t("Create a new page in {scope}", { scope: currentScope.name })
-                    : t("Propose a new page in {scope} (reviewer approves)", { scope: currentScope.name })
-                }
+                title={t("Create a new page in {scope}", { scope: currentScope.name })}
               >
                 <span className="material-symbols-outlined text-base">add</span>
-                {headerCreateMode === "direct" ? t("New page") : t("Propose page")}
+                {t("New page")}
               </Button>
             )}
-            {user && (
+            {canManage && (
               <Link
                 href="/wiki/review"
                 className="inline-flex h-8 items-center gap-1.5 px-2.5 rounded-lg text-sm font-medium border border-border bg-background hover:bg-muted transition-colors"
@@ -483,24 +310,10 @@ export default function WikiPageViewer() {
         <WikiPageTree
           activeSlug={fullSlug}
           groupByScope
-          activeScope={{
-            scope_type: scopeType ?? "global",
-            scope_id: scopeId ?? null,
-          }}
-          getCreateModeForScope={getCreateModeForScope}
+          activeScope={currentScope}
+          canCreateIn={(scope) => !!user && canCreateIn(user, scope)}
           onCreatePage={(scope) => {
-            const match = scopes.find(
-              (s) =>
-                s.scope_type === scope.scope_type &&
-                (s.scope_id ?? null) === (scope.scope_id ?? null),
-            );
-            setDialogScope(
-              match ?? {
-                scope_type: scope.scope_type,
-                scope_id: scope.scope_id,
-                name: label("scope", scope.scope_type),
-              },
-            );
+            setDialogScope(scopes.find((s) => s.scope_type === scope.scope_type && s.scope_id === scope.scope_id) ?? null);
             setCreateOpen(true);
           }}
         />
@@ -537,14 +350,12 @@ export default function WikiPageViewer() {
             </div>
           ) : page ? (
             <div className="px-4 py-8">
-              {/* Breadcrumb & Back Button — project scope returns to /workspaces,
-                  department scope returns to /wiki with that department's scope
-                  preserved so the user lands on the dept's tree+index. */}
+              {/* Breadcrumb & Back Button */}
               <div className="flex items-center gap-3 mb-6">
                 <Link
                   href={backHref}
                   className="flex items-center justify-center w-8 h-8 rounded-full border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground transition-colors shrink-0 shadow-sm"
-                  title={isProjectScoped ? t("Back to Workspace") : t("Back to Wiki")}
+                  title={t("Back to Wiki")}
                 >
                   <span className="material-symbols-outlined text-[18px]">arrow_back</span>
                 </Link>
@@ -554,7 +365,7 @@ export default function WikiPageViewer() {
                     href={backHref}
                     className="hover:text-foreground transition-colors font-medium"
                   >
-                    {isProjectScoped ? t("Workspace") : t("Wiki")}
+                    {t("Wiki")}
                   </Link>
                   <span className="material-symbols-outlined text-muted-foreground/50" style={{ fontSize: 14 }}>chevron_right</span>
                   <span className="font-medium">
@@ -586,14 +397,14 @@ export default function WikiPageViewer() {
                                 key={s}
                                 onClick={async () => {
                                   try {
-                                    const qs = scopeType ? `?scope_type=${scopeType}&scope_id=${scopeId}` : "";
-                                    await api(`/api/wiki/pages/${page.slug}/status${qs}`, {
+                                    await api(`/api/wiki/pages/${page.slug}/status?${scopeQuery(page)}`, {
                                       method: "PATCH",
-                                      headers: { "Content-Type": "application/json" },
-                                      body: JSON.stringify({ status: s }),
+                                      body: { status: s },
                                     });
                                     setPage((prev) => prev ? { ...prev, status: s } : prev);
-                                  } catch {}
+                                  } catch (err) {
+                                    alert(err instanceof Error ? err.message : t("Action failed"));
+                                  }
                                 }}
                                 disabled={page.status === s}
                                 className="gap-2"
@@ -610,7 +421,7 @@ export default function WikiPageViewer() {
                   </div>
                 </div>
 
-                {mode === "view" && !isSourceView && (canEdit || canPropose) && (
+                {mode === "view" && !isSourceView && canEdit && (
                   <Button
                     variant="outline"
                     size="sm"
@@ -618,7 +429,7 @@ export default function WikiPageViewer() {
                     className="shrink-0 gap-1.5 mt-1"
                   >
                     <span className="material-symbols-outlined text-sm">edit</span>
-                    {canEdit ? t("Edit") : t("Propose Edit")}
+                    {t("Edit")}
                   </Button>
                 )}
               </div>
@@ -649,55 +460,14 @@ export default function WikiPageViewer() {
                   onCancel={() => setEditingDraft(null)}
                 />
               ) : mode === "edit" ? (
-                <>
-                  {/* Branch context bar for contributors */}
-                  {!canEdit && activeBranch && (
-                    <div className="mb-4 flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border border-[#a8977e]/30 bg-[#a8977e]/5 shadow-sm text-xs text-[#8a7a62]">
-                      <div className="flex items-center gap-2">
-                        <span className="material-symbols-outlined text-sm font-semibold">fork_right</span>
-                        <span>
-                          {rich("Saving your contribution to the branch: {name}", {
-                            name: <strong className="text-foreground">{activeBranch.name}</strong>,
-                          })}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => setShowCreateBranch(true)}
-                          className="px-2.5 py-1 rounded bg-[#a8977e]/15 hover:bg-[#a8977e]/25 text-foreground transition-all cursor-pointer font-medium"
-                        >
-                          {t("New branch")}
-                        </button>
-                        {branches.length > 1 && (
-                          <select
-                            value={activeBranch.id}
-                            onChange={(e) => {
-                              const b = branches.find((x) => x.id === e.target.value);
-                              if (b) setActiveBranch(b);
-                            }}
-                            className="h-7 px-2 rounded border border-border bg-background outline-none text-foreground cursor-pointer text-xs"
-                          >
-                            {branches.map((b) => (
-                              <option key={b.id} value={b.id}>{b.name}</option>
-                            ))}
-                          </select>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                  <WikiEditor
-                    initialContent={page.content_md}
-                    noteLabel={canEdit ? t("Change note") : t("Proposal note")}
-                    notePlaceholder={
-                      canEdit
-                        ? t("Briefly describe what you changed (optional)")
-                        : t("Describe your proposed change (optional)")
-                    }
-                    saveLabel={canEdit ? t("Save Edit") : t("Submit Proposal")}
-                    onSave={canEdit ? handleSaveEdit : handleSaveProposal}
-                    onCancel={() => setMode("view")}
-                  />
-                </>
+                <WikiEditor
+                  initialContent={page.content_md}
+                  noteLabel={t("Change note")}
+                  notePlaceholder={t("Briefly describe what you changed (optional)")}
+                  saveLabel={t("Save Edit")}
+                  onSave={handleSaveEdit}
+                  onCancel={() => setMode("view")}
+                />
               ) : isSourceView && sourceData ? (
                 <div className="space-y-6">
                   {/* File information bar */}
@@ -856,92 +626,16 @@ export default function WikiPageViewer() {
       </div>
 
       <WikiSearchDialog open={searchOpen} onOpenChange={setSearchOpen} />
-      {dialogMode && (
+      {canManage && (
         <WikiCreatePageDialog
           open={createOpen}
           onOpenChange={(o) => {
             setCreateOpen(o);
             if (!o) setDialogScope(null);
           }}
-          mode={dialogMode}
-          defaultScope={dialogTargetScope}
+          defaultScope={dialogScope ?? currentScope}
           scopes={scopes}
-          getCreateModeForScope={(s) =>
-            getCreateModeForScope({
-              scope_type: s.scope_type,
-              scope_id: s.scope_id ?? null,
-            })
-          }
         />
-      )}
-      {showCreateBranch && (
-        <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in duration-200">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-foreground">{t("New contribution branch")}</h3>
-              <button
-                onClick={() => setShowCreateBranch(false)}
-                className="text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-              >
-                <span className="material-symbols-outlined text-sm">close</span>
-              </button>
-            </div>
-            <div className="space-y-3">
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">{t("Branch name")}</label>
-                <input
-                  type="text"
-                  value={newBranchName}
-                  onChange={(e) => setNewBranchName(e.target.value)}
-                  placeholder={t("For example: update-work-policy")}
-                  className="w-full h-9 px-3 rounded-lg border border-input bg-background text-xs outline-none focus:border-primary text-foreground"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">{t("Description (optional)")}</label>
-                <textarea
-                  value={newBranchDesc}
-                  onChange={(e) => setNewBranchDesc(e.target.value)}
-                  placeholder={t("Briefly describe this contribution...")}
-                  rows={3}
-                  className="w-full p-3 rounded-lg border border-input bg-background text-xs outline-none focus:border-primary resize-none text-foreground"
-                />
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                onClick={() => setShowCreateBranch(false)}
-                className="px-3 py-1.5 rounded-lg border hover:bg-muted text-xs transition-all cursor-pointer text-foreground"
-              >
-                {t("Cancel")}
-              </button>
-              <button
-                onClick={async () => {
-                  if (!newBranchName.trim()) return;
-                  try {
-                    const newB = await api<any>("/api/wiki/branches", {
-                      method: "POST",
-                      body: {
-                        name: newBranchName.trim(),
-                        description: newBranchDesc.trim() || undefined,
-                        scope_type: isScoped ? scopeType : "global",
-                        scope_id: isScoped ? scopeId : undefined,
-                      },
-                    });
-                    setBranches((prev) => [newB, ...prev]);
-                    setActiveBranch(newB);
-                    setShowCreateBranch(false);
-                    setNewBranchName("");
-                    setNewBranchDesc("");
-                  } catch {}
-                }}
-                className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground font-medium text-xs hover:opacity-90 transition-all cursor-pointer"
-              >
-                {t("Create branch")}
-              </button>
-            </div>
-          </div>
-        </div>
       )}
     </>
   );

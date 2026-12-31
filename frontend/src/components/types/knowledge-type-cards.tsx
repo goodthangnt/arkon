@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -24,10 +25,16 @@ type Props = {
 
 export function KnowledgeTypeCards({ types, loading, onEdit, onRefresh }: Props) {
   const { t } = useI18n();
+  const [error, setError] = useState("");
   const handleDelete = async (id: string) => {
-    if (!confirm(t("Delete this knowledge type?"))) return;
-    await api(`/api/knowledge-types/${id}`, { method: "DELETE" });
-    onRefresh();
+    if (!confirm(t("Delete this knowledge type? The rights that people have for it are removed too."))) return;
+    setError("");
+    try {
+      await api(`/api/knowledge-types/${id}`, { method: "DELETE" });
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("Failed to delete"));
+    }
   };
 
   if (loading) {
@@ -52,6 +59,9 @@ export function KnowledgeTypeCards({ types, loading, onEdit, onRefresh }: Props)
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+      {error && (
+        <p role="alert" className="col-span-full text-destructive text-sm bg-destructive/10 px-3 py-2 rounded-lg">{error}</p>
+      )}
       {types.map((type) => (
         <div
           key={type.id}

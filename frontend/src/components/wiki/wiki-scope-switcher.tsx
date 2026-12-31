@@ -2,7 +2,6 @@
 
 import React from "react";
 import { useRouter } from "next/navigation";
-import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { WikiScope } from "@/types/wiki";
 import {
@@ -26,24 +25,18 @@ type Props = {
   /** The currently selected scope — used to label the trigger and check-mark
    *  the active item in the menu. */
   current: WikiScope;
+  scopes: WikiScope[];
 };
 
 /**
- * Dropdown that lists the scopes the current user can access (global plus
- * their departments and projects) and navigates to /wiki?scope_type=&scope_id=
+ * Dropdown that lists the scopes the current user can access (departments, and
+ * for admins also global) and navigates to /wiki?scope_type=&scope_id=
  * when one is selected. Used in both the wiki index page header and the
  * detail page header so users can jump between scoped views from anywhere.
  */
-export function WikiScopeSwitcher({ current }: Props) {
+export function WikiScopeSwitcher({ current, scopes }: Props) {
   const router = useRouter();
   const { label } = useI18n();
-  const [scopes, setScopes] = React.useState<WikiScope[]>([]);
-
-  React.useEffect(() => {
-    api<WikiScope[]>("/api/wiki/my-scopes")
-      .then((s) => setScopes(Array.isArray(s) ? s : []))
-      .catch(() => setScopes([]));
-  }, []);
 
   const select = (s: WikiScope) => {
     const params = new URLSearchParams();

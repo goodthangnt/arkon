@@ -10,15 +10,11 @@ import {
 } from "@/lib/upload-queue";
 import { msg } from "@/lib/i18n/dictionary";
 import { useI18n, type I18n } from "@/lib/i18n/provider";
+import { PlacementFields } from "@/components/knowledge/placement-fields";
+import { uploadDepartments, uploadTypes } from "@/lib/access";
+import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -101,10 +97,11 @@ const UploadRow = memo(function UploadRow({ item, removable }: { item: UploadIte
 
 export function UploadDialog({ open, onOpenChange, types, departments, onUploaded }: Props) {
   const { t, serverText } = useI18n();
+  const { user, isAdmin, refresh } = useAuth();
   const { items, running, stopping, settings: saved, uploadedCount } = useDocumentUploads();
   // A batch survives leaving this page, so start from the settings it was sent with
-  const [typeId, setTypeId] = useState(saved?.typeId ?? "");
-  const [selectedDepts, setSelectedDepts] = useState<string[]>(saved?.departmentIds ?? []);
+  const [pickedType, setTypeId] = useState(saved?.typeId ?? "");
+  const [pickedDepts, setSelectedDepts] = useState<string[]>(saved?.departmentIds ?? []);
   const [keepVerbatim, setKeepVerbatim] = useState(saved?.keepVerbatim ?? false);
   const [rejected, setRejected] = useState<string[]>([]);
   const [dragOver, setDragOver] = useState(false);
@@ -112,14 +109,22 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
 
   const done = items.filter((i) => i.status === "done").length;
   const failed = items.filter((i) => i.status === "failed").length;
+  // Rights can change while a batch waits, so drop what is no longer allowed.
+  // An empty list has not been loaded yet.
+  const typeId = !user || types.length === 0 || uploadTypes(user, types).some((x) => x.id === pickedType)
+    ? pickedType : "";
+  const allowedDepts = user ? uploadDepartments(user, departments, typeId || undefined) : [];
+  const selectedDepts = departments.length === 0
+    ? pickedDepts : pickedDepts.filter((id) => allowedDepts.some((d) => d.id === id));
+  const placeMissing = !isAdmin && (!typeId || selectedDepts.length === 0);
   const started = running || done + failed > 0;
   // Once a document exists, the rest of the batch must be filed the same way
-  const locked = running || done > 0;
+  const locked = running || (done > 0 && !placeMissing);
   const typeMissing = needsKnowledgeType(items.length, typeId);
 
   const typePlaceholder = items.length > 1
     ? t("Select type (required for multiple files)")
-    : t("Select type (optional)");
+    : isAdmin ? t("Select type (optional)") : t("Select type");
 
   const remaining = items.length - done;
   let uploadLabel = t("Upload");
@@ -128,12 +133,6 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
       ? t("Retry {n} file", { n: remaining })
       : t("Retry {n} files", { n: remaining });
   } else if (items.length > 1) uploadLabel = t("Upload {n} files", { n: items.length });
-
-  const toggleDept = (deptId: string) => {
-    setSelectedDepts((prev) =>
-      prev.includes(deptId) ? prev.filter((d) => d !== deptId) : [...prev, deptId]
-    );
-  };
 
   const notifyUploaded = useEffectEvent(() => onUploaded());
   useEffect(() => {
@@ -176,7 +175,10 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
     const allDone = await documentUploads.start({
       typeId, departmentIds: selectedDepts, keepVerbatim,
     });
-    if (!allDone) return; // the list shows what failed
+    if (!allDone) {
+      void refresh(); // the list shows what failed, and a changed right can be the reason
+      return;
+    }
     onOpenChange(false);
     setTypeId("");
     setSelectedDepts([]);
@@ -280,37 +282,21 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
             )}
           </div>
 
-          <fieldset disabled={locked} className="contents">
-            {/* Knowledge Type */}
-            <div className="flex flex-col gap-2">
-              <Label>{t("Knowledge Type")}</Label>
-              <Select value={typeId} disabled={locked} onValueChange={(v) => setTypeId(v ?? "")}>
-                <SelectTrigger className="bg-background w-full">
-                  {typeId ? (() => { const t = types.find(x => x.id === typeId); return t ? (
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: t.color }} />
-                      <span>{t.name}</span>
-                    </div>
-                  ) : <SelectValue placeholder={typePlaceholder} />; })() : <SelectValue placeholder={typePlaceholder} />}
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="">{t("None")}</SelectItem>
-                  {types.map((t) => (
-                    <SelectItem key={t.id} value={t.id}>
-                      <div className="flex items-center gap-2">
-                        <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: t.color }} />
-                        {t.name}
-                      </div>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {typeMissing && (
-                <p className="text-xs text-amber-600 dark:text-amber-400">
-                  {t("Files uploaded together share one Knowledge Type. Select it to continue.")}
-                </p>
-              )}
-            </div>
+          <PlacementFields
+            types={types}
+            departments={departments}
+            typeId={typeId}
+            departmentIds={selectedDepts}
+            onTypeChange={setTypeId}
+            onDepartmentsChange={setSelectedDepts}
+            typePlaceholder={typePlaceholder}
+            disabled={locked}
+          >
+            {typeMissing && (
+              <p className="text-xs text-amber-600 dark:text-amber-400">
+                {t("Files uploaded together share one Knowledge Type. Select it to continue.")}
+              </p>
+            )}
 
             {/* Verbatim mode — skip wiki, keep original exact */}
             <div className="flex flex-col gap-1.5">
@@ -318,6 +304,7 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
                 <input
                   type="checkbox"
                   checked={keepVerbatim}
+                  disabled={locked}
                   onChange={(e) => setKeepVerbatim(e.target.checked)}
                   className="rounded border-border mt-0.5"
                 />
@@ -329,57 +316,7 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
                 {t("Use for official or high-fidelity documents (contracts, decrees, regulations). The document is stored and searched exactly as-is, skipping AI summarization or rewriting.")}
               </p>
             </div>
-
-            {/* Department access control */}
-            <div className="flex flex-col gap-1.5">
-              <Label>{t("Departments")}</Label>
-              <p className="text-xs text-muted-foreground">
-                {t("Select which departments can access this document. Leave empty for global access.")}
-              </p>
-              <div className="border rounded-lg p-2 max-h-40 overflow-y-auto bg-background">
-                {departments.length === 0 ? (
-                  <span className="text-xs text-muted-foreground">{t("No departments available")}</span>
-                ) : (
-                  departments.map((d) => (
-                    <label
-                      key={d.id}
-                      className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-muted cursor-pointer"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selectedDepts.includes(d.id)}
-                        onChange={() => toggleDept(d.id)}
-                        className="rounded border-border"
-                      />
-                      <span className="text-sm">{d.name}</span>
-                    </label>
-                  ))
-                )}
-              </div>
-              {selectedDepts.length > 0 && (
-                <div className="flex flex-wrap gap-1 mt-1">
-                  {selectedDepts.map((id) => {
-                    const name = departments.find((d) => d.id === id)?.name ?? id;
-                    return (
-                      <span
-                        key={id}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-primary/10 text-primary"
-                      >
-                        {name}
-                        <button type="button" onClick={() => toggleDept(id)} className="hover:text-destructive">×</button>
-                      </span>
-                    );
-                  })}
-                </div>
-              )}
-              {selectedDepts.length === 0 && (
-                <p className="text-xs text-amber-600 dark:text-amber-400 flex items-start gap-1.5 mt-0.5">
-                  <span className="material-symbols-outlined shrink-0" style={{ fontSize: 13, marginTop: 1 }}>warning</span>
-                  {t("No department selected: all employees will be able to read this content. Select a department if it is sensitive.")}
-                </p>
-              )}
-            </div>
-          </fieldset>
+          </PlacementFields>
 
           {running && (
             <p className="text-xs text-muted-foreground">
@@ -407,7 +344,7 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
               </Button>
             ))}
             <Button
-              disabled={items.length === 0 || running || typeMissing}
+              disabled={items.length === 0 || running || typeMissing || placeMissing}
               onClick={handleUpload}
               className="bg-primary text-primary-foreground hover:bg-primary/90"
             >

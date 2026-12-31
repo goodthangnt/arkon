@@ -4,21 +4,9 @@
       "en": "Admin",
       "vi": "Quản trị viên"
     },
-    "employee": {
-      "en": "Employee",
-      "vi": "Nhân viên"
-    },
     "viewer": {
       "en": "Viewer",
       "vi": "Người xem"
-    },
-    "contributor": {
-      "en": "Contributor",
-      "vi": "Người đóng góp"
-    },
-    "editor": {
-      "en": "Editor",
-      "vi": "Biên tập viên"
     },
     "knowledge_manager": {
       "en": "Knowledge Manager",

@@ -4,11 +4,16 @@ import React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { Restricted } from "@/components/shared/restricted";
 import { useI18n } from "@/lib/i18n/provider";
 import { DraftResponse } from "@/types/wiki";
 import { Button } from "@/components/ui/button";
 
 export default function WikiBranchRebasePage() {
+  return <Restricted to="managers"><RebaseWorkspace /></Restricted>;
+}
+
+function RebaseWorkspace() {
   const { t } = useI18n();
   const params = useParams();
   const router = useRouter();

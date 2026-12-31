@@ -1,9 +1,8 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
-import { useAuth } from "@/lib/auth";
+import { Restricted } from "@/components/shared/restricted";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -24,8 +23,10 @@ type Contribution = {
 };
 
 export default function AdminContributionsPage() {
-  const router = useRouter();
-  const { user } = useAuth();
+  return <Restricted to="managers"><PendingContributions /></Restricted>;
+}
+
+function PendingContributions() {
   const { t, rich, formatDate } = useI18n();
   const [contributions, setContributions] = useState<Contribution[]>([]);
   const [loading, setLoading] = useState(true);
@@ -45,12 +46,8 @@ export default function AdminContributionsPage() {
   }, []);
 
   useEffect(() => {
-    if (user && user.role !== "admin") {
-      router.push("/");
-      return;
-    }
     loadContributions();
-  }, [user, router, loadContributions]);
+  }, [loadContributions]);
 
   const handleApprove = async (id: string) => {
     if (!confirm(t("Are you sure you want to APPROVE and MERGE this contribution?"))) return;

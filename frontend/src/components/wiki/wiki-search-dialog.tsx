@@ -3,6 +3,7 @@
 import React from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { hideRestrictedLinks } from "@/lib/wiki-links";
 import { useI18n } from "@/lib/i18n/provider";
 import { WikiPageSummary } from "@/types/wiki";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
@@ -133,7 +134,7 @@ export function WikiSearchDialog({
                       </p>
                       {page.summary && (
                         <p className="text-xs text-muted-foreground truncate mt-0.5">
-                          {page.summary}
+                          {hideRestrictedLinks(page.summary)}
                         </p>
                       )}
                     </div>

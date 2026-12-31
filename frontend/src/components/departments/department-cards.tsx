@@ -12,6 +12,7 @@ type Department = {
   name: string;
   description?: string;
   employee_count: number;
+  access_count: number;
 };
 
 type Props = {
@@ -24,11 +25,17 @@ type Props = {
 export function DepartmentCards({ departments, loading, onEdit, onRefresh }: Props) {
   const { t } = useI18n();
   const [scopeDept, setScopeDept] = React.useState<Department | null>(null);
+  const [error, setError] = React.useState("");
 
   const handleDelete = async (id: string) => {
-    if (!confirm(t("Delete this department and all its employees?"))) return;
-    await api(`/api/departments/${id}`, { method: "DELETE" });
-    onRefresh();
+    if (!confirm(t("Delete this department? The rights that people have in it are removed too."))) return;
+    setError("");
+    try {
+      await api(`/api/departments/${id}`, { method: "DELETE" });
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("Failed to delete"));
+    }
   };
 
   if (loading) {
@@ -53,6 +60,9 @@ export function DepartmentCards({ departments, loading, onEdit, onRefresh }: Pro
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+      {error && (
+        <p role="alert" className="col-span-full text-destructive text-sm bg-destructive/10 px-3 py-2 rounded-lg">{error}</p>
+      )}
       {departments.map((dept) => (
         <div
           key={dept.id}
@@ -73,6 +83,8 @@ export function DepartmentCards({ departments, loading, onEdit, onRefresh }: Pro
                   {dept.employee_count === 1
                     ? t("{n} employee", { n: dept.employee_count })
                     : t("{n} employees", { n: dept.employee_count })}
+                  {" · "}
+                  {t("{n} with access", { n: dept.access_count })}
                 </p>
               </div>
             </div>
@@ -92,7 +104,7 @@ export function DepartmentCards({ departments, loading, onEdit, onRefresh }: Pro
               className="text-xs"
             >
               <span className="material-symbols-outlined text-sm mr-1">group</span>
-              {t("Members")}
+              {t("People")}
             </Button>
             <Button
               variant="ghost"
@@ -119,7 +131,7 @@ export function DepartmentCards({ departments, loading, onEdit, onRefresh }: Pro
       {scopeDept && (
         <DeptMembersDialog
           open={!!scopeDept}
-          onOpenChange={(open) => { if (!open) setScopeDept(null); }}
+          onOpenChange={(open) => { if (!open) { setScopeDept(null); onRefresh(); } }}
           deptId={scopeDept.id}
           deptName={scopeDept.name}
         />

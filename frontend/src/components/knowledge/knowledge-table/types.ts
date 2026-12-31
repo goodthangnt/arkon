@@ -3,6 +3,9 @@ export type KnowledgeType = {
   slug: string;
   name: string;
   color: string;
+  description?: string;
+  sort_order: number;
+  source_count?: number;
 };
 
 export type Department = {
@@ -29,8 +32,8 @@ export type Source = {
   department_ids?: string[];
   department_names?: string[];
   contributed_by_name?: string;
-  scope_type?: string;
-  scope_id?: string;
+  /** The server allows this person to change the document. */
+  can_edit: boolean;
   preserve_verbatim?: boolean;
   pipeline_strategy?: string;
   pipeline_phase?: string;

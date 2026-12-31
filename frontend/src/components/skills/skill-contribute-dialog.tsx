@@ -24,20 +24,23 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n/provider";
-import { Checkbox } from "@/components/ui/checkbox";
+import { canUploadAnywhere } from "@/lib/access";
+import { SkillScopeFields } from "./skill-scope-fields";
 
 type SkillContributeDialogProps = {
   skillId?: string;
   skillName?: string;
   versions?: { version_number: number }[];
+  /** Departments of an existing skill. They stay the same when the change is approved. */
+  departmentNames?: string[];
   onContributionCreated: (contributionId: string) => void;
   trigger?: React.ReactElement;
   allDepartments?: { id: string, name: string }[];
 };
 
-export function SkillContributeDialog({ skillId, skillName, versions, onContributionCreated, trigger, allDepartments: externalDepartments }: SkillContributeDialogProps) {
-  const { canAccess, hasPermission } = useAuth();
-  const { t, rich, label } = useI18n();
+export function SkillContributeDialog({ skillId, skillName, versions, departmentNames, onContributionCreated, trigger, allDepartments: externalDepartments }: SkillContributeDialogProps) {
+  const { user, isAdmin } = useAuth();
+  const { t, rich } = useI18n();
   const [isOpen, setIsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [mode, setMode] = useState<"new" | "fork">(skillId ? "fork" : "new");
@@ -56,7 +59,7 @@ export function SkillContributeDialog({ skillId, skillName, versions, onContribu
   const [showDuplicateWarning, setShowDuplicateWarning] = useState(false);
 
   // New Visibility State (Matching Upload Form)
-  const [scopeType, setScopeType] = useState<string>("global");
+  const [scopeType, setScopeType] = useState<string>(isAdmin ? "global" : "department");
   const [deptIds, setDeptIds] = useState<string[]>([]);
   const [internalDepartments, setInternalDepartments] = useState<{ id: string, name: string }[]>([]);
   const allDepartments = externalDepartments || internalDepartments;
@@ -132,7 +135,7 @@ export function SkillContributeDialog({ skillId, skillName, versions, onContribu
 
   return (
     <Dialog open={isOpen} onOpenChange={setIsOpen}>
-      {(canAccess("skill", "create")) && (
+      {user && canUploadAnywhere(user) && (
         <DialogTrigger
           render={
             trigger || (
@@ -177,73 +180,20 @@ export function SkillContributeDialog({ skillId, skillName, versions, onContribu
               </div>
             )}
 
-            {/* Visibility Selector - Only for New Skills (Matching Upload Form) */}
-            {!skillId && (
-              <>
-                <div className="grid gap-2">
-                  <Label>{t("Visibility")}</Label>
-                  <Select value={scopeType} onValueChange={(v) => {
-                    if (v) setScopeType(v);
-                    setDeptIds([]);
-                  }}>
-                    <SelectTrigger className="bg-secondary/5 h-11">
-                      <div className="flex items-center gap-2">
-                        <span className="material-symbols-outlined text-base text-muted-foreground">
-                          {scopeType === "global" ? "public" : "corporate_fare"}
-                        </span>
-                        <span>{label("scope", scopeType)}</span>
-                      </div>
-                    </SelectTrigger>
-                    <SelectContent className="min-w-[240px]">
-                      <SelectItem value="global">
-                        <div className="flex items-center gap-2">
-                          <span className="material-symbols-outlined text-base text-muted-foreground">public</span>
-                          {t("Global (All Departments)")}
-                        </div>
-                      </SelectItem>
-                      <SelectItem value="department">
-                        <div className="flex items-center gap-2">
-                          <span className="material-symbols-outlined text-base text-muted-foreground">corporate_fare</span>
-                          {t("Specific Departments")}
-                        </div>
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                {scopeType === "department" && (
-                  <div className="grid gap-2 animate-in fade-in slide-in-from-top-1">
-                    <Label>{t("Target Departments")}</Label>
-                    <div className="bg-secondary/5 rounded-xl border border-border p-3">
-                      <div className="max-h-[160px] pr-4 overflow-y-auto custom-scrollbar">
-                        <div className="grid grid-cols-1 gap-2">
-                          {allDepartments.map((d) => (
-                            <div key={d.id} className="flex items-center space-x-2 group/item">
-                              <Checkbox
-                                id={`contribute-dept-${d.id}`}
-                                checked={deptIds.includes(d.id)}
-                                onCheckedChange={(checked) => {
-                                  if (checked) {
-                                    setDeptIds([...deptIds, d.id]);
-                                  } else {
-                                    setDeptIds(deptIds.filter(id => id !== d.id));
-                                  }
-                                }}
-                              />
-                              <label
-                                htmlFor={`contribute-dept-${d.id}`}
-                                className="text-sm font-medium leading-none cursor-pointer group-hover/item:text-primary transition-colors"
-                              >
-                                {d.name}
-                              </label>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </>
+            {skillId ? (
+              <p className="text-sm text-muted-foreground">
+                {departmentNames?.length
+                  ? t("Departments: {names}", { names: departmentNames.join(", ") })
+                  : t("Global (All Departments)")}
+              </p>
+            ) : (
+              <SkillScopeFields
+                idPrefix="contribute"
+                departments={allDepartments}
+                scopeType={scopeType}
+                departmentIds={deptIds}
+                onChange={(scope, ids) => { setScopeType(scope); setDeptIds(ids); }}
+              />
             )}
 
             {mode === "fork" && skillId && versions && versions.length > 0 && (
@@ -266,7 +216,7 @@ export function SkillContributeDialog({ skillId, skillName, versions, onContribu
           </div>
 
           <DialogFooter>
-            <Button type="submit" disabled={loading || !isTitleValid || (scopeType === "department" && deptIds.length === 0)} className="w-full sm:w-auto px-8">
+            <Button type="submit" disabled={loading || !isTitleValid || (!skillId && scopeType === "department" && deptIds.length === 0)} className="w-full sm:w-auto px-8">
               {loading ? t("Initializing...") : (skillId ? t("Start Improving") : t("Start Creating"))}
             </Button>
           </DialogFooter>

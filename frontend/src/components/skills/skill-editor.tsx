@@ -39,7 +39,7 @@ type SkillEditorProps = {
 };
 
 export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode = "review" }: SkillEditorProps) {
-  const { user, hasPermission } = useAuth();
+  const { user, canManage } = useAuth();
   const { t } = useI18n();
   const [files, setFiles] = useState<SkillFile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -247,11 +247,9 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
     try {
       // If we have contribution metadata, try to load original content for diff (only if pending or reviewer)
       const isPending = contribution?.status === "pending";
-      const isAdmin = user?.role === "admin";
-      const canReview = hasPermission("skill:contribution:review");
 
 
-      if (contribution && (isPending || isAdmin || canReview) && contribution.skill_id) {
+      if (contribution && (isPending || canManage) && contribution.skill_id) {
 
         // Normalize path: strip root folder name if it matches the start of the path
         let normalizedPath = path;
@@ -287,7 +285,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
       } else {
         console.log("[Diff] Conditions not met for fetching original content:", {
           hasContribution: !!contribution,
-          canSee: isPending || isAdmin || canReview,
+          canSee: isPending || canManage,
           hasSkillId: !!contribution?.skill_id
         });
       }
@@ -297,7 +295,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
     } finally {
       setContentLoading(false);
     }
-  }, [contributionId, contribution, user, hasPermission, rootFolderName, t]);
+  }, [contributionId, contribution, user, canManage, rootFolderName, t]);
 
   useEffect(() => {
     // Load contribution metadata to know skill_id and base_version

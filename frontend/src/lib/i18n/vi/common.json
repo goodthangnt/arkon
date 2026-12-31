@@ -86,7 +86,6 @@
   "Scope": "Phạm vi",
   "Author": "Tác giả",
   "Slug": "Đường dẫn",
-  "optional": "không bắt buộc",
   "All": "Tất cả",
   "None": "Không có",
   "Unknown": "Không rõ",
@@ -96,8 +95,6 @@
   "Document": "Tài liệu",
   "Knowledge Type": "Loại tri thức",
   "Knowledge Types": "Loại tri thức",
-  "Workspace": "Không gian làm việc",
-  "Members": "Thành viên",
   "Action failed": "Thao tác không thành công",
   "Content": "Nội dung",
   "Failed": "Lỗi",
@@ -119,5 +116,15 @@
   "No departments available": "Chưa có phòng ban nào",
   "Failed to save": "Không lưu được",
   "Files": "Tệp",
-  "API key": "API key"
+  "API key": "API key",
+  "View||right": "Xem",
+  "View and upload": "Xem và tải lên",
+  "Access rights": "Quyền truy cập",
+  "Administrators have full access to every department and knowledge type.": "Quản trị viên có toàn quyền với mọi phòng ban và loại tri thức.",
+  "For administrators only": "Chỉ dành cho quản trị viên",
+  "For knowledge managers only": "Chỉ dành cho quản lý tri thức",
+  "Your account does not have the right to use this page. Ask an administrator if you need it.": "Tài khoản của bạn không có quyền dùng trang này. Hãy liên hệ quản trị viên nếu bạn cần.",
+  "You have no access yet": "Bạn chưa được cấp quyền",
+  "An administrator decides which departments and knowledge types you can see. Ask them to give you access.": "Quản trị viên quyết định bạn được xem phòng ban và loại tri thức nào. Hãy liên hệ quản trị viên để được cấp quyền.",
+  "Select type": "Chọn loại"
 }

@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
 import { useI18n, type I18n } from "@/lib/i18n/provider";
+import { hideRestrictedLinks } from "@/lib/wiki-links";
 import { WikiPageSummary } from "@/types/wiki";
 import { wikiTypeIcon, wikiTypeColor, wikiTypeGroupLabel } from "./wiki-type-badge";
 
@@ -56,7 +57,7 @@ export function WikiPageTree({
   onPageSelect,
   groupByScope = false,
   activeScope,
-  getCreateModeForScope,
+  canCreateIn,
   onCreatePage,
 }: {
   activeSlug?: string;
@@ -71,9 +72,8 @@ export function WikiPageTree({
   groupByScope?: boolean;
   /** Auto-expand the bucket matching this scope (used together with groupByScope). */
   activeScope?: { scope_type: string; scope_id: string | null };
-  /** Optional: return which create flow ("direct" | "propose" | null) applies for a scope.
-   *  When provided AND non-null, the tree shows a `+` button on that scope's header. */
-  getCreateModeForScope?: (scope: { scope_type: string; scope_id: string | null }) => "direct" | "propose" | null;
+  /** Whether the person may create pages in a scope. If so, its header shows a `+` button. */
+  canCreateIn?: (scope: { scope_type: string; scope_id: string | null }) => boolean;
   /** Called when the user clicks the per-scope `+` button. */
   onCreatePage?: (scope: { scope_type: string; scope_id: string | null }) => void;
 }) {
@@ -89,6 +89,7 @@ export function WikiPageTree({
   // Two-stage delete
   const [armedSlug, setArmedSlug] = React.useState<string | null>(null);
   const [deletingSlug, setDeletingSlug] = React.useState<string | null>(null);
+  const [deleteError, setDeleteError] = React.useState("");
 
   // Sources section
   const [sources, setSources] = React.useState<{ id: string; title: string; file_name?: string; status: string; source_type?: string }[]>([]);
@@ -124,6 +125,7 @@ export function WikiPageTree({
       return;
     }
     setArmedSlug(null);
+    setDeleteError("");
     setDeletingSlug(slug);
     try {
       // Pass scope so the backend deletes the right copy when the same slug
@@ -138,7 +140,7 @@ export function WikiPageTree({
       loadPages();
       onDeleted?.();
     } catch (err) {
-      console.error("Delete failed:", err);
+      setDeleteError(err instanceof Error ? err.message : t("Failed to delete"));
     } finally {
       setDeletingSlug(null);
     }
@@ -301,7 +303,7 @@ export function WikiPageTree({
               "flex-1 flex items-center gap-2 px-2.5 py-1.5 text-xs min-w-0 transition-all text-left",
               isActive ? "text-primary font-medium" : "text-muted-foreground hover:text-foreground",
             )}
-            title={page.summary || page.title}
+            title={hideRestrictedLinks(page.summary) || page.title}
           >
             <span
               className={cn("w-1.5 h-1.5 rounded-full shrink-0 border", statusColors[page.status || "seed"])}
@@ -316,7 +318,7 @@ export function WikiPageTree({
               "flex-1 flex items-center gap-2 px-2.5 py-1.5 text-xs min-w-0 transition-all",
               isActive ? "text-primary font-medium" : "text-muted-foreground hover:text-foreground",
             )}
-            title={page.summary || page.title}
+            title={hideRestrictedLinks(page.summary) || page.title}
           >
             <span
               className={cn("w-1.5 h-1.5 rounded-full shrink-0 border", statusColors[page.status || "seed"])}
@@ -326,7 +328,7 @@ export function WikiPageTree({
           </Link>
         )}
 
-        {isDeleting ? (
+        {!page.can_edit ? null : isDeleting ? (
           <span className="material-symbols-outlined text-xs text-destructive animate-pulse mr-1.5">
             progress_activity
           </span>
@@ -417,6 +419,10 @@ export function WikiPageTree({
         </div>
       </div>
 
+      {deleteError && (
+        <p role="alert" className="px-4 py-2 text-xs text-destructive bg-destructive/10">{deleteError}</p>
+      )}
+
       {/* Tree */}
       <div className="flex-1 overflow-y-auto py-2">
         {loading ? (
@@ -482,38 +488,19 @@ export function WikiPageTree({
                         {bucket.total}
                       </span>
                     </Link>
-                    {(() => {
-                      if (!onCreatePage || !getCreateModeForScope) return null;
-                      const mode = getCreateModeForScope({
-                        scope_type: bucket.scope_type,
-                        scope_id: bucket.scope_id ?? null,
-                      });
-                      if (!mode) return null;
-                      return (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            onCreatePage({
-                              scope_type: bucket.scope_type,
-                              scope_id: bucket.scope_id ?? null,
-                            });
-                          }}
-                          className="shrink-0 mr-1 w-5 h-5 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
-                          title={
-                            mode === "direct"
-                              ? t("New page in {name}", { name: bucket.label })
-                              : t("Propose new page in {name}", { name: bucket.label })
-                          }
-                          aria-label={t("Create page in {name}", { name: bucket.label })}
-                        >
-                          <span className="material-symbols-outlined" style={{ fontSize: 14 }}>
-                            add
-                          </span>
-                        </button>
-                      );
-                    })()}
+                    {canCreateIn?.(bucket) && (
+                      <button
+                        type="button"
+                        onClick={() => onCreatePage?.({ scope_type: bucket.scope_type, scope_id: bucket.scope_id })}
+                        className="shrink-0 mr-1 w-5 h-5 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+                        title={t("New page in {name}", { name: bucket.label })}
+                        aria-label={t("Create page in {name}", { name: bucket.label })}
+                      >
+                        <span className="material-symbols-outlined" style={{ fontSize: 14 }}>
+                          add
+                        </span>
+                      </button>
+                    )}
                   </div>
                   {scopeExpanded && (
                     <div className="ml-5 mt-1 space-y-0.5 border-l border-border/30 pl-2">

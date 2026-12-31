@@ -9,23 +9,15 @@ import {
   type ReactNode,
 } from "react";
 import { api, setToken, clearToken, ApiError } from "@/lib/api";
+import { canUploadAnywhere, type AccessUser } from "@/lib/access";
 import { documentUploads } from "@/lib/document-uploads";
 
-export type WorkspaceMembership = {
-  workspace_id: string;
-  workspace_name: string;
-  role: string;
-};
-
-export type User = {
+export type User = AccessUser & {
   id: string;
   name: string;
   email: string;
-  role: "admin" | "employee";
-  department_ids: string[];
+  /** Where the person works. Information only, it gives no access. */
   department_names: string[];
-  permissions: string[];
-  workspace_memberships: WorkspaceMembership[];
 };
 
 type AuthState = {
@@ -34,11 +26,9 @@ type AuthState = {
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
   refresh: () => Promise<void>;
-  hasPermission: (perm: string) => boolean;
-  /** Check if user can perform resource:action (matches :own_dept or :all) */
-  canAccess: (resource: string, action: string) => boolean;
-  /** Get workspace role for a specific workspace */
-  getWorkspaceRole: (workspaceId: string) => string | null;
+  isAdmin: boolean;
+  /** An admin, or a knowledge manager who may upload somewhere. */
+  canManage: boolean;
 };
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -49,20 +39,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      const data = await api<{
-        id: string;
-        name: string;
-        email: string;
-        role: "admin" | "employee";
-        department_ids: string[];
-        department_names: string[];
-        permissions: string[];
-        workspace_memberships: WorkspaceMembership[];
-      }>("/api/auth/me");
-      setUser(data);
+      setUser(await api<User>("/api/auth/me"));
     } catch (err) {
-      setUser(null);
+      // Without an answer from the server the person stays signed in
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        setUser(null);
         clearToken();
       }
     } finally {
@@ -99,44 +80,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   };
 
-  const hasPermission = useCallback(
-    (perm: string) => {
-      if (!user) return false;
-      if (user.role === "admin") return true;
-      return user.permissions?.includes(perm) ?? false;
-    },
-    [user]
-  );
-
-  const canAccess = useCallback(
-    (resource: string, action: string) => {
-      if (!user) return false;
-      if (user.role === "admin") return true;
-      const all = `${resource}:${action}:all`;
-      const own = `${resource}:${action}:own_dept`;
-      return (
-        (user.permissions?.includes(all) ?? false) ||
-        (user.permissions?.includes(own) ?? false)
-      );
-    },
-    [user]
-  );
-
-  const getWorkspaceRole = useCallback(
-    (workspaceId: string): string | null => {
-      if (!user) return null;
-      if (user.role === "admin") return "admin";
-      const membership = user.workspace_memberships?.find(
-        (m) => m.workspace_id === workspaceId
-      );
-      return membership?.role ?? null;
-    },
-    [user]
-  );
+  const isAdmin = user?.role === "admin";
+  const canManage = !!user && canUploadAnywhere(user);
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, login, logout, refresh, hasPermission, canAccess, getWorkspaceRole }}
+      value={{ user, loading, login, logout, refresh, isAdmin, canManage }}
     >
       {children}
     </AuthContext.Provider>

@@ -13,7 +13,7 @@ import { useI18n } from "@/lib/i18n/provider";
 
 export default function ProfilePage() {
   const { t, label } = useI18n();
-  const { user, logout } = useAuth();
+  const { user, isAdmin, logout } = useAuth();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [saving, setSaving] = useState(false);
@@ -94,6 +94,24 @@ export default function ProfilePage() {
                     : "—"}
                 </p>
               </div>
+            </div>
+
+            <div className="pt-3 border-t border-border">
+              <p className="text-xs text-muted-foreground mb-1">{t("Access rights")}</p>
+              {isAdmin ? (
+                <p className="text-sm">{t("Administrators have full access to every department and knowledge type.")}</p>
+              ) : user.grants.length === 0 ? (
+                <p className="text-sm">{t("No access yet. Ask an administrator.")}</p>
+              ) : (
+                <ul className="text-sm space-y-0.5">
+                  {user.grants.map((g) => (
+                    <li key={`${g.department_id}:${g.knowledge_type_id}`}>
+                      <span className="font-medium">{g.department_name}</span> · {g.knowledge_type_name}:{" "}
+                      {g.can_upload ? t("View and upload") : t("View||right")}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </div>
         </div>

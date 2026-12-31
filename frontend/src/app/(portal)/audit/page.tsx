@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { PageHeader } from "@/components/shared/page-header";
 import { AuditTable, AuditLogEntry } from "@/components/audit/audit-table";
 import { Button } from "@/components/ui/button";
+import { Restricted } from "@/components/shared/restricted";
 import { useI18n } from "@/lib/i18n/provider";
 
 type AuditResponse = {
@@ -16,6 +17,10 @@ type AuditResponse = {
 };
 
 export default function AuditPage() {
+  return <Restricted to="admins"><AuditLog /></Restricted>;
+}
+
+function AuditLog() {
   const { t } = useI18n();
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [loading, setLoading] = useState(true);

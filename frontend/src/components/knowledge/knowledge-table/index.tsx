@@ -23,7 +23,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/shared/empty-state";
-import { ScopeBadge } from "@/components/shared/scope-badge";
+import { useAuth } from "@/lib/auth";
 
 import { KnowledgeType, Department, Source } from "./types";
 import { fileIcons, getFileExt } from "./utils";
@@ -60,6 +60,7 @@ export function KnowledgeTable({
   onSearch,
 }: Props) {
   const { t, formatDate } = useI18n();
+  const { canManage } = useAuth();
   const [actionError, setActionError] = React.useState<string | null>(null);
   const [editSource, setEditSource] = React.useState<Source | null>(null);
   const [reviewPlanSource, setReviewPlanSource] = React.useState<Source | null>(null);
@@ -148,7 +149,7 @@ export function KnowledgeTable({
           <EmptyState
             icon="cloud_upload"
             title={search ? t("No results found") : t("No documents found")}
-            description={search ? t("No documents matching \"{query}\"", { query: search }) : t("Upload documents to start building your knowledge base.")}
+            description={search ? t("No documents matching \"{query}\"", { query: search }) : canManage ? t("Upload documents to start building your knowledge base.") : t("There are no documents that you have access to.")}
           />
         ) : (
           <Table>
@@ -156,7 +157,6 @@ export function KnowledgeTable({
               <TableRow className="hover:bg-transparent">
                 <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Document")}</TableHead>
                 <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Category||column")}</TableHead>
-                <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Visibility||column")}</TableHead>
                 <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Department")}</TableHead>
                 <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Pages||number of pages")}</TableHead>
                 <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Wiki")}</TableHead>
@@ -213,11 +213,6 @@ export function KnowledgeTable({
                     </div>
                   </TableCell>
 
-                  {/* Visibility */}
-                  <TableCell>
-                    <ScopeBadge scopeType={source.scope_type} scopeId={source.scope_id} />
-                  </TableCell>
-
                   {/* Department(s) */}
                   <TableCell>
                     {source.department_names && source.department_names.length > 0 ? (
@@ -229,7 +224,7 @@ export function KnowledgeTable({
                         ))}
                       </div>
                     ) : (
-                      <span className="text-xs text-muted-foreground/50 italic">{t("Global")}</span>
+                      <span className="text-xs text-muted-foreground/50 italic">{t("Administrators only")}</span>
                     )}
                   </TableCell>
 
@@ -296,46 +291,50 @@ export function KnowledgeTable({
                             {t("Download")}
                           </DropdownMenuItem>
                         )}
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem onClick={() => setEditSource(source)}>
-                          <span className="material-symbols-outlined mr-2" style={{ fontSize: 16 }}>edit</span>
-                          {t("Edit")}
-                        </DropdownMenuItem>
-                        {source.status === "plan_ready" && (
-                          <DropdownMenuItem onClick={() => setReviewPlanSource(source)}>
-                            <span className="material-symbols-outlined mr-2 text-blue-500" style={{ fontSize: 16 }}>
-                              fact_check
-                            </span>
-                            {t("Review Plan")}
-                          </DropdownMenuItem>
+                        {source.can_edit && (
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem onClick={() => setEditSource(source)}>
+                              <span className="material-symbols-outlined mr-2" style={{ fontSize: 16 }}>edit</span>
+                              {t("Edit")}
+                            </DropdownMenuItem>
+                            {source.status === "plan_ready" && (
+                              <DropdownMenuItem onClick={() => setReviewPlanSource(source)}>
+                                <span className="material-symbols-outlined mr-2 text-blue-500" style={{ fontSize: 16 }}>
+                                  fact_check
+                                </span>
+                                {t("Review Plan")}
+                              </DropdownMenuItem>
+                            )}
+                            {source.status === "awaiting_approval" && (
+                              <DropdownMenuItem onClick={() => setReviewExtractionSource(source)}>
+                                <span className="material-symbols-outlined mr-2 text-orange-500" style={{ fontSize: 16 }}>
+                                  scale
+                                </span>
+                                {t("Review Size")}
+                              </DropdownMenuItem>
+                            )}
+                            {source.status === "error" && (
+                              <DropdownMenuItem
+                                onClick={() => handleRetry(source.id)}
+                                disabled={retryingIds.has(source.id)}
+                              >
+                                <span className={`material-symbols-outlined mr-2 ${retryingIds.has(source.id) ? "animate-spin" : ""}`} style={{ fontSize: 16 }}>
+                                  refresh
+                                </span>
+                                {retryingIds.has(source.id) ? t("Retrying...") : t("Retry")}
+                              </DropdownMenuItem>
+                            )}
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              onClick={() => handleDelete(source.id)}
+                              className="text-destructive"
+                            >
+                              <span className="material-symbols-outlined mr-2" style={{ fontSize: 16 }}>delete</span>
+                              {t("Delete")}
+                            </DropdownMenuItem>
+                          </>
                         )}
-                        {source.status === "awaiting_approval" && (
-                          <DropdownMenuItem onClick={() => setReviewExtractionSource(source)}>
-                            <span className="material-symbols-outlined mr-2 text-orange-500" style={{ fontSize: 16 }}>
-                              scale
-                            </span>
-                            {t("Review Size")}
-                          </DropdownMenuItem>
-                        )}
-                        {source.status === "error" && (
-                          <DropdownMenuItem
-                            onClick={() => handleRetry(source.id)}
-                            disabled={retryingIds.has(source.id)}
-                          >
-                            <span className={`material-symbols-outlined mr-2 ${retryingIds.has(source.id) ? "animate-spin" : ""}`} style={{ fontSize: 16 }}>
-                              refresh
-                            </span>
-                            {retryingIds.has(source.id) ? t("Retrying...") : t("Retry")}
-                          </DropdownMenuItem>
-                        )}
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          onClick={() => handleDelete(source.id)}
-                          className="text-destructive"
-                        >
-                          <span className="material-symbols-outlined mr-2" style={{ fontSize: 16 }}>delete</span>
-                          {t("Delete")}
-                        </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </TableCell>

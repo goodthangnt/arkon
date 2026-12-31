@@ -10,46 +10,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { KnowledgeTable } from "@/components/knowledge/knowledge-table";
 import { KnowledgeFilters } from "@/components/knowledge/knowledge-filters";
 import { UploadDialog } from "@/components/knowledge/upload-dialog";
+import type { Department, KnowledgeType, Source } from "@/components/knowledge/knowledge-table/types";
+import { NoAccessYet } from "@/components/shared/restricted";
+import { hasAnyAccess } from "@/lib/access";
+import { useAuth } from "@/lib/auth";
 import { KnowledgeTypeCards } from "@/components/types/knowledge-type-cards";
 import { KnowledgeTypeDialog } from "@/components/types/knowledge-type-dialog";
-
-export type KnowledgeType = {
-  id: string;
-  slug: string;
-  name: string;
-  color: string;
-  description?: string;
-  sort_order: number;
-  source_count?: number;
-};
-
-export type Department = {
-  id: string;
-  name: string;
-};
-
-export type Source = {
-  id: string;
-  title: string;
-  file_name?: string;
-  source_type?: string;
-  status: string;
-  progress?: number;
-  progress_message?: string | null;
-  error_message?: string | null;
-  page_count?: number;
-  wiki_page_count?: number;
-  knowledge_type_id?: string;
-  knowledge_type_name?: string;
-  knowledge_type_color?: string;
-  department_ids?: string[];
-  department_names?: string[];
-  contributed_by_name?: string;
-  scope_type?: string;
-  scope_id?: string;
-  created_at: string;
-  updated_at?: string;
-};
 
 type PaginatedSources = {
   items: Source[];
@@ -61,6 +27,7 @@ type PaginatedSources = {
 
 export default function KnowledgePage() {
   const { t } = useI18n();
+  const { user, isAdmin, canManage } = useAuth();
   const [activeTab, setActiveTab] = useState("documents");
   
   const [sources, setSources] = useState<Source[]>([]);
@@ -159,13 +126,24 @@ export default function KnowledgePage() {
     loadSources(false, p, search);
   };
 
+  if (user && !hasAnyAccess(user)) {
+    return (
+      <>
+        <PageHeader title={t("Knowledge Base")} />
+        <NoAccessYet />
+      </>
+    );
+  }
+
   return (
     <>
       <PageHeader
         title={t("Knowledge Base")}
-        description={t("Manage and organize your organization's documents and categories.")}
+        description={canManage
+          ? t("Manage and organize your organization's documents and categories.")
+          : t("The documents that you have access to.")}
         action={
-          activeTab === "documents" ? (
+          activeTab === "documents" ? canManage && (
             <Button
               onClick={() => setUploadOpen(true)}
               className="bg-primary text-primary-foreground hover:bg-primary/90"
@@ -186,7 +164,7 @@ export default function KnowledgePage() {
       />
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="mb-6">
+        {isAdmin && <TabsList className="mb-6">
           <TabsTrigger value="documents" className="gap-2">
             <span className="material-symbols-outlined text-[18px]">files</span>
             {t("Documents")}
@@ -195,7 +173,7 @@ export default function KnowledgePage() {
             <span className="material-symbols-outlined text-[18px]">category</span>
             {t("Categories")}
           </TabsTrigger>
-        </TabsList>
+        </TabsList>}
 
         <TabsContent value="documents" className="mt-0 outline-none">
           <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
@@ -227,23 +205,23 @@ export default function KnowledgePage() {
           </div>
         </TabsContent>
 
-        <TabsContent value="types" className="mt-0 outline-none">
+        {isAdmin && <TabsContent value="types" className="mt-0 outline-none">
           <KnowledgeTypeCards
             types={types}
             loading={types.length === 0 && loading}
             onEdit={(t) => { setEditType(t); setTypeDialogOpen(true); }}
             onRefresh={loadMeta}
           />
-        </TabsContent>
+        </TabsContent>}
       </Tabs>
 
-      <UploadDialog
+      {canManage && <UploadDialog
         open={uploadOpen}
         onOpenChange={setUploadOpen}
         types={types}
         departments={departments}
         onUploaded={() => loadSources(true, page, search)}
-      />
+      />}
 
       <KnowledgeTypeDialog
         open={typeDialogOpen}

@@ -26,8 +26,6 @@
   "Files uploaded together share one Knowledge Type. Select it to continue.": "Các tệp tải lên cùng lúc dùng chung một loại tri thức. Hãy chọn loại để tiếp tục.",
   "Keep verbatim — skip wiki generation": "Giữ nguyên văn — không tạo trang wiki",
   "Use for official or high-fidelity documents (contracts, decrees, regulations). The document is stored and searched exactly as-is, skipping AI summarization or rewriting.": "Dùng cho văn bản chính thức hoặc cần chính xác từng chữ (hợp đồng, nghị định, quy định). Tài liệu được lưu và tìm kiếm đúng nguyên bản, AI không tóm tắt hay viết lại.",
-  "Select which departments can access this document. Leave empty for global access.": "Chọn các phòng ban được xem tài liệu này. Để trống nếu muốn cả tổ chức cùng xem.",
-  "No department selected: all employees will be able to read this content. Select a department if it is sensitive.": "Chưa chọn phòng ban: mọi nhân viên đều đọc được nội dung này. Hãy chọn phòng ban nếu nội dung nhạy cảm.",
   "Uploads continue if you close this window. Keep this browser tab open.": "Bạn có thể đóng cửa sổ này, tệp vẫn tiếp tục tải lên. Hãy giữ thẻ trình duyệt này mở.",
   "Stopping...": "Đang dừng...",
   "Stop": "Dừng",
@@ -63,7 +61,6 @@
   "Approve & process": "Duyệt và xử lý",
   "Edit Document": "Sửa tài liệu",
   "No type": "Không có loại",
-  "This document is being processed. You can change its {title} and {type}, but its {departments} can only be changed after processing finishes or fails, so that wiki pages are not saved in the wrong scope.": "Tài liệu đang được xử lý. Bạn có thể đổi {title} và {type}, nhưng {departments} chỉ đổi được sau khi xử lý xong (hoặc thất bại), để tránh trang wiki bị ghi nhầm phạm vi.",
   "title||field in a sentence": "tiêu đề",
   "knowledge type||field in a sentence": "loại tri thức",
   "departments||field in a sentence": "phòng ban",
@@ -88,5 +85,15 @@
   "Regenerate": "Tạo lại",
   "Approve & Compile": "Duyệt và biên soạn",
   "Category||column": "Loại",
-  "Visibility||column": "Hiển thị"
+  "You may not upload the same knowledge type to all chosen departments. Choose fewer departments.": "Bạn không được tải cùng một loại tri thức lên tất cả phòng ban đã chọn. Hãy chọn ít phòng ban hơn.",
+  "People with access to a chosen department and this knowledge type can see the document.": "Người có quyền với phòng ban đã chọn và loại tri thức này sẽ xem được tài liệu.",
+  "Only departments and knowledge types where you may upload are offered.": "Chỉ hiện những phòng ban và loại tri thức bạn được phép tải lên.",
+  "Without a department or type, only administrators can see this document.": "Nếu thiếu phòng ban hoặc loại, chỉ quản trị viên xem được tài liệu này.",
+  "Choose a knowledge type and at least one department to continue.": "Hãy chọn loại tri thức và ít nhất một phòng ban để tiếp tục.",
+  "The documents that you have access to.": "Những tài liệu bạn có quyền xem.",
+  "This document is being processed. You can change its {title}, but its {type} and {departments} can only be changed after processing finishes or fails, so that no wiki page becomes visible to the wrong people.": "Tài liệu đang được xử lý. Bạn có thể đổi {title}, còn {type} và {departments} chỉ đổi được sau khi xử lý xong hoặc báo lỗi, để không trang wiki nào hiện ra cho người không có quyền.",
+  "Text of this document is also in wiki pages that it shares with other documents. These pages stay in the old department, and people there can still read the text:": "Nội dung tài liệu này cũng nằm trong các trang wiki dùng chung với tài liệu khác. Các trang đó vẫn ở phòng ban cũ, nên người ở đó vẫn đọc được nội dung:",
+  "Move anyway": "Vẫn chuyển",
+  "There are no documents that you have access to.": "Không có tài liệu nào bạn được quyền xem.",
+  "Administrators only": "Chỉ quản trị viên"
 }

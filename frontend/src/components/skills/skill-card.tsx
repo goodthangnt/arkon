@@ -2,7 +2,6 @@
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n/provider";
 
@@ -19,6 +18,7 @@ export type Skill = {
   scope_type: string;
   scope_id: string | null;
   is_system: boolean;
+  can_edit: boolean;
   updated_at: string;
 };
 
@@ -35,7 +35,6 @@ export function SkillCard({
   onEdit,
   onClick
 }: SkillCardProps) {
-  const { canAccess, hasPermission } = useAuth();
   const { t, label, formatDate } = useI18n();
 
   return (
@@ -108,7 +107,7 @@ export function SkillCard({
           >
             {t("Details")}
           </Button>
-          {canAccess("skill", "edit") && (
+          {skill.can_edit && (
             <Button
               variant="ghost"
               size="sm"
@@ -119,7 +118,7 @@ export function SkillCard({
               {t("Edit")}
             </Button>
           )}
-          {canAccess("skill", "delete") && (
+          {skill.can_edit && (
             <Button
               variant="ghost"
               size="sm"

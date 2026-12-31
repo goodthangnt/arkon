@@ -1,11 +1,14 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { useSearchParams } from "next/navigation";
+import type { Grant, Role } from "@/lib/access";
 import { api } from "@/lib/api";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { EmployeeTable } from "@/components/employees/employee-table";
 import { EmployeeDialog } from "@/components/employees/employee-dialog";
+import { Restricted } from "@/components/shared/restricted";
 import { useI18n } from "@/lib/i18n/provider";
 
 export type Department = {
@@ -17,8 +20,8 @@ export type Employee = {
   id: string;
   name: string;
   email: string;
-  role: string;
-  global_role: string;
+  role: Role;
+  grants: Grant[];
   department_ids: string[];
   department_names: string[];
   is_active: boolean;
@@ -35,22 +38,23 @@ type PaginatedResponse = {
 };
 
 export default function EmployeesPage() {
-  const { t, label } = useI18n();
+  return <Restricted to="admins"><Employees /></Restricted>;
+}
+
+function Employees() {
+  const { t } = useI18n();
+  // Set by the link in the list of people with access to a department
+  const initialSearch = useSearchParams().get("search") ?? "";
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
-  const roles = [
-    { id: "viewer", name: label("role", "viewer") },
-    { id: "contributor", name: label("role", "contributor") },
-    { id: "knowledge_manager", name: label("role", "knowledge_manager") },
-    { id: "admin", name: t("System Admin") }
-  ];
+  const [types, setTypes] = useState<Department[]>([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editEmployee, setEditEmployee] = useState<Employee | null>(null);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(initialSearch);
   const pageSize = 20;
 
   const loadEmployees = useCallback(async (p = 1, s = "") => {
@@ -72,9 +76,10 @@ export default function EmployeesPage() {
   }, []);
 
   useEffect(() => {
-    loadEmployees();
+    loadEmployees(1, initialSearch);
     api<Department[]>("/api/departments").then(setDepartments).catch(() => {});
-  }, [loadEmployees]);
+    api<Department[]>("/api/knowledge-types").then(setTypes).catch(() => {});
+  }, [loadEmployees, initialSearch]);
 
   const handleCreate = () => {
     setEditEmployee(null);
@@ -96,7 +101,7 @@ export default function EmployeesPage() {
     <>
       <PageHeader
         title={t("Employees")}
-        description={t("Manage user accounts and MCP access tokens.")}
+        description={t("Manage accounts, their rights and MCP access tokens.")}
         action={
           <Button
             onClick={handleCreate}
@@ -128,7 +133,7 @@ export default function EmployeesPage() {
         onOpenChange={setDialogOpen}
         employee={editEmployee}
         departments={departments}
-        roles={roles}
+        types={types}
         onSaved={() => loadEmployees(page, search)}
       />
     </>

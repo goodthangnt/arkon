@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { Restricted } from "@/components/shared/restricted";
 import { useI18n, type I18n } from "@/lib/i18n/provider";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/shared/page-header";
@@ -57,8 +57,7 @@ function visionMeta(s: ModelSpec, i18n: Format) {
 }
 
 export default function SettingsPage() {
-  const { user } = useAuth();
-  const router = useRouter();
+  const { isAdmin } = useAuth();
   const i18n = useI18n();
   const { t } = i18n;
   const [omniroute, setOmniroute] = useState<OmniRoute | null>(null);
@@ -66,13 +65,6 @@ export default function SettingsPage() {
   // Every change in one card can change what the others show
   const [revision, setRevision] = useState(0);
   const [providersToggled, setProvidersToggled] = useState<boolean | null>(null);
-  const isAdmin = user?.role === "admin";
-
-  useEffect(() => {
-    if (user && user.role !== "admin") {
-      router.replace("/");
-    }
-  }, [user, router]);
 
   const load = useCallback(async () => {
     try {
@@ -92,15 +84,7 @@ export default function SettingsPage() {
     setRevision((n) => n + 1);
   }
 
-  if (!isAdmin) {
-    return (
-      <div className="flex items-center justify-center py-16">
-        <span className="material-symbols-outlined text-3xl text-muted-foreground animate-spin">
-          progress_activity
-        </span>
-      </div>
-    );
-  }
+  if (!isAdmin) return <Restricted to="admins">{null}</Restricted>;
 
   // Also on a new system, where nothing runs through OmniRoute yet
   const usesProvider =

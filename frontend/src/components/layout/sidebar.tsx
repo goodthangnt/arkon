@@ -25,13 +25,13 @@ type NavItem = {
   label: Message;
   href: string;
   icon: string;
-  requiredPermissions?: string[];
+  managersOnly?: boolean;
 };
 
 type NavSection = {
   id: string;
   label: Message;
-  requiredPermissions?: string[];
+  adminsOnly?: boolean;
   items: NavItem[];
 };
 
@@ -44,28 +44,28 @@ const navSections: NavSection[] = [
     id: "org-knowledge",
     label: msg("Org Knowledge"),
     items: [
-      { label: msg("Documents"), href: "/knowledge", icon: "description", requiredPermissions: ["doc:read:own_dept", "doc:read:all"] },
-      { label: msg("Wiki"), href: "/wiki", icon: "auto_stories", requiredPermissions: ["wiki:read:own_dept", "wiki:read:all"] },
-      { label: msg("Reviews"), href: "/wiki/review", icon: "fact_check", requiredPermissions: ["wiki:read:own_dept", "wiki:read:all"] },
-      { label: msg("AI Skills"), href: "/skills", icon: "bolt", requiredPermissions: ["skill:read:own_dept", "skill:read:all"] },
+      { label: msg("Documents"), href: "/knowledge", icon: "description" },
+      { label: msg("Wiki"), href: "/wiki", icon: "auto_stories" },
+      { label: msg("Reviews"), href: "/wiki/review", icon: "fact_check", managersOnly: true },
+      { label: msg("AI Skills"), href: "/skills", icon: "bolt" },
     ],
   },
   {
     id: "organization",
     label: msg("Organization"),
-    requiredPermissions: ["org:departments:read", "org:employees:read"],
+    adminsOnly: true,
     items: [
-      { label: msg("Departments"), href: "/departments", icon: "domain", requiredPermissions: ["org:departments:read"] },
-      { label: msg("Employees"), href: "/employees", icon: "group", requiredPermissions: ["org:employees:read"] },
+      { label: msg("Departments"), href: "/departments", icon: "domain" },
+      { label: msg("Employees"), href: "/employees", icon: "group" },
     ],
   },
   {
     id: "system",
     label: msg("System"),
-    requiredPermissions: ["org:audit:read", "org:settings:read", "org:settings:manage"],
+    adminsOnly: true,
     items: [
-      { label: msg("Audit Log"), href: "/audit", icon: "policy", requiredPermissions: ["org:audit:read"] },
-      { label: msg("Settings"), href: "/settings", icon: "settings", requiredPermissions: ["org:settings:read"] },
+      { label: msg("Audit Log"), href: "/audit", icon: "policy" },
+      { label: msg("Settings"), href: "/settings", icon: "settings" },
     ],
   },
 ];
@@ -121,9 +121,9 @@ function SidebarNavItem({
   pathname: string;
   indented?: boolean;
 }) {
-  const { user } = useAuth();
+  const { isAdmin } = useAuth();
   const { t } = useI18n();
-  const active = isActive(item.href, pathname) || (item.href === "/wiki" && pathname === "/" && user?.role !== "admin");
+  const active = isActive(item.href, pathname) || (item.href === "/wiki" && pathname === "/" && !isAdmin);
 
   return (
     <Link
@@ -153,19 +153,14 @@ function SidebarNavItem({
 /** Static section — always expanded, no toggle */
 function SidebarStaticSection({
   section,
-  hasPermission,
   pathname,
 }: {
   section: NavSection;
-  hasPermission: (perm: string) => boolean;
   pathname: string;
 }) {
+  const { canManage } = useAuth();
   const { t } = useI18n();
-  const visibleItems = section.items.filter((i) => {
-    if (!i.requiredPermissions) return true;
-    return i.requiredPermissions.some((p) => hasPermission(p));
-  });
-  if (visibleItems.length === 0) return null;
+  const visibleItems = section.items.filter((i) => canManage || !i.managersOnly);
 
   return (
     <div className="mt-4 first:mt-0">
@@ -266,13 +261,10 @@ function OrgHeader({
 
 export function Sidebar() {
   const pathname = usePathname();
-  const { user, hasPermission } = useAuth();
+  const { user, isAdmin } = useAuth();
   const { t } = useI18n();
 
-  const visibleSections = navSections.filter((s) => {
-    if (!s.requiredPermissions) return true;
-    return s.requiredPermissions.some((p) => hasPermission(p));
-  });
+  const visibleSections = navSections.filter((s) => isAdmin || !s.adminsOnly);
 
   return (
     <nav className="hidden md:flex flex-col h-full w-[240px] shrink-0 bg-[#f7f5f2] border-r border-black/[0.04]">
@@ -287,7 +279,7 @@ export function Sidebar() {
       {/* Navigation */}
       <div className="flex-1 overflow-y-auto overflow-x-hidden px-2 py-1 sidebar-scrollbar">
         {/* Dashboard */}
-        {user?.role === "admin" && (
+        {isAdmin && (
           <SidebarNavItem
             item={{ label: msg("Dashboard"), href: "/", icon: "dashboard" }}
             pathname={pathname}
@@ -301,7 +293,6 @@ export function Sidebar() {
           <SidebarStaticSection
             key={section.id}
             section={section}
-            hasPermission={hasPermission}
             pathname={pathname}
           />
         ))}

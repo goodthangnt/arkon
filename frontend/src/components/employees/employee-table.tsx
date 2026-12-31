@@ -26,15 +26,15 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/shared/empty-state";
-import { ScopeDialog } from "@/components/shared/scope-dialog";
+import type { Grant, Role } from "@/lib/access";
 import { useI18n } from "@/lib/i18n/provider";
 
 type Employee = {
   id: string;
   name: string;
   email: string;
-  role: string;
-  global_role: string;
+  role: Role;
+  grants: Grant[];
   department_ids: string[];
   department_names: string[];
   is_active: boolean;
@@ -70,7 +70,6 @@ export function EmployeeTable({
   const { t, label, serverText } = useI18n();
   const [actionError, setActionError] = useState<string | null>(null);
   const [tokenDialog, setTokenDialog] = useState<{ token: string; instructions: string } | null>(null);
-  const [scopeEmployee, setScopeEmployee] = useState<Employee | null>(null);
   const [searchInput, setSearchInput] = useState(search);
 
   const handleToggle = async (id: string) => {
@@ -183,7 +182,7 @@ export function EmployeeTable({
               <TableRow className="hover:bg-transparent">
                 <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Employee")}</TableHead>
                 <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Role")}</TableHead>
-                <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Department")}</TableHead>
+                <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Access||column")}</TableHead>
                 <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Status")}</TableHead>
                 <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("MCP Token")}</TableHead>
                 <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground text-right w-[60px]"></TableHead>
@@ -208,18 +207,20 @@ export function EmployeeTable({
                   </TableCell>
                   <TableCell>
                     <Badge
-                      variant={emp.global_role === "admin" ? "default" : emp.global_role === "knowledge_manager" ? "outline" : "secondary"}
+                      variant={emp.role === "admin" ? "default" : emp.role === "knowledge_manager" ? "outline" : "secondary"}
                       className="text-[10px] h-5 px-2 font-medium"
                     >
-                      {emp.global_role === "admin" ? t("System Admin") : label("role", ["knowledge_manager", "contributor"].includes(emp.global_role) ? emp.global_role : "viewer")}
+                      {label("role", emp.role)}
                     </Badge>
                   </TableCell>
                   <TableCell>
-                    {emp.department_names.length === 0 ? (
-                      <span className="text-xs text-muted-foreground/50">—</span>
+                    {emp.role === "admin" ? (
+                      <span className="text-xs text-muted-foreground">{t("Full access")}</span>
+                    ) : emp.grants.length === 0 ? (
+                      <span className="text-xs text-muted-foreground italic">{t("No access yet")}</span>
                     ) : (
                       <div className="flex flex-wrap gap-1">
-                        {emp.department_names.map((n) => (
+                        {[...new Set(emp.grants.map((g) => g.department_name))].map((n) => (
                           <span
                             key={n}
                             className="inline-block px-1.5 py-0.5 rounded bg-secondary text-secondary-foreground text-xs"
@@ -350,15 +351,6 @@ export function EmployeeTable({
             </Button>
           </div>
         </div>
-      )}
-
-      {scopeEmployee && (
-        <ScopeDialog
-          open={!!scopeEmployee}
-          onOpenChange={(open) => { if (!open) setScopeEmployee(null); }}
-          label={scopeEmployee.name}
-          employeeId={scopeEmployee.id}
-        />
       )}
 
       <Dialog open={!!tokenDialog} onOpenChange={() => setTokenDialog(null)}>

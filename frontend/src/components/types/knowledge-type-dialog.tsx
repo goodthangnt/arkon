@@ -108,6 +108,16 @@ export function KnowledgeTypeDialog({
             />
           </div>
 
+          {isEdit && (
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="type-slug">{t("Slug")}</Label>
+              <Input id="type-slug" value={knowledgeType.slug} disabled className="font-mono text-sm" />
+              <p className="text-xs text-muted-foreground">
+                {t("Fixed after creation, because documents and wiki pages refer to it.")}
+              </p>
+            </div>
+          )}
+
           <div className="flex flex-col gap-2">
             <Label>{t("Color")}</Label>
             <div className="flex flex-wrap gap-2">

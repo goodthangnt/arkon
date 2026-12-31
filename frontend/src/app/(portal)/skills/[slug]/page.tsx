@@ -3,7 +3,6 @@
 import { api, apiUpload, ApiError } from "@/lib/api";
 import { useEffect, useState, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { useAuth } from "@/lib/auth";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkFrontmatter from "remark-frontmatter";
@@ -36,7 +35,6 @@ interface SkillVersion {
 export default function SkillDetailPage() {
   const { slug } = useParams();
   const router = useRouter();
-  const { canAccess, hasPermission } = useAuth();
   const { t, rich, label, serverText } = useI18n();
   const [skill, setSkill] = useState<Skill | null>(null);
   const [loading, setLoading] = useState(true);
@@ -249,13 +247,14 @@ export default function SkillDetailPage() {
 
         <div className="lg:col-span-1 space-y-6">
           <div className="flex items-center justify-end w-full gap-3 animate-in fade-in slide-in-from-right-4 duration-500">
-            {!skill.is_system && canAccess("skill", "create") && (
+            {skill.can_edit && (
               <>
                 <div>
                   <ContributeDialog
                     skillId={skill.id}
                     skillName={skill.name}
                     versions={versions}
+                    departmentNames={skill.department_names}
                     onContributionCreated={(id) => setActiveContributionId(id)}
                   />
                 </div>
@@ -282,7 +281,7 @@ export default function SkillDetailPage() {
                 />
               </>
             )}
-            {!skill.is_system && canAccess("skill", "delete") && (
+            {skill.can_edit && (
               <Button
                 variant="destructive"
                 size="sm"
@@ -341,7 +340,7 @@ export default function SkillDetailPage() {
                   </SelectContent>
                 </Select>
 
-                  {!skill.is_system && canAccess("skill", "edit") && viewingVersion !== skill.current_version && (
+                  {skill.can_edit && viewingVersion !== skill.current_version && (
                     <Button 
                       className="w-full bg-primary text-primary-foreground shadow-sahara font-bold text-[11px] uppercase tracking-wider h-10 animate-in fade-in slide-in-from-top-1"
                       onClick={handleSetLatest}

@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { msg, type Message } from "@/lib/i18n/dictionary";
+import { Restricted } from "@/components/shared/restricted";
 import { useI18n } from "@/lib/i18n/provider";
 import { DraftResponse } from "@/types/wiki";
 import { WikiDraftDiff } from "@/components/wiki/wiki-draft-diff";
@@ -79,6 +80,10 @@ function aiBadgeClass(status: string): string {
 }
 
 export default function WikiReviewPage() {
+  return <Restricted to="managers"><ReviewConsole /></Restricted>;
+}
+
+function ReviewConsole() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user } = useAuth();
@@ -237,6 +242,8 @@ export default function WikiReviewPage() {
   }, [selectedId]);
 
   const draft = branchDrafts[activeDraftIdx] || null;
+  // A branch is merged or closed as a whole
+  const canReview = branchDrafts.length > 0 && branchDrafts.every((d) => d.can_review);
 
   // Reset state when active draft changes.
   React.useEffect(() => {
@@ -402,13 +409,13 @@ export default function WikiReviewPage() {
           goPrev();
           break;
         case "a":
-          if (draft && draft.status === "pending" && !actionMode) {
+          if (canReview && draft?.status === "pending" && !actionMode) {
             e.preventDefault();
             void handleApprove();
           }
           break;
         case "r":
-          if (draft && draft.status === "pending") {
+          if (canReview && draft?.status === "pending") {
             e.preventDefault();
             setActionMode("reject");
             setNote("");
@@ -416,7 +423,7 @@ export default function WikiReviewPage() {
           }
           break;
         case "c":
-          if (draft && draft.status === "pending") {
+          if (canReview && draft?.status === "pending") {
             e.preventDefault();
             setActionMode("request_changes");
             setNote("");
@@ -437,7 +444,7 @@ export default function WikiReviewPage() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [draft, actionMode, goNext, goPrev, handleApprove, resetForm]);
+  }, [draft, canReview, actionMode, goNext, goPrev, handleApprove, resetForm]);
 
   // ---------- Render ----------
 
@@ -822,7 +829,7 @@ export default function WikiReviewPage() {
                     rows={4}
                     placeholder={
                       actionMode === "reject"
-                        ? t("Tell the contributor why this was rejected…")
+                        ? t("Tell the author why this was rejected…")
                         : t("Explain what to fix before resubmission…")
                     }
                     className="w-full rounded-md border border-input bg-background px-2.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-ring/30 resize-none"
@@ -873,7 +880,7 @@ export default function WikiReviewPage() {
                     ? t("Waiting for the author to resubmit.")
                     : t("Draft status: {status}", { status: label("draftStatus", draft.status) })}
                 </p>
-              ) : (
+              ) : !canReview ? null : (
                 <div className="space-y-2">
                   <Button
                     size="sm"

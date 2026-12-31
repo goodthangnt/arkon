@@ -3,6 +3,7 @@
 import React from "react";
 import { MarkdownEditor } from "./markdown-editor";
 import { Button } from "@/components/ui/button";
+import { hasRestrictedLinks } from "@/lib/wiki-links";
 import { useI18n } from "@/lib/i18n/provider";
 
 export type WikiEditorProps = {
@@ -23,7 +24,7 @@ export function WikiEditor({
   onSave,
   onCancel,
 }: WikiEditorProps) {
-  const { t } = useI18n();
+  const { t, rich } = useI18n();
   const [content, setContent] = React.useState(initialContent);
   const [note, setNote] = React.useState("");
   const [saving, setSaving] = React.useState(false);
@@ -43,6 +44,16 @@ export function WikiEditor({
 
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-border overflow-hidden shadow-sahara">
+      {hasRestrictedLinks(initialContent) && (
+        <p className="flex items-start gap-2 px-4 pt-3 text-xs text-muted-foreground">
+          <span aria-hidden="true" className="material-symbols-outlined shrink-0" style={{ fontSize: 14 }}>info</span>
+          <span>
+            {rich("Some links lead to pages that you cannot see. They are written as {marker}. Leave these marks in the text to keep the links.", {
+              marker: <code>[[restricted/…]]</code>,
+            })}
+          </span>
+        </p>
+      )}
       <MarkdownEditor value={content} onChange={setContent} />
 
       {/* Note field + actions */}

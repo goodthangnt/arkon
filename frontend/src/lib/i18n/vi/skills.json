@@ -63,7 +63,6 @@
   "Version {n} is now the latest.": "Phiên bản {n} hiện là bản mới nhất.",
   "Failed to set latest version": "Không đặt được phiên bản mới nhất",
   "Skill Explorer": "Tệp của kỹ năng",
-  "Package Explorer": "Các tệp trong gói",
   "No files available in this package.": "Gói này không có tệp nào.",
   "Loading content...": "Đang tải nội dung...",
   "Error loading file content.": "Không tải được nội dung tệp.",
@@ -181,5 +180,6 @@
   "Type to search tags...": "Gõ để tìm thẻ...",
   "Removing...": "Đang gỡ...",
   "Remove Tags": "Gỡ thẻ",
-  "Failed to remove tags from skills: {error}": "Không gỡ được thẻ khỏi kỹ năng: {error}"
+  "Failed to remove tags from skills: {error}": "Không gỡ được thẻ khỏi kỹ năng: {error}",
+  "Departments: {names}": "Phòng ban: {names}"
 }

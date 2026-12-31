@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { canUploadAnywhere } from "@/lib/access";
 import { useAuth } from "@/lib/auth";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
@@ -42,7 +43,8 @@ const LIMIT = 2000;
 
 export default function SkillsPage() {
   const router = useRouter();
-  const { canAccess, hasPermission } = useAuth();
+  const { user } = useAuth();
+  const canCreate = !!user && canUploadAnywhere(user);
   const { t, rich } = useI18n();
   const [skills, setSkills] = useState<Skill[]>([]);
   const [total, setTotal] = useState(0);
@@ -80,14 +82,13 @@ export default function SkillsPage() {
 
 
   const loadAllDepartments = useCallback(async () => {
-    if (!hasPermission("org:departments:read")) return;
     try {
       const data = await api<Department[]>("/api/departments");
       setAllDepartments(data);
     } catch {
       setAllDepartments([]);
     }
-  }, [hasPermission]);
+  }, []);
 
   // Initial load
   useEffect(() => {
@@ -227,7 +228,7 @@ export default function SkillsPage() {
         description={t("Manage and deploy skill packages for your AI system.")}
         action={
           <div className="flex items-center gap-3">
-            {canAccess("skill", "create") && (
+            {canCreate && (
               <ContributeDialog
                 onContributionCreated={(id) => setActiveContributionId(id)}
                 allDepartments={allDepartments}
@@ -239,7 +240,7 @@ export default function SkillsPage() {
                 }
               />
             )}
-            {canAccess("skill", "create") && (
+            {canCreate && (
               <UploadSkillDialog
                 allDepartments={allDepartments}
                 onUploaded={() => loadSkills()}

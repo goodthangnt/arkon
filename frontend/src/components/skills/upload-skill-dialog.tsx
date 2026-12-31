@@ -18,14 +18,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n/provider";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Checkbox } from "@/components/ui/checkbox";
+import { canUploadAnywhere } from "@/lib/access";
+import { SkillScopeFields } from "./skill-scope-fields";
 
 type UploadSkillDialogProps = {
   allDepartments: { id: string; name: string }[];
@@ -33,13 +27,14 @@ type UploadSkillDialogProps = {
 };
 
 export function UploadSkillDialog({ allDepartments, onUploaded }: UploadSkillDialogProps) {
-  const { canAccess, hasPermission } = useAuth();
-  const { t, label } = useI18n();
+  const { user, isAdmin } = useAuth();
+  const initialScope = isAdmin ? "global" : "department";
+  const { t } = useI18n();
   const [isOpen, setIsOpen] = useState(false);
   const [uploadLoading, setUploadLoading] = useState(false);
 
   const [selectedFiles, setSelectedFiles] = useState<FileList | null>(null);
-  const [scopeType, setScopeType] = useState("global");
+  const [scopeType, setScopeType] = useState(initialScope);
   const [deptIds, setDeptIds] = useState<string[]>([]);
   const [force, setForce] = useState(false);
   const [conflictFiles, setConflictFiles] = useState<string[]>([]);
@@ -48,7 +43,7 @@ export function UploadSkillDialog({ allDepartments, onUploaded }: UploadSkillDia
 
   const resetForm = () => {
     setSelectedFiles(null);
-    setScopeType("global");
+    setScopeType(initialScope);
     setDeptIds([]);
     setForce(false);
     setConflictFiles([]);
@@ -98,7 +93,7 @@ export function UploadSkillDialog({ allDepartments, onUploaded }: UploadSkillDia
       setIsOpen(open);
       if (!open) resetForm();
     }}>
-      {(canAccess("skill", "create") ) && (
+      {user && canUploadAnywhere(user) && (
         <DialogTrigger
           render={
             <Button className="bg-primary text-primary-foreground hover:bg-primary/90 shadow-sahara">
@@ -137,71 +132,13 @@ export function UploadSkillDialog({ allDepartments, onUploaded }: UploadSkillDia
               )}
             </div>
 
-            <div className="grid gap-2">
-              <Label>{t("Visibility")}</Label>
-              <Select value={scopeType} onValueChange={(v) => {
-                setScopeType(v || "global");
-                setDeptIds([]);
-              }}>
-                <SelectTrigger className="bg-secondary/5 h-11">
-                  <div className="flex items-center gap-2">
-                    <span className="material-symbols-outlined text-base text-muted-foreground">
-                      {scopeType === "global" ? "public" : "corporate_fare"}
-                    </span>
-                    <span>{label("scope", scopeType)}</span>
-                  </div>
-                </SelectTrigger>
-                <SelectContent className="min-w-[240px]">
-                  <SelectItem value="global">
-                    <div className="flex items-center gap-2">
-                      <span className="material-symbols-outlined text-base text-muted-foreground">public</span>
-                      {t("Global (All Departments)")}
-                    </div>
-                  </SelectItem>
-                  <SelectItem value="department">
-                    <div className="flex items-center gap-2">
-                      <span className="material-symbols-outlined text-base text-muted-foreground">corporate_fare</span>
-                      {t("Specific Departments")}
-                    </div>
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {scopeType === "department" && (
-              <div className="grid gap-2 animate-in fade-in slide-in-from-top-1">
-                <Label>{t("Target Departments")}</Label>
-                <div className="bg-secondary/5 rounded-xl border border-border p-3">
-                  <div className="max-h-[200px] pr-4 overflow-y-auto custom-scrollbar">
-                    <div className="grid grid-cols-1 gap-2">
-                      {allDepartments.map((d) => (
-                        <div key={d.id} className="flex items-center space-x-2 group/item">
-                          <Checkbox 
-                            id={`upload-dept-${d.id}`} 
-                            checked={deptIds.includes(d.id)}
-                            onCheckedChange={(checked) => {
-                              if (checked) {
-                                setDeptIds([...deptIds, d.id]);
-                              } else {
-                                setDeptIds(deptIds.filter(id => id !== d.id));
-                              }
-                            }}
-                          />
-                          <label
-                            htmlFor={`upload-dept-${d.id}`}
-                            className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 cursor-pointer group-hover/item:text-primary transition-colors"
-                          >
-                            {d.name}
-                          </label>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-            
-              </div>
-            )}
-
+            <SkillScopeFields
+              idPrefix="upload"
+              departments={allDepartments}
+              scopeType={scopeType}
+              departmentIds={deptIds}
+              onChange={(scope, ids) => { setScopeType(scope); setDeptIds(ids); }}
+            />
 
             {conflictFiles.length > 0 && (
               <div className="bg-destructive/5 border border-destructive/20 p-4 rounded-lg flex flex-col gap-2">
@@ -227,7 +164,7 @@ export function UploadSkillDialog({ allDepartments, onUploaded }: UploadSkillDia
           </div>
 
           <DialogFooter>
-            <Button type="submit" disabled={uploadLoading || !selectedFiles || (conflictFiles.length > 0 && !force)}>
+            <Button type="submit" disabled={uploadLoading || !selectedFiles || (scopeType === "department" && deptIds.length === 0) || (conflictFiles.length > 0 && !force)}>
               {uploadLoading ? t("Processing...") : t("Start Upload")}
             </Button>
           </DialogFooter>

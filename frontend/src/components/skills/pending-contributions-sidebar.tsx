@@ -30,7 +30,7 @@ export function PendingContributionsSidebar({
   refreshInterval = 30000, // Default 30s
   skillId,
 }: PendingContributionsSidebarProps) {
-  const { canAccess, hasPermission } = useAuth();
+  const { canManage } = useAuth();
   const { t, formatDateTime } = useI18n();
   const [internalContributions, setInternalContributions] = useState<PendingContribution[]>([]);
   const [loading, setLoading] = useState(false);
@@ -39,7 +39,7 @@ export function PendingContributionsSidebar({
   const contributions = externalContributions !== undefined ? externalContributions : internalContributions;
 
   const loadPending = useCallback(async () => {
-    if (!canAccess("skill", "review") && !hasPermission("skill:contribution:review")) return;
+    if (!canManage) return;
     
     try {
       const url = skillId 
@@ -52,7 +52,7 @@ export function PendingContributionsSidebar({
       console.error("Failed to load pending contributions:", err);
       // If we get a 403 or 401, we might want to stop polling or handle it
     }
-  }, [canAccess, hasPermission]);
+  }, [canManage]);
 
   // Initial load
   useEffect(() => {

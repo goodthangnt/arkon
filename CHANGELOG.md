@@ -29,6 +29,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Text, Markdown and CSV files open with correct Vietnamese characters. The
+  link to the original file did not name the encoding, so browsers guessed it.
 - Repeating an upload after a timeout or an error no longer creates a
   duplicate document.
 - Documents no longer stay `pending` forever when their job was lost, and a

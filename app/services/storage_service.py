@@ -29,6 +29,16 @@ def safe_content_type(content_type: Optional[str]) -> str:
     return "application/octet-stream"
 
 
+def _text_type(object_name: str) -> Optional[str]:
+    """The type for text files with their encoding, which browsers guess wrong otherwise.
+    Markdown is sent as plain text, because some browsers only download it."""
+    if object_name.lower().endswith((".md", ".txt")):
+        return "text/plain; charset=utf-8"
+    if object_name.lower().endswith(".csv"):
+        return "text/csv; charset=utf-8"
+    return None
+
+
 class StorageService:
     """S3-compatible object storage via MinIO."""
 
@@ -157,10 +167,12 @@ class StorageService:
         HMAC signature is computed against the browser-accessible hostname.
         """
         hours = expiry_hours or settings.minio_presign_expiry_hours
+        text_type = _text_type(object_name)
         return self.presign_client.presigned_get_object(
             bucket_name=settings.minio_bucket,
             object_name=object_name,
             expires=timedelta(hours=hours),
+            response_headers={"response-content-type": text_type} if text_type else None,
         )
 
     def delete_object(self, object_name: str):

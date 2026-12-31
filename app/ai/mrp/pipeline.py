@@ -13,11 +13,13 @@ Phase 5 (COMMIT) is implemented inline here. It reuses existing wiki_service
 functions (apply_create / apply_update) and embedding_storage utilities.
 """
 
+import asyncio
 import uuid
+from dataclasses import replace
 from typing import Optional
 
 from loguru import logger
-from sqlalchemy import select
+from sqlalchemy import ARRAY, Text, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.mrp.mapper import run_map_phase
@@ -26,6 +28,11 @@ from app.ai.mrp.verifier import run_verify_phase
 from app.ai.mrp.writer import PageWriteResult, run_refine_phase
 from app.utils.job_priority import queue_time
 from app.utils.progress import ProgressTracker
+
+MAX_MERGE_CONCURRENCY = 4   # merges of one document at a time
+MERGE_ROUNDS = 5            # after that, merge with the pages locked
+
+PageKey = tuple[str, str, Optional[uuid.UUID]]  # slug, scope type, scope id
 
 
 async def _resolve_wiki_scopes(session: AsyncSession, source) -> list[tuple[str, Optional[uuid.UUID]]]:
@@ -64,6 +71,47 @@ async def _resolve_wiki_scopes(session: AsyncSession, source) -> list[tuple[str,
 # Phase 5 — COMMIT
 # ---------------------------------------------------------------------------
 
+async def _read_pages(session: AsyncSession, keys: list[PageKey], refresh: bool = False) -> dict[PageKey, tuple]:
+    """Return {key: (content_md, source_ids)} of the pages that exist.
+
+    With `refresh`, also bring the pages that this session loaded earlier up to
+    date, together with the index and the log of each scope.
+    """
+    from app.database.models import WikiPage
+    from app.services import wiki_service
+
+    wanted = {(st, str(sid) if sid else None) for _, st, sid in keys}
+    slugs = {slug for slug, _, _ in keys}
+    if refresh:
+        reserved = (wiki_service.INDEX_SLUG, wiki_service.LOG_SLUG)
+        await session.execute(
+            select(WikiPage).where(WikiPage.slug.in_([*slugs, *reserved])).execution_options(populate_existing=True)
+        )
+    rows = (await session.execute(
+        select(WikiPage.slug, WikiPage.scope_type, WikiPage.scope_id, WikiPage.content_md, WikiPage.source_ids)
+        .where(WikiPage.slug.in_(slugs))
+    )).all()
+    return {
+        (slug, st, sid): (content, source_ids)
+        for slug, st, sid, content, source_ids in rows
+        if (st, str(sid) if sid else None) in wanted
+    }
+
+
+async def _lock_pages(session: AsyncSession, keys: list[PageKey]) -> None:
+    """Lock pages, and the index of their scopes, until the transaction ends.
+
+    All documents take these locks in the same order, so that two of them can
+    never wait for each other.
+    """
+    names = {f"{slug}:{st}:{sid}" for slug, st, sid in keys} | {f"_index:{st}:{sid}" for _, st, sid in keys}
+    ids = (await session.execute(
+        select(func.hashtext(func.unnest(cast(sorted(names), ARRAY(Text)))))
+    )).scalars().all()
+    for lock_id in sorted(set(ids)):
+        await session.execute(select(func.pg_advisory_xact_lock(lock_id)))
+
+
 async def run_commit_phase(
     session: AsyncSession,
     source,
@@ -77,10 +125,13 @@ async def run_commit_phase(
     """
     Write all pages to the DB atomically and update embeddings.
 
-    Uses apply_create / apply_update from wiki_service (idempotent via upsert
-    fallback). All pages are flushed then committed in a single transaction.
+    Merging with existing pages takes the AI minutes, so it is done before any
+    page is locked. The pages are then locked and written in one short
+    transaction. A page that another document changed in the meantime is merged
+    again. Any failure rolls back the whole document: no page is left out.
     """
-    from app.ai.mrp.merger import has_content_of_others, merge_page_content
+    from app.ai.mrp.merger import has_content_of_others, keep_both, merge_page_content
+    from app.ai.registry import ProviderRegistry
     from app.database.models import Source
     from app.services import wiki_service
     from app.services.embedding_storage import (
@@ -94,119 +145,102 @@ async def run_commit_phase(
     total_created = 0
     total_updated = 0
 
-    # Provision LLM for merge operations
-    from app.ai.registry import ProviderRegistry
     merge_llm = None
     try:
-        merge_registry = ProviderRegistry(session)
-        merge_llm = await merge_registry.get_llm()
+        merge_llm = await ProviderRegistry(session).get_llm()
     except Exception as exc:
         logger.warning(f"MRP COMMIT: could not load LLM for merge: {exc}")
 
-    await tracker.update(95, f"Committing {len(page_results)} pages to wiki ({len(wiki_scopes)} scope(s))...")
+    drafts: dict[str, PageWriteResult] = {}
+    for pr in page_results:
+        if pr.slug in drafts:
+            pr = replace(pr, content_md=keep_both(drafts[pr.slug].content_md, pr.content_md))
+        drafts[pr.slug] = pr
+    keys: list[PageKey] = [(slug, st, sid) for st, sid in wiki_scopes for slug in drafts]
+
+    await tracker.update(95, f"Committing {len(drafts)} pages to wiki ({len(wiki_scopes)} scope(s))...")
+
+    # {key: (existing content that was merged, final content, embedding)}
+    prepared: dict[PageKey, tuple] = {}
+    semaphore = asyncio.Semaphore(MAX_MERGE_CONCURRENCY)
+
+    async def _prepare(key: PageKey, current: Optional[tuple]) -> None:
+        pr = drafts[key[0]]
+        existing, source_ids = current or (None, None)
+        final = pr.content_md
+        vector = None
+        async with semaphore:
+            # Also when this source is compiled again: other sources may have
+            # added to the page in the meantime.
+            if existing and len(existing.strip()) > 100 and has_content_of_others(source_ids, source.id):
+                final = await merge_page_content(merge_llm, existing, final, pr.slug)
+            if embedding_provider is not None and embedding_spec is not None:
+                try:
+                    vector = await embedding_provider.embed(embedding_input_text(pr.title, pr.summary, final))
+                except Exception as exc:
+                    logger.warning(f"MRP COMMIT embed failed for '{pr.slug}' scope={key[1]}: {exc}")
+        prepared[key] = (existing, final, vector)
+
+    for attempt in range(MERGE_ROUNDS + 1):
+        await _lock_pages(session, keys)
+        current = await _read_pages(session, keys)
+        changed = [
+            k for k in keys
+            if k not in prepared or prepared[k][0] != (current[k][0] if k in current else None)
+        ]
+        if not changed:
+            break
+        if attempt < MERGE_ROUNDS:
+            await session.commit()  # releases the locks while the AI works
+            if attempt:
+                logger.info(f"MRP COMMIT: {len(changed)} pages changed meanwhile, merging again for source={source.id}")
+        # In the last round the locks stay, so that the pages cannot change again
+        await asyncio.gather(*[_prepare(k, current.get(k)) for k in changed])
+
+    await _read_pages(session, keys, refresh=True)
 
     for scope_type, scope_id in wiki_scopes:
         pages_created = 0
         pages_updated = 0
 
-        for pr in page_results:
-            try:
-                # Acquire advisory lock per (slug, scope) to prevent race conditions
-                from sqlalchemy import func, select
-                lock_key = func.hashtext(f"{pr.slug}:{scope_type}:{scope_id}")
-                await session.execute(select(func.pg_advisory_xact_lock(lock_key)))
+        for pr in drafts.values():
+            existing, content, vector = prepared[(pr.slug, scope_type, scope_id)]
+            page = None
+            if existing is not None:
+                page = await wiki_service.apply_update(
+                    session,
+                    slug=pr.slug,
+                    new_content_md=content,
+                    summary=pr.summary,
+                    title=pr.title,
+                    add_knowledge_type_slug=kt_slug,
+                    add_source_id=source.id,
+                    scope_type=scope_type,
+                    scope_id=scope_id,
+                    status=getattr(pr, "status", None),
+                )
+            if page is None:
+                page = await wiki_service.apply_create(
+                    session,
+                    slug=pr.slug,
+                    title=pr.title,
+                    page_type=pr.page_type,
+                    content_md=content,
+                    summary=pr.summary,
+                    knowledge_type_slugs=[kt_slug] if kt_slug else [],
+                    source_ids=[source.id],
+                    scope_type=scope_type,
+                    scope_id=scope_id,
+                    status=getattr(pr, "status", "seed"),
+                )
+                pages_created += 1
+            else:
+                pages_updated += 1
 
-                # Reset action per scope — each scope processes independently
-                action = pr.action
-                page = None
-
-                if action == "CREATE":
-                    # Check if already created in this scope by a concurrent pipeline
-                    existing = await wiki_service.get_page_by_slug(
-                        session, pr.slug, scope_type=scope_type, scope_id=scope_id
-                    )
-                    if existing is not None:
-                        action = "UPDATE"
-                    else:
-                        page = await wiki_service.apply_create(
-                            session,
-                            slug=pr.slug,
-                            title=pr.title,
-                            page_type=pr.page_type,
-                            content_md=pr.content_md,
-                            summary=pr.summary,
-                            knowledge_type_slugs=[kt_slug] if kt_slug else [],
-                            source_ids=[source.id],
-                            scope_type=scope_type,
-                            scope_id=scope_id,
-                            status=getattr(pr, "status", "seed"),
-                        )
-                        pages_created += 1
-
-                if action == "UPDATE":
-                    existing_page = await wiki_service.get_page_by_slug(
-                        session, pr.slug, scope_type=scope_type, scope_id=scope_id,
-                    )
-                    final_content = pr.content_md
-
-                    if existing_page and existing_page.content_md:
-                        # Also when this source is compiled again: other sources
-                        # may have added to the page in the meantime.
-                        if (
-                            has_content_of_others(existing_page.source_ids, source.id)
-                            and len(existing_page.content_md.strip()) > 100
-                        ):
-                            final_content = await merge_page_content(
-                                merge_llm,
-                                existing_page.content_md,
-                                pr.content_md,
-                                pr.slug,
-                             )
-
-                    page = await wiki_service.apply_update(
-                        session,
-                        slug=pr.slug,
-                        new_content_md=final_content,
-                        summary=pr.summary,
-                        title=pr.title,
-                        add_knowledge_type_slug=kt_slug,
-                        add_source_id=source.id,
-                        scope_type=scope_type,
-                        scope_id=scope_id,
-                        status=getattr(pr, "status", None),
-                    )
-                    if page is None:
-                        page = await wiki_service.apply_create(
-                            session,
-                            slug=pr.slug,
-                            title=pr.title,
-                            page_type=pr.page_type,
-                            content_md=pr.content_md,
-                            summary=pr.summary,
-                            knowledge_type_slugs=[kt_slug] if kt_slug else [],
-                            source_ids=[source.id],
-                            scope_type=scope_type,
-                            scope_id=scope_id,
-                            status=getattr(pr, "status", "seed"),
-                        )
-                        pages_created += 1
-                    else:
-                        pages_updated += 1
-
-                await session.flush()
-
-                if embedding_provider is not None and embedding_spec is not None and page is not None:
-                    try:
-                        # The stored page, which may hold merged content, not just this source's draft
-                        embed_text = embedding_input_text(page.title, page.summary, page.content_md)
-                        vector = await embedding_provider.embed(embed_text)
-                        content_hash = compute_content_hash(page.title, page.summary, page.content_md)
-                        await upsert_page_embedding(session, page.id, embedding_spec, vector, content_hash)
-                    except Exception as embed_exc:
-                        logger.warning(f"MRP COMMIT embed failed for '{pr.slug}' scope={scope_type}: {embed_exc}")
-
-            except Exception as exc:
-                logger.error(f"MRP COMMIT failed for '{pr.slug}' scope={scope_type}: {exc}")
+            await session.flush()
+            if vector is not None:
+                content_hash = compute_content_hash(page.title, page.summary, page.content_md)
+                await upsert_page_embedding(session, page.id, embedding_spec, vector, content_hash)
 
         await wiki_service.regenerate_index(session, scope_type=scope_type, scope_id=scope_id)
         # regenerate_hot_cache is disabled to save resources and LLM costs

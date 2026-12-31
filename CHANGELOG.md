@@ -26,6 +26,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   storage failure no longer leaves a document without a file.
 - Documents that wait behind a long queue are no longer marked as failed, and
   their jobs no longer expire after one day.
+- Documents that share wiki pages no longer block each other or fail with a
+  deadlock while they are written, and their pages are merged four at a time.
+  A page that cannot be saved is no longer left out without notice.
 - A part of a document that takes the AI too long, such as a list of hundreds of
   names, is split and extracted in smaller pieces. An unreadable compilation
   plan is requested once more before the document fails.

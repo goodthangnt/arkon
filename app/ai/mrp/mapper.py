@@ -13,7 +13,7 @@ Phase 1: build_chunks() — splits document into ~20k-char chunks along section
 
 import asyncio
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
 from loguru import logger
@@ -31,6 +31,7 @@ CHUNK_TARGET_CHARS = 20_000
 OVERLAP_CHARS = 1_000
 MAX_MAP_CONCURRENCY = 6
 EXTRACT_TIMEOUT = 300  # seconds per extraction call; dense legal text often needs over 120
+MIN_SPLIT_CHARS = 4_000  # a part shorter than this is not split further
 OVERLAP_SEPARATOR = "[…context from previous section…]\n"
 
 
@@ -333,6 +334,39 @@ async def extract_chunk(llm: LLMProvider, chunk: DocumentChunk) -> dict:
     return extract
 
 
+def split_chunk(chunk: DocumentChunk) -> list[DocumentChunk]:
+    """Halve a chunk at the line break nearest to its middle."""
+    body = chunk.text[chunk.overlap_prefix_len:]
+    middle = len(body) // 2
+    breaks = [i + 1 for i in (body.rfind("\n", 0, middle), body.find("\n", middle)) if 0 < i + 1 < len(body)]
+    cut = min(breaks, key=lambda i: abs(i - middle), default=middle)
+    context = OVERLAP_SEPARATOR + body[max(0, cut - OVERLAP_CHARS):cut] + "\n"
+    return [
+        replace(chunk, end_char=chunk.start_char + cut, text=chunk.text[:chunk.overlap_prefix_len + cut]),
+        replace(
+            chunk, start_char=chunk.start_char + cut, text=context + body[cut:], overlap_prefix_len=len(context),
+        ),
+    ]
+
+
+async def extract_in_halves(llm: LLMProvider, chunk: DocumentChunk) -> dict:
+    """Extract a chunk whose answer takes too long, such as a list of hundreds of names."""
+    async def _extract(part: DocumentChunk) -> dict:
+        try:
+            return await extract_chunk(llm, part)
+        except asyncio.TimeoutError:
+            if part.end_char - part.start_char < MIN_SPLIT_CHARS:
+                raise
+            logger.info(f"MRP MAP chunk {part.index}: splitting {part.end_char - part.start_char} chars again")
+            return await extract_in_halves(llm, part)
+
+    merged: dict = {}
+    for extract in await asyncio.gather(*[_extract(part) for part in split_chunk(chunk)]):
+        for key, items in extract.items():
+            merged[key] = merged.get(key, []) + (items or [])
+    return merged
+
+
 # ---------------------------------------------------------------------------
 # Phase 1d — MAP phase orchestrator
 # ---------------------------------------------------------------------------
@@ -352,7 +386,7 @@ async def run_map_phase(
     of SourceChunkExtract ORM objects with status='done'.
 
     Persists each chunk result to DB immediately for resume capability.
-    Retries failed chunks once. Raises ValueError if a chunk is still missing:
+    Retries failed chunks once, in halves if they took too long. Raises ValueError if a chunk is still missing:
     its text would otherwise be left out of the wiki without anyone knowing.
     """
     from app.database.models import Source, SourceChunkExtract
@@ -404,11 +438,13 @@ async def run_map_phase(
     semaphore = asyncio.Semaphore(MAX_MAP_CONCURRENCY)
     commit_lock = asyncio.Lock()
 
+    too_long: set[int] = set()
+
     async def _extract_with_sem(chunk: DocumentChunk):
         async with semaphore:
             row = existing_by_idx[chunk.index]
             try:
-                extract = await extract_chunk(llm, chunk)
+                extract = await (extract_in_halves if chunk.index in too_long else extract_chunk)(llm, chunk)
                 # Serialize mutations and commits — AsyncSession can't handle concurrent state changes
                 async with commit_lock:
                     row.extract_json = extract
@@ -416,6 +452,8 @@ async def run_map_phase(
                     row.error_message = None
                     await session.commit()
             except Exception as e:
+                if isinstance(e, asyncio.TimeoutError):
+                    too_long.add(chunk.index)
                 # str() of a timeout is empty
                 reason = f"{type(e).__name__}: {e}"
                 logger.warning(f"MRP MAP chunk {chunk.index} failed: {reason}")

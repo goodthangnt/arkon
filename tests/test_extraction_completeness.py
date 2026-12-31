@@ -55,7 +55,11 @@ def run(monkeypatch):
                 raise asyncio.TimeoutError
             return {"concepts": []}
 
+        async def halves(llm, chunk):
+            return await extract(llm, chunk)
+
         monkeypatch.setattr(mapper, "extract_chunk", extract)
+        monkeypatch.setattr(mapper, "extract_in_halves", halves)
         _, rows = await mapper.run_map_phase(session, uuid.uuid4(), "text", None, FakeTracker(), None)
         return [r.chunk_index for r in rows]
 
@@ -85,7 +89,9 @@ def _job_timeout(name: str) -> float:
 
 def test_the_job_outlasts_extraction_and_planning_of_a_long_document():
     rounds = -(-24 // mapper.MAX_MAP_CONCURRENCY)
-    needed = rounds * mapper.EXTRACT_TIMEOUT + 2 * reducer.RESOLVE_TIMEOUT + reducer.PLANNING_TIMEOUT
+    halvings = 3  # 20,000 characters down to MIN_SPLIT_CHARS
+    needed = (rounds + halvings) * mapper.EXTRACT_TIMEOUT + 2 * reducer.RESOLVE_TIMEOUT
+    needed += reducer.PLANNING_ATTEMPTS * reducer.PLANNING_TIMEOUT
     assert _job_timeout("ingest_map_reduce_task") >= needed
 
 
@@ -104,3 +110,62 @@ async def test_a_plan_that_takes_too_long_says_so(monkeypatch):
     source = SimpleNamespace(title="Doc", file_name=None, id=1)
     with pytest.raises(ValueError, match="did not finish the compilation plan"):
         await reducer.run_planning_call(SlowLLM(), source, "standard", [], [], {}, None, None)
+
+
+def test_halves_cover_the_whole_part():
+    body = "".join(f"line {i} of the list\n" for i in range(400))
+    prefix = mapper.OVERLAP_SEPARATOR + "before\n"
+    chunk = mapper.DocumentChunk(1, 1000, 1000 + len(body), "s", prefix + body, len(prefix))
+    a, b = mapper.split_chunk(chunk)
+    assert (a.start_char, a.end_char, b.end_char) == (1000, b.start_char, chunk.end_char)
+    assert a.text[a.overlap_prefix_len:] + b.text[b.overlap_prefix_len:] == body
+    assert len(a.text) - a.overlap_prefix_len == a.end_char - a.start_char
+    assert a.text.endswith("\n")
+
+
+@pytest.mark.asyncio
+async def test_a_part_is_halved_until_the_ai_is_fast_enough(monkeypatch):
+    sizes = []
+
+    async def extract(_llm, chunk):
+        sizes.append(chunk.end_char - chunk.start_char)
+        if sizes[-1] > 5000:
+            raise asyncio.TimeoutError
+        return {"concepts": [{"absolute_offset": chunk.start_char}], "topics": ["t"]}
+
+    monkeypatch.setattr(mapper, "extract_chunk", extract)
+    chunk = mapper.DocumentChunk(0, 0, 16000, "", "x" * 16000)
+    merged = await mapper.extract_in_halves(None, chunk)
+    assert [c["absolute_offset"] for c in merged["concepts"]] == [0, 4000, 8000, 12000]
+    assert merged["topics"] == ["t"] * 4
+
+
+@pytest.mark.asyncio
+async def test_halving_ends(monkeypatch):
+    async def extract(*_):
+        raise asyncio.TimeoutError
+
+    monkeypatch.setattr(mapper, "extract_chunk", extract)
+    with pytest.raises(asyncio.TimeoutError):
+        await mapper.extract_in_halves(None, mapper.DocumentChunk(0, 0, 16000, "", "x" * 16000))
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_plan_is_requested_again():
+    class LLM:
+        def __init__(self, *answers):
+            self.answers, self.prompts = list(answers), []
+
+        async def generate(self, prompt, **_):
+            self.prompts.append(prompt)
+            return self.answers.pop(0)
+
+    bad, good = '{"pages": [{"title": "Luật "X" mới"}]}', '{"pages": [{"title": "X"}]}'
+    source = SimpleNamespace(title="Doc", file_name=None, id=1)
+    args = (source, "standard", [], [], {}, None, None)
+
+    llm = LLM(bad, good)
+    assert (await reducer.run_planning_call(llm, *args))["pages"] == [{"title": "X"}]
+    assert "not valid JSON" in llm.prompts[1] and "not valid JSON" not in llm.prompts[0]
+    with pytest.raises(ValueError, match="unreadable compilation plan 2 times"):
+        await reducer.run_planning_call(LLM(bad, "[]"), *args)

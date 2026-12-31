@@ -35,6 +35,7 @@ AMBIGUOUS_LOW = 0.75        # cosine sim → send to LLM for disambiguation
 KB_UPDATE_THRESHOLD = 0.85  # sim → UPDATE existing wiki page
 KB_MAYBE_THRESHOLD = 0.60   # sim → MAYBE update (LLM confirms)
 RESOLVE_TIMEOUT = 300       # seconds; without an answer, topics get duplicate pages
+PLANNING_ATTEMPTS = 2       # an answer that is not valid JSON is requested again
 PLANNING_TIMEOUT = 1200     # seconds; measured: 100 s for 36 pages, 416 s for 120, limit is 200
 
 # ---------------------------------------------------------------------------
@@ -535,19 +536,37 @@ async def run_planning_call(
         target_page_count=target_pages,
     )
 
-    try:
-        raw = await asyncio.wait_for(
-            llm.generate(prompt, system=PLANNING_SYSTEM, temperature=0.1),
-            timeout=PLANNING_TIMEOUT,
-        )
-    except asyncio.TimeoutError as exc:
-        raise ValueError(
-            f"The AI did not finish the compilation plan within {PLANNING_TIMEOUT // 60} minutes. "
-            "Retry keeps the extracted content and only makes the plan again."
-        ) from exc
-
     from app.utils.text import parse_json_loose
-    return parse_json_loose(raw)
+
+    error = None
+    for attempt in range(PLANNING_ATTEMPTS):
+        reminder = (
+            f"\nYour previous answer was not valid JSON ({error}). Return the complete object again and "
+            'escape every double quote inside a string as \\".\n'
+        ) if error else ""
+        try:
+            raw = await asyncio.wait_for(
+                llm.generate(prompt + reminder, system=PLANNING_SYSTEM, temperature=0.1),
+                timeout=PLANNING_TIMEOUT,
+            )
+        except asyncio.TimeoutError as exc:
+            raise ValueError(
+                f"The AI did not finish the compilation plan within {PLANNING_TIMEOUT // 60} minutes. "
+                "Retry keeps the extracted content and only makes the plan again."
+            ) from exc
+        try:
+            plan = parse_json_loose(raw)
+            if not isinstance(plan, dict) or not isinstance(plan.get("pages"), list):
+                raise ValueError("no list of pages")
+            return plan
+        except ValueError as exc:
+            error = exc
+            logger.warning(f"MRP REDUCE plan of source={source.id} is not valid (attempt {attempt + 1}): {exc}")
+
+    raise ValueError(
+        f"The AI returned an unreadable compilation plan {PLANNING_ATTEMPTS} times ({error}). "
+        "Retry keeps the extracted content and only makes the plan again."
+    )
 
 
 # ---------------------------------------------------------------------------

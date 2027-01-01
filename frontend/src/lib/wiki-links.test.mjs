@@ -17,3 +17,10 @@ test("the check gives the same answer every time", () => {
     assert.equal(hasRestrictedLinks("x [[concept/restricted]]"), false);
   }
 });
+
+test("the text of a link may contain brackets", () => {
+  assert.equal(
+    preprocessWikilinks("[[concept/price|Prices [2027] of TV]] and [[topic/tv|TV]]"),
+    "[Prices [2027] of TV](/wiki/concept/price) and [TV](/wiki/topic/tv)",
+  );
+});

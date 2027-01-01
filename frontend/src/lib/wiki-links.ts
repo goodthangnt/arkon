@@ -19,6 +19,6 @@ export const hideRestrictedLinks = (text: string) => text.replace(RESTRICTED, "â
 export function preprocessWikilinks(md: string): string {
   return md
     .replace(RESTRICTED, `[â€¦](${RESTRICTED_HREF})`)
-    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "[$2](/wiki/$1)")
+    .replace(/\[\[([^\]|]+)\|((?:(?!\]\]|\[\[)[\s\S])+)\]\]/g, "[$2](/wiki/$1)")
     .replace(/\[\[([^\]]+)\]\]/g, "[$1](/wiki/$1)");
 }

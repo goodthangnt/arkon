@@ -315,6 +315,10 @@ class WikiPage(Base):
     # See app/ai/embedding_catalog.py and migration 015.
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     orphaned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    has_detached_text: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false",
+        comment="May contain text of a document that is no longer in source_ids",
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

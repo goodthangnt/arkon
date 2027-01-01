@@ -338,5 +338,10 @@
   "You may only assign skills to departments where you have the right to upload": "Bạn chỉ được gán kỹ năng cho phòng ban mà bạn có quyền tải lên",
   "You may only create pages in a department and for knowledge types where you have the right to upload": "Bạn chỉ được tạo trang trong phòng ban và loại tri thức mà bạn có quyền tải lên",
   "Your role can only view": "Vai trò của bạn chỉ được xem",
-  "{0} linked page(s) do not exist in this department with this knowledge type": "{0} trang được liên kết không có trong phòng ban này với loại tri thức này"
+  "{0} linked page(s) do not exist in this department with this knowledge type": "{0} trang được liên kết không có trong phòng ban này với loại tri thức này",
+  "The page changed in the meantime. Reload it and try again.": "Trang vừa được thay đổi. Hãy tải lại rồi thử lại.",
+  "This branch has no draft that waits for approval": "Nhánh này không có bản nháp nào chờ duyệt",
+  "Cannot approve contribution in status: {0}": "Không duyệt được đóng góp ở trạng thái {0}",
+  "You cannot approve your own contribution. Ask another person to review it.": "Bạn không thể tự duyệt đóng góp của mình. Hãy nhờ người khác duyệt.",
+  "The department or knowledge type changed while the document was processed. Retry it.": "Phòng ban hoặc loại tri thức đã đổi trong lúc xử lý tài liệu. Hãy thử lại."
 }

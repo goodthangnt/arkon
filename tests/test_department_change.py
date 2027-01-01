@@ -81,6 +81,7 @@ async def test_pages_are_written_again_after_the_change_is_saved(monkeypatch, ph
     monkeypatch.setattr(wiki_service, "type_slug_of", type_slug)
     monkeypatch.setattr(wiki_service, "pages_that_keep_text", nothing)
     monkeypatch.setattr(wiki_service, "detach_source_from_wiki", detach)
+    monkeypatch.setattr(wiki_service, "forget_other_pages", nothing)
     monkeypatch.setattr(sources_router, "_wiki_page_count", count)
     monkeypatch.setattr(sources_router, "get_arq_pool", pool)
 

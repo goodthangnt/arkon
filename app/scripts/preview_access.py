@@ -20,6 +20,7 @@ from app.database import engine
 
 REVISION = "037_access_grants"
 
+# The migration adds the types of a page's documents to the page
 COUNTS = """
 WITH pair AS (SELECT unnest(cast(:d AS uuid[])) AS d, unnest(cast(:t AS uuid[])) AS t)
 SELECT
@@ -28,8 +29,10 @@ SELECT
      WHERE sd.source_id = s.id AND pair.t = s.knowledge_type_id)),
   (SELECT count(*) FROM wiki_pages wp
    WHERE left(wp.slug, 1) <> '_' AND wp.scope_type = 'department'
-     AND cardinality(wp.knowledge_type_slugs) > 0
-     AND wp.knowledge_type_slugs <@ ARRAY(
+     AND cardinality(wp.knowledge_type_slugs) + cardinality(wp.source_ids) > 0
+     AND wp.knowledge_type_slugs || ARRAY(
+       SELECT coalesce(kt.slug, '_untyped')::varchar FROM sources s LEFT JOIN knowledge_types kt ON kt.id = s.knowledge_type_id
+       WHERE s.id = ANY (wp.source_ids)) <@ ARRAY(
        SELECT kt.slug FROM pair JOIN knowledge_types kt ON kt.id = pair.t WHERE pair.d = wp.scope_id))
 """
 

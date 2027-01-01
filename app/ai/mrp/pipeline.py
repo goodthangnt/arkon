@@ -239,6 +239,13 @@ async def run_commit_phase(
         # In the last round the locks stay, so that the pages cannot change again
         await asyncio.gather(*[_prepare(k, current[k]) for k in changed])
 
+    # The text was prepared for this type and these departments
+    if (
+        await wiki_service.type_slug_of(session, source.id) != kt_slug
+        or set(await _resolve_wiki_scopes(session, source)) != set(wiki_scopes)
+    ):
+        raise ValueError("The department or knowledge type changed while the document was processed. Retry it.")
+
     pages = await _read_pages(session, choices, wiki_scopes, refresh=True)
 
     for scope_type, scope_id in wiki_scopes:

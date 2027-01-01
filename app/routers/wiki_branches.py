@@ -302,10 +302,18 @@ async def merge_branch(
     if branch.status != "pending_merge":
         raise HTTPException(400, "Only a branch that was submitted for merge can be merged")
 
+    # What was rejected or withdrawn stays out
+    drafts = [d for d in drafts if d.status == "pending"]
+    if not drafts:
+        raise HTTPException(400, "This branch has no draft that waits for approval")
+    await wiki_service.lock_pages_of_drafts(db, drafts)
+
     # Step 1: Pre-merge concurrency check (Detect mid-air collisions before executing writing)
     for d in drafts:
         if d.draft_kind == "edit" and d.page_id:
             page = await db.get(WikiPage, d.page_id)
+            if page:
+                await db.refresh(page, ["version"])
             if page and d.base_version is not None and d.base_version < page.version:
                 branch.has_conflict = True
                 await db.commit()

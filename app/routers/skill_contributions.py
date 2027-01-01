@@ -480,8 +480,10 @@ async def approve_skill_contribution(
     An existing skill keeps its departments unless the reviewer sets others.
     """
     contribution = await _load(db, admin, contribution_id, review=True)
-    if contribution.status in [SkillContributionStatus.APPROVED.value, SkillContributionStatus.REJECTED.value]:
-        raise HTTPException(400, "Contribution already approved")
+    if contribution.status != SkillContributionStatus.PENDING.value:
+        raise HTTPException(400, f"Cannot approve contribution in status: {contribution.status}")
+    if admin.role != "admin" and contribution.contributor_id == admin.id:
+        raise HTTPException(403, "You cannot approve your own contribution. Ask another person to review it.")
 
     final_departments = None
     if req and (req.final_scope_type or req.final_scope_ids is not None):

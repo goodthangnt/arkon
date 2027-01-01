@@ -147,6 +147,17 @@ def upgrade() -> None:
     )
     op.drop_column("employees", "global_role")
 
+    # A page written more often than it has documents may keep text of one that is gone
+    op.add_column("wiki_pages", sa.Column(
+        "has_detached_text", sa.Boolean(), nullable=False, server_default="false",
+        comment="May contain text of a document that is no longer in source_ids",
+    ))
+    op.execute("""
+        UPDATE wiki_pages wp SET has_detached_text = true
+        WHERE (SELECT count(*) FROM wiki_page_revisions r
+               WHERE r.page_id = wp.id AND r.change_type = 'agent_compile') > cardinality(wp.source_ids)
+    """)
+
     # A page is only as visible as all its types, so every type of its documents must be on it
     op.execute(f"""
         UPDATE wiki_pages wp SET knowledge_type_slugs = t.slugs
@@ -214,6 +225,7 @@ def downgrade() -> None:
     for employee_id, departments in people:
         _set_departments(connection, employee_id, departments)
 
+    op.drop_column("wiki_pages", "has_detached_text")
     op.drop_index("ix_access_grants_department_type", "access_grants")
     op.rename_table("access_grants", "access_grants_retained")
     op.execute("ALTER INDEX access_grants_pkey RENAME TO access_grants_retained_pkey")

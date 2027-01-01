@@ -401,7 +401,10 @@ async def direct_edit_wiki_page(
         content = restore_links(page.id, body.content_md, page.content_md)
     except UnknownLinkError as e:
         raise HTTPException(400, str(e))
-    await wiki_service.direct_edit_page(db, page, user.id, content, body.change_note)
+    try:
+        await wiki_service.direct_edit_page(db, page, user.id, content, body.change_note)
+    except wiki_service.PageChangedError as e:
+        raise HTTPException(409, str(e))
     await log_audit(db, user, "update", "wiki_page", str(page.id), reason=f"direct edit: {slug}")
     edited_scope_type = page.scope_type or "global"
     edited_scope_id = page.scope_id
@@ -432,6 +435,8 @@ async def rollback_wiki_page(
 
     try:
         await wiki_service.rollback_to_revision(db, page, version, user.id)
+    except wiki_service.PageChangedError as e:
+        raise HTTPException(409, str(e))
     except ValueError as e:
         raise HTTPException(404, str(e))
 

@@ -936,15 +936,18 @@ def register_tools(mcp: FastMCP):
             ):
                 return f"Error: base_version {effective_base} is ahead of current page v{page.version}."
 
-            draft = await wiki_service.create_draft(
-                session,
-                page_id=page.id,
-                author_id=employee.id,
-                content_md=content,
-                note=note,
-                source="mcp_claude_desktop",
-                base_version=effective_base,
-            )
+            try:
+                draft = await wiki_service.create_draft(
+                    session,
+                    page_id=page.id,
+                    author_id=employee.id,
+                    content_md=content,
+                    note=note,
+                    source="mcp_claude_desktop",
+                    base_version=effective_base,
+                )
+            except wiki_service.PageChangedError as e:
+                return f"Error: {e}"
             draft.page = page
             from app.services import contribution_service
             from app.services.contribution_service import wiki_draft_adapter
@@ -1009,7 +1012,10 @@ def register_tools(mcp: FastMCP):
                 return f"Error: {e}"
             employee = await session.get(Employee, identity.employee_id)
 
-            await wiki_service.direct_edit_page(session, page, employee.id, content, change_note)
+            try:
+                await wiki_service.direct_edit_page(session, page, employee.id, content, change_note)
+            except wiki_service.PageChangedError as e:
+                return f"Error: {e}"
             edited_scope_type = page.scope_type or "global"
             edited_scope_id = page.scope_id
             await wiki_service.regenerate_index(
@@ -1163,7 +1169,7 @@ def register_tools(mcp: FastMCP):
         """
         from app.database import async_session_factory
         from app.services import wiki_service
-        from app.services.wiki_links import UnknownLinkError, restore_draft_links
+        from app.services.wiki_links import restore_draft_links
 
         identity, err = await _get_identity()
         if err:
@@ -1193,13 +1199,13 @@ def register_tools(mcp: FastMCP):
                     edited_content_md=edited_content_md,
                     allow_conflict=allow_conflict,
                 )
-            except UnknownLinkError as e:
-                return f"Error: {e}"
             except wiki_service.DraftConflictError as e:
                 return (
                     f"Conflict: {e}. Re-call with allow_conflict=true to overwrite "
                     "or supply edited_content_md after merging the latest changes."
                 )
+            except ValueError as e:
+                return f"Error: {e}"
             approved_scope_type = page.scope_type or "global"
             approved_scope_id = page.scope_id
             await wiki_service.regenerate_index(

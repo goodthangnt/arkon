@@ -76,6 +76,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The first document of a department or workspace can be written to the wiki.
   Creating the index and log page of the new scope used to fail.
 
+- A wiki change that overlaps a change of the page's knowledge type is refused
+  instead of being saved for the wrong readers.
+- Merging a contribution branch no longer publishes drafts that were rejected, and
+  only submitted skill changes can be approved.
+
 ### Removed
 
 - Permission strings, custom roles, the contributor role and access through
@@ -92,6 +97,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   types that each department uses. Knowledge managers are limited to their grants.
 - Documents and wiki pages without department or knowledge type are visible to
   administrators only. They used to be visible to everybody.
+- Knowledge managers can no longer approve their own skill changes.
 - Uploading needs a department and a knowledge type, except for administrators.
 - `PUT /api/settings` no longer accepts AI addresses, keys or active models; it
   answers `400`. Use `PUT /api/settings/omniroute` or the `switch` endpoints

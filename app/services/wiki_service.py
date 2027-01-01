@@ -26,6 +26,7 @@ from sqlalchemy.orm import aliased
 from app.database.models import (
     KnowledgeType,
     Source,
+    SourceCompilationPlan,
     SourceDepartment,
     WikiLink,
     WikiPage,
@@ -49,7 +50,7 @@ HOT_SLUG = "_hot"
 PAGE_TYPES = {"entity", "concept", "source", "topic", "index", "log", "hot"}
 
 # `[[slug]]` or `[[slug|display text]]` — captures the slug only.
-WIKILINK_RE = re.compile(r"\[\[([^\]\|]+)(?:\|[^\]]*)?]]")
+WIKILINK_RE = re.compile(r"\[\[([^\]\|]+)(?:\|(?:(?!\]\]|\[\[)[\s\S])*)?]]")
 
 
 # ---------------------------------------------------------------------------
@@ -87,6 +88,29 @@ async def lock_pages(session: AsyncSession, keys: list[tuple[str, str, Optional[
     )).scalars().all()
     for lock_id in sorted(set(ids)):
         await session.execute(select(func.pg_advisory_xact_lock(lock_id)))
+
+
+class PageChangedError(ValueError):
+    def __init__(self):
+        super().__init__("The page changed in the meantime. Reload it and try again.")
+
+
+async def lock_for_change(session: AsyncSession, page: WikiPage) -> None:
+    """Lock a page that the caller has checked the rights for, and read it again.
+
+    If the page got another type or department since that check, the check is
+    void: the new text could reach people without a right for it.
+    """
+    def place():
+        return page.scope_type, page.scope_id, frozenset(page.knowledge_type_slugs or ())
+
+    checked = place()
+    await lock_pages(session, [(page.slug, page.scope_type, page.scope_id)])
+    found = (await session.execute(
+        select(WikiPage).where(WikiPage.id == page.id).execution_options(populate_existing=True)
+    )).scalar_one_or_none()
+    if found is None or place() != checked:
+        raise PageChangedError()
 
 
 # ---------------------------------------------------------------------------
@@ -608,6 +632,7 @@ async def detach_source_from_wiki(
     deleted = 0
     for page in pages:
         page.source_ids = [sid for sid in page.source_ids if sid != source_id]
+        page.has_detached_text = True
         if page.source_ids:
             continue
         if page.id in edited or not fits(page.knowledge_type_slugs, type_slug):
@@ -652,11 +677,15 @@ async def retype_source_pages(
     Give the pages of a document its new knowledge type. The document must be saved already.
 
     The old type goes only when the page is made of nothing but documents that now
-    have the new one. Text of a person or of another document stays protected by it.
+    have the new one. Text of a person, also in a draft, or of another document
+    stays protected by it.
     """
     old, new = old_slug or UNTYPED, new_slug or UNTYPED
     pages = await _lock_pages_of(session, source_id)
     edited = await _edited_by_people(session, pages)
+    edited |= set((await session.execute(
+        select(WikiPageDraft.page_id).where(WikiPageDraft.page_id.in_([p.id for p in pages]))
+    )).scalars())
     ids = {sid for p in pages for sid in p.source_ids}
     types = {
         id_: slug or UNTYPED for id_, slug in await session.execute(
@@ -667,9 +696,36 @@ async def retype_source_pages(
     }
     for page in pages:
         slugs = [*page.knowledge_type_slugs, *([] if new in page.knowledge_type_slugs else [new])]
-        if page.id not in edited and all(types.get(sid) == new for sid in page.source_ids):
+        only_new = all(types.get(sid) == new for sid in page.source_ids)
+        if only_new and page.id not in edited and not page.has_detached_text:
             slugs = [s for s in slugs if s != old or s == new]
         page.knowledge_type_slugs = slugs
+    await session.flush()
+
+
+async def forget_other_pages(session: AsyncSession, source_id: uuid.UUID) -> None:
+    """Remove from the saved plan of a document what came from other wiki pages.
+
+    A page that was to be updated may be stored with text that the document's new
+    readers have no right for. It is written again from the document alone.
+    """
+    plan = (await session.execute(
+        select(SourceCompilationPlan).where(SourceCompilationPlan.source_id == source_id)
+    )).scalar_one_or_none()
+    if plan is None:
+        return
+
+    def updates(item: dict) -> bool:
+        return (item.get("action") or "").upper() == "UPDATE"
+
+    old = plan.plan_json or {}
+    new = {k: v for k, v in old.items() if k != "compilation_notes"}
+    new["pages"] = [{**p, "action": "CREATE", "related_kb_pages": []} for p in old.get("pages") or []]
+    if "_page_drafts" in old:
+        new["_page_drafts"] = [
+            {**d, "related_kb_pages": []} for d in old["_page_drafts"] or [] if not updates(d)
+        ]
+    plan.plan_json = new
     await session.flush()
 
 
@@ -707,6 +763,11 @@ async def create_draft(
     page_type/knowledge_type_slugs/scope. The reviewer can override the
     metadata at approve time before the page is materialised.
     """
+    if page_id is not None:
+        page = await session.get(WikiPage, page_id)
+        if page is None:
+            raise PageChangedError()
+        await lock_for_change(session, page)
     draft = WikiPageDraft(
         page_id=page_id,
         author_id=author_id,
@@ -737,6 +798,22 @@ class CreateDraftSlugConflict(Exception):
         )
 
 
+async def lock_pages_of_drafts(session: AsyncSession, drafts: list[WikiPageDraft]) -> None:
+    """Lock the pages of several drafts before the first one is approved. `draft.page` is loaded."""
+    keys = [(d.page.slug, d.page.scope_type, d.page.scope_id) for d in drafts if d.page]
+    if keys:
+        await lock_pages(session, keys)
+
+
+async def _require_pending(session: AsyncSession, draft: WikiPageDraft) -> None:
+    """Somebody else may have decided about the draft while this change waited for a lock."""
+    status = (await session.execute(
+        select(WikiPageDraft.status).where(WikiPageDraft.id == draft.id)
+    )).scalar_one_or_none()
+    if status != "pending":
+        raise ValueError(f"Draft is already {status}")
+
+
 async def approve_draft(
     session: AsyncSession,
     draft: WikiPageDraft,
@@ -763,29 +840,14 @@ async def approve_draft(
     """
     final_content = edited_content_md.strip() if edited_content_md else draft.content_md
 
-    # Serialise concurrent approves on the same page. Without this, two
-    # reviewers clicking Approve on different pending drafts of the same
-    # page within the same second can both read page.version=N, both set
-    # N+1, and both INSERT a WikiPageRevision(version=N+1) — leaving a
-    # duplicate revision row and a non-deterministic last-writer-wins for
-    # the page content. Lock by slug (when known) so we don't block the
-    # entire page table.
-    target_slug: Optional[str] = None
-    existing_page: Optional[WikiPage] = None
-    if draft.draft_kind == "create":
-        target_slug = (draft.suggested_metadata or {}).get("slug")
-    else:
-        existing_page = await session.get(WikiPage, draft.page_id) if draft.page_id else None
-        target_slug = existing_page.slug if existing_page else None
-    if target_slug:
-        await session.execute(
-            select(func.pg_advisory_xact_lock(func.hashtext(target_slug)))
-        )
-        # The page row was loaded BEFORE the lock; another reviewer may have
-        # bumped its version while we waited. Refresh from DB so version /
-        # content_md reflect the committed state inside the critical section.
-        if existing_page is not None:
-            await session.refresh(existing_page)
+    # One change of a page at a time. Otherwise two reviewers could both raise the
+    # version N to N+1, and the page could get another type after the reviewer's
+    # right for it was checked.
+    if draft.draft_kind != "create":
+        page = await session.get(WikiPage, draft.page_id) if draft.page_id else None
+        if page is None:
+            raise ValueError(f"Wiki page {draft.page_id} not found")
+        await lock_for_change(session, page)
 
     if draft.draft_kind == "create":
         meta = dict(draft.suggested_metadata or {})
@@ -813,6 +875,8 @@ async def approve_draft(
         if not title:
             raise ValueError("Title is required to materialise a new page")
 
+        await lock_pages(session, [(slug, scope_type, scope_id)])
+        await _require_pending(session, draft)
         existing = await get_page_by_slug(session, slug, scope_type=scope_type, scope_id=scope_id)
         if existing is not None:
             raise CreateDraftSlugConflict(slug, scope_type, scope_id)
@@ -829,10 +893,7 @@ async def approve_draft(
         # Backfill draft.page_id so subsequent UI reads can join cleanly.
         draft.page_id = page.id
     else:
-        page = await session.get(WikiPage, draft.page_id) if draft.page_id else None
-        if page is None:
-            raise ValueError(f"Wiki page {draft.page_id} not found")
-
+        await _require_pending(session, draft)
         if (
             not allow_conflict
             and edited_content_md is None
@@ -891,6 +952,7 @@ async def direct_edit_page(
     Sync write by an editor/admin — no review step.
     Creates a revision immediately.
     """
+    await lock_for_change(session, page)
     page.content_md = content_md
     page.version = (page.version or 1) + 1
     await session.flush()
@@ -918,6 +980,7 @@ async def rollback_to_revision(
     Restore a page to a previous revision snapshot.
     Creates a new revision recording the rollback.
     """
+    await lock_for_change(session, page)
     revision = (await session.execute(
         select(WikiPageRevision).where(
             WikiPageRevision.page_id == page.id,

@@ -14,6 +14,7 @@ from app.database.models import (
     Source,
     SourceDepartment,
     WikiPage,
+    WikiPageDraft,
 )
 from app.services import wiki_service
 from tests.access.compile_help import add_document, commit, pages_like, result
@@ -30,6 +31,14 @@ def no_ai(monkeypatch):
         return None  # a merge then keeps both texts
 
     monkeypatch.setattr(ProviderRegistry, "get_llm", get_llm)
+
+
+async def without_drafts():
+    """A draft can hold text of the old type, so it keeps that type on its page."""
+    async with async_session_factory() as db:
+        for draft in (await db.execute(select(WikiPageDraft))).scalars():
+            await db.delete(draft)
+        await db.commit()
 
 
 async def test_another_type_gets_its_own_page(world):
@@ -147,12 +156,14 @@ async def change_type(world, key, type_):
 
 
 async def test_a_new_type_of_the_only_document_changes_the_page(world):
+    await without_drafts()
     await change_type(world, "as", "t")
     assert (await world.page("as")).knowledge_type_slugs == [T]
     assert (await world.api("viewer", "GET", f"/wiki/pages/{world.slug('as')}")).status_code == 404
 
 
 async def test_a_page_with_text_of_others_keeps_the_old_type_as_well(world):
+    await without_drafts()
     second = await add_document(world, "A", "s")
     await commit(second, result(world.slug("as"), "More text " * 20))
     await change_type(world, "as", "t")

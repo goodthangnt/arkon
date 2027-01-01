@@ -54,6 +54,8 @@ Details that follow from this:
 
 - **Moving a document** to other departments or another type needs the right to upload at the old and at the new place. If its text is also in wiki pages that it shares with other documents, those pages stay where they are. The portal lists them and asks before it moves the document.
 - **Two types never mix by themselves.** The compiler does not write a document into a page of another type; it creates a page of its own. Only a person who may upload both types can put them on one page.
+- **Changing the type of a document** keeps the old type on a page that also holds other text: from another document, from a person, from a draft, or from a document that was deleted or moved. Such a page then has both types, and only people with both can see it.
+- **Skill changes**: nobody except an administrator can approve their own proposal.
 - **The wiki index** is made for each reader from the pages this person can see. The wiki log and the lint report are for administrators only.
 - **Deleting** a department or knowledge type that is still in use is refused. Deleting an unused one removes its grants. The slug of a type cannot change, because pages and documents refer to it.
 - **Deleting a wiki page** does not change the text of other pages. Restoring an old version is for administrators only.
@@ -66,6 +68,8 @@ Details that follow from this:
 - An object that is visible but not changeable answers a change with `403`. The portal does not show the button.
 - **Links to pages that a person cannot see** appear as `…`, without title. In the editor they are written as `[[restricted/…]]`. Leave these marks in the text: when the page is saved, the original links come back. A link to a page that does not exist looks the same, so nobody can find out which hidden pages exist.
 - An account without grants signs in normally and is told to ask an administrator.
+
+Two limits remain. The name of a hidden page or skill cannot be used again, which shows that the name is taken. A person who may edit a page and guesses a link to a hidden page exactly, word for word, can confirm the guess.
 
 A download link for an original file is valid for one hour. A link that was opened or copied before a right was removed keeps working until then.
 
@@ -98,6 +102,8 @@ python -m app.scripts.preview_access
 ```
 
 Afterwards, documents without department or type are visible to administrators only. Before, everybody could see them.
+
+The migration can be reversed with `alembic downgrade 036_verbatim_sources`. The older version knows no grants per type, and **every knowledge manager is unrestricted there**. Keep the portal closed to users until the accounts have been reviewed.
 
 ---
 

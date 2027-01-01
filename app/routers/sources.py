@@ -487,6 +487,11 @@ async def add_url_source(
     return _to_response(source, access_of(user))
 
 
+async def _lock_document(db: AsyncSession, source_id: uuid.UUID) -> None:
+    """A change of place and a new run of the compiler must not both start from the same state."""
+    await db.execute(select(Source.id).where(Source.id == source_id).with_for_update())
+
+
 @router.patch("/sources/{source_id}", response_model=SourceResponse)
 async def update_source(
     source_id: uuid.UUID,
@@ -497,6 +502,7 @@ async def update_source(
     from app.ai.mrp.pipeline import _resolve_wiki_scopes
     from app.services import wiki_service
 
+    await _lock_document(db, source_id)
     source = await require_document(db, user, source_id, "upload")
     access = access_of(user)
     old_departments = await document_departments(db, source_id)
@@ -554,6 +560,9 @@ async def update_source(
         for did in new_departments:
             db.add(SourceDepartment(source_id=source_id, department_id=did))
 
+    if moved or retyped:
+        await wiki_service.forget_other_pages(db, source_id)
+
     reason = source.title or ""
     if shared:
         reason = f"{reason} — text stays in: {', '.join(p.slug for p in shared)}"
@@ -601,6 +610,7 @@ async def retry_source(
     Only allowed when the source is in `error` status — successful sources
     cannot be re-ingested.
     """
+    await _lock_document(db, source_id)
     source = await require_document(db, user, source_id, "upload")
     allowed_statuses = ("error", "plan_ready")
     if source.status not in allowed_statuses:

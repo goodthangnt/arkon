@@ -500,15 +500,19 @@ async def propose_draft(
     if base_version is not None and page.version is not None and base_version > page.version:
         raise HTTPException(400, f"base_version {base_version} is ahead of current page v{page.version}")
 
-    draft = await wiki_service.create_draft(
-        db,
-        page_id=page.id,
-        author_id=user.id,
-        content_md=_restored(restore_links, page.id, body.content_md, page.content_md),
-        note=body.note,
-        source="web_ui",
-        base_version=base_version,
-    )
+    content = _restored(restore_links, page.id, body.content_md, page.content_md)
+    try:
+        draft = await wiki_service.create_draft(
+            db,
+            page_id=page.id,
+            author_id=user.id,
+            content_md=content,
+            note=body.note,
+            source="web_ui",
+            base_version=base_version,
+        )
+    except wiki_service.PageChangedError as e:
+        raise HTTPException(409, str(e))
     # The lazy `draft.page` relationship won't be populated for the freshly
     # created row inside this session — set it manually so the adapter can
     # resolve the page scope without an extra round trip.
@@ -910,8 +914,11 @@ async def bulk_approve_drafts(
     skipped_count = 0
     errored_count = 0
 
-    for did in body.draft_ids:
-        draft = await find_draft(db, access, did)
+    # All pages at once and in one order, so that two reviewers never wait for each other
+    drafts = {did: await find_draft(db, access, did) for did in body.draft_ids}
+    await wiki_service.lock_pages_of_drafts(db, [d for d in drafts.values() if d])
+
+    for did, draft in drafts.items():
         if not draft:
             results.append(BulkApproveItemResult(
                 draft_id=did, status="error", message="Draft not found",

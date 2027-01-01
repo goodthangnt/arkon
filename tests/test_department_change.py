@@ -37,7 +37,7 @@ async def test_pages_are_written_again_after_the_change_is_saved(monkeypatch, ph
         async def execute(self, _statement):
             return SimpleNamespace(
                 scalars=lambda: SimpleNamespace(all=lambda: [uuid.uuid4()]),
-                scalar_one=lambda: source,
+                scalar_one=lambda: source, scalar_one_or_none=lambda: source,
             )
 
         def add(self, row):
@@ -52,7 +52,7 @@ async def test_pages_are_written_again_after_the_change_is_saved(monkeypatch, ph
     async def nothing(*_):
         return []
 
-    async def allowed(*_):
+    async def allowed(*_, **__):
         return source
 
     async def departments(*_):
@@ -76,7 +76,7 @@ async def test_pages_are_written_again_after_the_change_is_saved(monkeypatch, ph
         return SimpleNamespace(enqueue_job=enqueue_job)
 
     monkeypatch.setattr(pipeline, "_resolve_wiki_scopes", nothing)
-    monkeypatch.setattr(sources_router, "require_document", allowed)
+    monkeypatch.setattr(sources_router, "require_listed_document", allowed)
     monkeypatch.setattr(sources_router, "document_departments", departments)
     monkeypatch.setattr(wiki_service, "type_slug_of", type_slug)
     monkeypatch.setattr(wiki_service, "pages_that_keep_text", nothing)

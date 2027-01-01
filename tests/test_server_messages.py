@@ -218,6 +218,7 @@ PASSED_ON = {
     "app/routers/skill_contributions.py": {"str(e)"},
     "app/routers/sources.py": {
         "source.error_message", "source.progress_message", "source.title", "title", "file.filename", "body.note",
+        "subject", "body", "body.reason.strip()",
     },
     "app/routers/wiki.py": {"str(e)", "page.title"},
     "app/routers/wiki_drafts.py": {"str(e)"},

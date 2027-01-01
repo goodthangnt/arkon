@@ -20,6 +20,8 @@ from app.database.models import (
     Employee,
     EmployeeDepartment,
     KnowledgeType,
+    Skill,
+    SkillBlock,
     SkillContribution,
     SkillDepartment,
     SourceDepartment,
@@ -74,6 +76,8 @@ class EmployeeCreate(BaseModel):
     department_ids: Optional[list[uuid.UUID]] = None
     # What the person may see and change. None = unchanged.
     grants: Optional[list[GrantIn]] = None
+    # Skills that this account may not use although its rights cover them. None = unchanged.
+    blocked_skill_ids: Optional[list[uuid.UUID]] = None
 
 
 class EmployeeOut(BaseModel):
@@ -82,6 +86,7 @@ class EmployeeOut(BaseModel):
     email: str
     role: str
     grants: list[dict] = []
+    blocked_skill_ids: list[str] = []
     department_ids: list[str] = []
     department_names: list[str] = []
     is_active: bool
@@ -238,6 +243,7 @@ async def list_employees(
                 email=e.email,
                 role=e.role,
                 grants=grants_out(e),
+                blocked_skill_ids=[str(b.skill_id) for b in e.skill_blocks],
                 department_ids=[str(ed.department_id) for ed in e.employee_departments],
                 department_names=[
                     ed.department.name for ed in e.employee_departments if ed.department
@@ -256,7 +262,7 @@ async def list_employees(
 
 
 def grants_out(employee: Employee) -> list[dict]:
-    """The rights of one employee with names, in reading order. A viewer never uploads."""
+    """The stored rights of one employee with names, in reading order. What `can_upload` allows depends on the role."""
     return [
         {
             "department_id": str(g.department_id),
@@ -348,6 +354,30 @@ async def _save_grants(db: AsyncSession, actor: Employee, emp: Employee, grants:
                             reason=f"View allowed: {department} / {knowledge_type}")
 
 
+async def _save_skill_blocks(db: AsyncSession, actor: Employee, emp: Employee, skill_ids: list[uuid.UUID]) -> None:
+    """Write only what differs, with one audit entry for each changed skill."""
+    wanted = set(skill_ids)
+    if wanted and emp.role == ADMIN:
+        raise HTTPException(400, "Skills cannot be switched off for an administrator")
+    current = {
+        b.skill_id: b for b in (await db.execute(select(SkillBlock).where(SkillBlock.employee_id == emp.id))).scalars()
+    }
+    names = dict((await db.execute(
+        select(Skill.id, Skill.name).where(Skill.id.in_(wanted | current.keys()))
+    )).tuples().all())
+    if not wanted <= names.keys():
+        raise HTTPException(400, "One or more skills not found")
+    for skill_id in sorted(wanted ^ current.keys(), key=names.__getitem__):
+        if skill_id in wanted:
+            db.add(SkillBlock(employee_id=emp.id, skill_id=skill_id))
+            await log_audit(db, actor, "update", "access_grant", str(emp.id),
+                            reason=f"Skill switched off: {names[skill_id]}")
+        else:
+            await db.delete(current[skill_id])
+            await log_audit(db, actor, "update", "access_grant", str(emp.id),
+                            reason=f"Skill switched on: {names[skill_id]}")
+
+
 @router.post("/employees", status_code=201)
 async def create_employee(
     body: EmployeeCreate,
@@ -360,7 +390,7 @@ async def create_employee(
     if len(body.password) < 8:
         raise HTTPException(400, "Password must be at least 8 characters")
     if body.role not in ROLES:
-        raise HTTPException(400, "Role must be one of: viewer, knowledge_manager, admin")
+        raise HTTPException(400, "Role must be one of: viewer, contributor, knowledge_manager, admin")
 
     emp = Employee(
         name=body.name, email=body.email, password_hash=hash_password(body.password), role=body.role,
@@ -370,6 +400,7 @@ async def create_employee(
     await _save_departments(db, emp, body.department_ids or [])
     await log_audit(db, _user, "create", "employee", str(emp.id), reason=emp.email)
     await _save_grants(db, _user, emp, body.grants or [])
+    await _save_skill_blocks(db, _user, emp, body.blocked_skill_ids or [])
     await db.flush()
     return {"id": str(emp.id), "name": emp.name, "email": emp.email}
 
@@ -383,7 +414,7 @@ async def update_employee(
 ):
     """Save account, role and rights together."""
     if body.role not in ROLES:
-        raise HTTPException(400, "Role must be one of: viewer, knowledge_manager, admin")
+        raise HTTPException(400, "Role must be one of: viewer, contributor, knowledge_manager, admin")
     emp, another_admin = await _lock_employee(db, emp_id)
     _keep_one_admin(emp, another_admin, stays_admin=body.role == ADMIN)
     emp.name = body.name
@@ -396,6 +427,9 @@ async def update_employee(
     await log_audit(db, _user, "update", "employee", str(emp.id), reason=emp.email)
     if body.grants is not None:
         await _save_grants(db, _user, emp, body.grants)
+    if body.blocked_skill_ids is not None or emp.role == ADMIN:
+        # An administrator has every skill, so an earlier choice ends with the new role
+        await _save_skill_blocks(db, _user, emp, body.blocked_skill_ids or [])
     await db.flush()
     return {"id": str(emp.id), "name": emp.name}
 

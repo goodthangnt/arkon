@@ -16,8 +16,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.database import get_db
-from app.database.models import Employee, Notification, SkillContribution, WikiPageDraft
-from app.services.access import access_of, covers_contribution, draft_clause
+from app.database.models import (
+    Employee,
+    Notification,
+    SkillContribution,
+    Source,
+    WikiPageDraft,
+)
+from app.services.access import (
+    access_of,
+    covers_contribution,
+    draft_clause,
+    listed_document_clause,
+)
 from app.services.auth_service import get_current_user
 
 router = APIRouter()
@@ -52,7 +63,7 @@ def _to_response(n: Notification) -> NotificationResponse:
 async def _visible(db: AsyncSession, user: Employee):
     """Condition for the user's own notifications.
 
-    An entry names a page or skill. It is hidden when the user has lost the right
+    An entry names a page, skill or document. It is hidden when the user has lost the right
     to see it since.
     """
     mine = Notification.recipient_id == user.id
@@ -72,8 +83,14 @@ async def _visible(db: AsyncSession, user: Employee):
         .where(cast(WikiPageDraft.id, String) == Notification.target_id, draft_clause(access))
         .correlate(Notification)
     )
+    document = exists(
+        select(Source.id)
+        .where(cast(Source.id, String) == Notification.target_id, listed_document_clause(access))
+        .correlate(Notification)
+    )
     return and_(mine, or_(
-        Notification.target_type.not_in(("wiki_draft", "skill_contribution")),
+        Notification.target_type.not_in(("wiki_draft", "skill_contribution", "source")),
+        and_(Notification.target_type == "source", document),
         and_(Notification.target_type == "wiki_draft", draft),
         and_(Notification.target_type == "skill_contribution", Notification.target_id.in_(seen)),
     ))

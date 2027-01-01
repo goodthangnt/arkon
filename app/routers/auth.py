@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.database.models import Employee
 from app.routers.rbac import grants_out
-from app.services.access import MANAGER
+from app.services.access import CONTRIBUTOR, MANAGER
 from app.services.auth_service import (
     authenticate_employee,
     create_access_token,
@@ -62,14 +62,19 @@ class ProfileResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 def _user_dict(employee: Employee) -> dict:
-    """The account with its effective rights: only a manager uploads."""
+    """The account with its effective rights: a manager uploads, a contributor submits for approval."""
     return {
         "id": str(employee.id),
         "name": employee.name,
         "email": employee.email,
         "role": employee.role,
         "grants": [
-            {**g, "can_upload": g["can_upload"] and employee.role == MANAGER} for g in grants_out(employee)
+            {
+                **g,
+                "can_upload": g["can_upload"] and employee.role == MANAGER,
+                "can_submit": g["can_upload"] and employee.role == CONTRIBUTOR,
+            }
+            for g in grants_out(employee)
         ],
         "department_ids": [str(ed.department_id) for ed in employee.employee_departments],
         "department_names": [

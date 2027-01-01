@@ -8,6 +8,10 @@
       "en": "Viewer",
       "vi": "Người xem"
     },
+    "contributor": {
+      "en": "Contributor",
+      "vi": "Người đóng góp"
+    },
     "knowledge_manager": {
       "en": "Knowledge Manager",
       "vi": "Quản lý tri thức"
@@ -41,6 +45,14 @@
     "deleting": {
       "en": "Deleting",
       "vi": "Đang xóa"
+    },
+    "awaiting_review": {
+      "en": "Awaiting approval",
+      "vi": "Chờ duyệt"
+    },
+    "rejected": {
+      "en": "Refused",
+      "vi": "Bị từ chối"
     }
   },
   "scope": {
@@ -409,6 +421,10 @@
     "scope_membership": {
       "en": "Workspace member",
       "vi": "Thành viên không gian làm việc"
+    },
+    "source_upload": {
+      "en": "Submitted document",
+      "vi": "Tài liệu gửi duyệt"
     }
   },
   "decision": {

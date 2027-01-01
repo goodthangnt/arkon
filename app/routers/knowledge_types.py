@@ -15,7 +15,14 @@ from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.database.models import Employee, KnowledgeType, Source, WikiPage
+from app.database.models import (
+    Employee,
+    KnowledgeType,
+    Skill,
+    SkillContribution,
+    Source,
+    WikiPage,
+)
 from app.services.access import access_of, document_clause
 from app.services.auth_service import get_current_user, require_admin
 
@@ -175,9 +182,11 @@ async def delete_knowledge_type(kt_id: str, db: AsyncSession = Depends(get_db), 
     in_use = (await db.execute(select(or_(
         exists().where(Source.knowledge_type_id == kt.id),
         exists().where(WikiPage.knowledge_type_slugs.contains([kt.slug])),
+        exists().where(Skill.knowledge_type_id == kt.id),
+        exists().where(SkillContribution.proposed_knowledge_type_id == kt.id),
     )))).scalar()
     if in_use:
-        raise HTTPException(409, "Documents or wiki pages still use this knowledge type. Change them first.")
+        raise HTTPException(409, "Documents, wiki pages or skills still use this knowledge type. Change them first.")
     await db.delete(kt)
     return {"deleted": True, "slug": kt.slug}
 

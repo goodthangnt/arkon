@@ -3,6 +3,7 @@ Access decisions: who may see and change what.
 
 An admin may do everything. Everybody else has grants, one per pair of
 department and knowledge type, each for viewing or for viewing and uploading.
+For a contributor the second kind means to submit documents, which others approve.
 The web API, the MCP tools, notifications and reviews all ask this module, once
 as a Python rule for a loaded object and once as an SQL clause for lists. Both
 forms of a rule stand next to each other here and must stay equal.
@@ -47,10 +48,15 @@ from app.database.models import (
     WikiPageDraft,
 )
 
-Level = Literal["view", "upload"]
+Level = Literal["view", "submit", "upload"]
 
-VIEWER, MANAGER, ADMIN = "viewer", "knowledge_manager", "admin"
-ROLES = (VIEWER, MANAGER, ADMIN)
+VIEWER, CONTRIBUTOR, MANAGER, ADMIN = "viewer", "contributor", "knowledge_manager", "admin"
+ROLES = (VIEWER, CONTRIBUTOR, MANAGER, ADMIN)
+
+# A document that nobody has approved yet. Only its sender and its reviewers know
+# about it: see `submission_clause`. Every other rule here leaves it out.
+AWAITING_REVIEW, REFUSED = "awaiting_review", "rejected"
+UNAPPROVED = (AWAITING_REVIEW, REFUSED)
 
 # Marks pages with text from a document without a type. Nobody can hold a grant
 # for it, so only admins see such a page.
@@ -72,10 +78,12 @@ class Access:
     employee_id: uuid.UUID
     is_admin: bool = False
     view: frozenset[Pair] = frozenset()  # every grant; upload includes view
-    upload: frozenset[Pair] = frozenset()  # always empty for a viewer
+    upload: frozenset[Pair] = frozenset()  # only for a manager
+    submit: frozenset[Pair] = frozenset()  # only for a contributor
+    blocked_skills: frozenset[uuid.UUID] = frozenset()
 
     def pairs(self, level: Level) -> frozenset[Pair]:
-        return self.view if level == "view" else self.upload
+        return {"view": self.view, "submit": self.submit, "upload": self.upload}[level]
 
     def departments(self, level: Level) -> set[uuid.UUID]:
         return {p.department_id for p in self.pairs(level)}
@@ -87,7 +95,10 @@ class Access:
     def covers_document(
         self, level: Level, department_ids: Iterable[uuid.UUID], type_id: Optional[uuid.UUID],
     ) -> bool:
-        """View needs a grant for any department of the document, upload for all of them."""
+        """View needs a grant for any department of the document, a change for all of them.
+
+        For an approved document; `covers_submission` is the rule before that.
+        """
         if self.is_admin:
             return True
         granted = {(p.department_id, p.type_id) for p in self.pairs(level)}
@@ -97,8 +108,9 @@ class Access:
     def covers_target(
         self, department_ids: Iterable[uuid.UUID], type_id: Optional[uuid.UUID],
     ) -> bool:
-        """The place of a new or moved document: a type, a department, and upload on every pair."""
-        return self.covers_document("upload", department_ids, type_id)
+        """The place of a new or moved document: a type, a department, and the right on every pair."""
+        departments = set(department_ids)
+        return any(self.covers_document(level, departments, type_id) for level in ("upload", "submit"))
 
     def types_in(self, level: Level, department_id: Optional[uuid.UUID]) -> set[str]:
         return {p.type_slug for p in self.pairs(level) if p.department_id == department_id}
@@ -116,14 +128,22 @@ class Access:
         types = set(type_slugs or ())
         return scope_type == "department" and bool(types) and types <= self.types_in(level, scope_id)
 
-    def covers_skill(self, level: Level, department_ids: Iterable[uuid.UUID]) -> bool:
-        """A skill without department is visible to everyone and changed by admins only."""
+    def covers_skill(
+        self,
+        level: Level,
+        department_ids: Iterable[uuid.UUID],
+        type_id: Optional[uuid.UUID],
+        skill_id: Optional[uuid.UUID] = None,
+    ) -> bool:
+        """Like a document. Without department and type it is for everyone and changed by admins only."""
         if self.is_admin:
             return True
-        wanted, granted = set(department_ids), self.departments(level)
-        if level == "view":
-            return not wanted or bool(wanted & granted)
-        return bool(wanted) and wanted <= granted
+        if skill_id in self.blocked_skills:
+            return False
+        departments = set(department_ids)
+        if not departments and type_id is None:
+            return level == "view"
+        return self.covers_document(level, departments, type_id)
 
 
 def access_of(employee: Employee) -> Access:
@@ -134,10 +154,13 @@ def access_of(employee: Employee) -> Access:
         Pair(g.department_id, g.knowledge_type_id, g.knowledge_type.slug): g.can_upload
         for g in employee.grants
     }
+    more = frozenset(p for p, can_upload in pairs.items() if can_upload)
     return Access(
         employee_id=employee.id,
         view=frozenset(pairs),
-        upload=frozenset(p for p, can_upload in pairs.items() if can_upload and employee.role == MANAGER),
+        upload=more if employee.role == MANAGER else frozenset(),
+        submit=more if employee.role == CONTRIBUTOR else frozenset(),
+        blocked_skills=frozenset(b.skill_id for b in employee.skill_blocks),
     )
 
 
@@ -145,20 +168,47 @@ def access_of(employee: Employee) -> Access:
 # SQL clauses
 # ---------------------------------------------------------------------------
 
-def document_clause(access: Access, level: Level):
-    """Condition on Source, equal to `covers_document`."""
+def _place_clause(access: Access, level: Level, owner, link, link_owner):
+    """Condition on Source or Skill, equal to `covers_document`.
+
+    `link` is the table of its departments, and `link_owner` the column there that names it.
+    """
     if access.is_admin:
         return true()
     pairs = [(p.department_id, p.type_id) for p in access.pairs(level)]
     if not pairs:
         return false()
-    rows = select(SourceDepartment.source_id).where(SourceDepartment.source_id == Source.id)
-    pair = tuple_(SourceDepartment.department_id, Source.knowledge_type_id)
-    granted = exists(rows.where(pair.in_(pairs)).correlate(Source))
+    rows = select(link_owner).where(link_owner == owner.id)
+    pair = tuple_(link.department_id, owner.knowledge_type_id)
+    granted = exists(rows.where(pair.in_(pairs)).correlate(owner))
     if level == "view":
         return granted
     # The type is compared above, so NULL never reaches this NOT IN
-    return and_(granted, ~exists(rows.where(pair.not_in(pairs)).correlate(Source)))
+    return and_(granted, ~exists(rows.where(pair.not_in(pairs)).correlate(owner)))
+
+
+def _document_place(access: Access, level: Level):
+    return _place_clause(access, level, Source, SourceDepartment, SourceDepartment.source_id)
+
+
+def document_clause(access: Access, level: Level):
+    """Condition on Source: approved, and equal to `covers_document`."""
+    return and_(Source.status.not_in(UNAPPROVED), _document_place(access, level))
+
+
+def submission_clause(access: Access):
+    """Condition on Source, equal to `covers_submission`. For the document list of the portal only."""
+    own = and_(Source.contributed_by_employee_id == access.employee_id, _document_place(access, "view"))
+    return and_(
+        Source.status.in_(UNAPPROVED),
+        # Never NULL, so that callers can negate it
+        or_(_document_place(access, "upload"), func.coalesce(own, false())),
+    )
+
+
+def listed_document_clause(access: Access):
+    """Condition on Source: what the document list of the portal shows."""
+    return or_(document_clause(access, "view"), submission_clause(access))
 
 
 def types_within(slugs: Iterable[str], page=WikiPage):
@@ -185,9 +235,12 @@ def skill_clause(access: Access):
     if access.is_admin:
         return true()
     rows = select(SkillDepartment.skill_id).where(SkillDepartment.skill_id == Skill.id).correlate(Skill)
-    return or_(
-        ~exists(rows),
-        exists(rows.where(SkillDepartment.department_id.in_(access.departments("view")))),
+    return and_(
+        Skill.id.not_in(access.blocked_skills),
+        or_(
+            and_(Skill.knowledge_type_id.is_(None), ~exists(rows)),
+            _place_clause(access, "view", Skill, SkillDepartment, SkillDepartment.skill_id),
+        ),
     )
 
 
@@ -269,21 +322,64 @@ def branch_clause(access: Access):
 
 
 # ---------------------------------------------------------------------------
-# Skill contributions
+# Documents before their approval
 # ---------------------------------------------------------------------------
 
-def contribution_departments(contribution: SkillContribution, skill: Optional[Skill]) -> set[uuid.UUID]:
-    """Those of the skill that it changes, or the proposed ones for a new skill."""
+def covers_submission(access: Access, source: Source, department_ids: Iterable[uuid.UUID]) -> bool:
+    """See an unapproved document: send it and see its place, or have the right to change it."""
+    place = set(department_ids), source.knowledge_type_id
+    return access.covers_document("upload", *place) or (
+        source.contributed_by_employee_id == access.employee_id and access.covers_document("view", *place)
+    )
+
+
+def may_review(access: Access, source: Source, department_ids: Iterable[uuid.UUID]) -> bool:
+    """Approve or refuse a document. Nobody approves the own one, except an admin."""
+    return source.status == AWAITING_REVIEW and access.covers_document(
+        "upload", department_ids, source.knowledge_type_id,
+    ) and (access.is_admin or source.contributed_by_employee_id != access.employee_id)
+
+
+def may_resubmit(access: Access, source: Source, department_ids: Iterable[uuid.UUID]) -> bool:
+    """Send a refused document again. The sender needs the right for its place."""
+    return (
+        source.status == REFUSED
+        and source.contributed_by_employee_id == access.employee_id
+        and access.covers_target(department_ids, source.knowledge_type_id)
+    )
+
+
+def may_edit(access: Access, source: Source, department_ids: Iterable[uuid.UUID]) -> bool:
+    """Change or delete a document that `require_listed_document` returned."""
+    if access.covers_document("upload", department_ids, source.knowledge_type_id):
+        return True
+    own = source.contributed_by_employee_id == access.employee_id
+    return own and source.status in UNAPPROVED and bool(access.upload or access.submit)
+
+
+# ---------------------------------------------------------------------------
+# Skills and contributions to them
+# ---------------------------------------------------------------------------
+
+def skill_place(skill: Skill) -> tuple[set[uuid.UUID], Optional[uuid.UUID], uuid.UUID]:
+    """Departments, type and id: the arguments of `covers_skill`."""
+    return {d.department_id for d in skill.departments}, skill.knowledge_type_id, skill.id
+
+
+def contribution_place(
+    contribution: SkillContribution, skill: Optional[Skill],
+) -> tuple[set[uuid.UUID], Optional[uuid.UUID], Optional[uuid.UUID]]:
+    """The place of the skill that it changes, or the proposed one for a new skill."""
     if skill is not None:
-        return {d.department_id for d in skill.departments}
-    return {uuid.UUID(str(d)) for d in contribution.scope_ids or []}
+        return skill_place(skill)
+    return {uuid.UUID(str(d)) for d in contribution.scope_ids or []}, contribution.proposed_knowledge_type_id, None
 
 
 def covers_contribution(access: Access, contribution: SkillContribution, skill: Optional[Skill]) -> bool:
     """See a contribution: be the author and see the skill, or have the right to change it."""
-    departments = contribution_departments(contribution, skill)
-    return access.covers_skill("upload", departments) or (
-        contribution.contributor_id == access.employee_id and access.covers_skill("view", departments)
+    place = contribution_place(contribution, skill)
+    return access.covers_skill("upload", *place) or (
+        contribution.contributor_id == access.employee_id and access.covers_skill("view", *place)
     )
 
 
@@ -295,6 +391,21 @@ async def find_document(db: AsyncSession, access: Access, source_id: uuid.UUID, 
     return (await db.execute(
         select(Source).options(*options).where(Source.id == source_id, document_clause(access, "view"))
     )).scalar_one_or_none()
+
+
+async def require_listed_document(
+    db: AsyncSession, user: Employee, source_id: uuid.UUID, *options, change: bool = False,
+) -> Source:
+    """Like `require_document`, but also finds documents that wait for approval or were refused."""
+    access = access_of(user)
+    source = (await db.execute(
+        select(Source).options(*options).where(Source.id == source_id, listed_document_clause(access))
+    )).scalar_one_or_none()
+    if source is None:
+        raise HTTPException(404, "Source not found")
+    if change and not may_edit(access, source, await document_departments(db, source_id)):
+        raise HTTPException(403, "You do not have the right to change this document")
+    return source
 
 
 async def find_page(
@@ -400,11 +511,17 @@ async def require_new_page(
         raise HTTPException(409, f"The name '{slug}' is not available. Choose another one or edit the existing page.")
 
 
-async def _reviewers(db: AsyncSession, may_review) -> list[uuid.UUID]:
+async def _reviewers(db: AsyncSession, allowed) -> list[uuid.UUID]:
     people = (await db.execute(
         select(Employee).where(Employee.is_active.is_(True), Employee.role.in_((MANAGER, ADMIN)))
     )).scalars().all()
-    return [e.id for e in people if may_review(access_of(e))]
+    return [e.id for e in people if allowed(access_of(e))]
+
+
+async def document_reviewers_of(db: AsyncSession, source: Source, department_ids: Iterable[uuid.UUID]) -> list[uuid.UUID]:
+    """Everyone who may approve this document."""
+    departments = set(department_ids)
+    return await _reviewers(db, lambda a: may_review(a, source, departments))
 
 
 async def reviewers_of(
@@ -415,7 +532,6 @@ async def reviewers_of(
     return await _reviewers(db, lambda a: a.covers_page("upload", scope_type, scope_id, types))
 
 
-async def skill_reviewers_of(db: AsyncSession, department_ids: Iterable[uuid.UUID]) -> list[uuid.UUID]:
-    """Everyone who may approve a change to a skill in these departments."""
-    departments = set(department_ids)
-    return await _reviewers(db, lambda a: a.covers_skill("upload", departments))
+async def skill_reviewers_of(db: AsyncSession, place) -> list[uuid.UUID]:
+    """Everyone who may approve a change to a skill at this place, see `contribution_place`."""
+    return await _reviewers(db, lambda a: a.covers_skill("upload", *place))

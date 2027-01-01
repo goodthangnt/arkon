@@ -9,10 +9,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.database.models import Employee, Skill
-from app.services.access import Access, access_of
+from app.database.models import Department, Employee, KnowledgeType, Skill
+from app.services.access import Access, access_of, skill_place
 from app.services.auth_service import get_current_user, require_manager
-from app.services.skill_service import SkillService
+from app.services.skill_service import Place, SkillService
 
 router = APIRouter()
 
@@ -28,16 +28,30 @@ async def _find_skill(
     """404 when the skill is not visible, 403 when `change` is asked for and not allowed."""
     skill = await SkillService.get_skill(db, slug, version_number=version, access=access_of(user))
     if change:
-        if not access_of(user).covers_skill("upload", [d.department_id for d in skill.departments]):
+        if not access_of(user).covers_skill("upload", *skill_place(skill)):
             raise HTTPException(403, "You do not have the right to change this skill")
         _assert_not_system(skill)
     return skill
 
 
-def _require_departments(user: Employee, department_ids) -> None:
-    """The user may put a skill in all of these departments; without one, only an admin."""
-    if not access_of(user).covers_skill("upload", department_ids):
-        raise HTTPException(403, "You may only assign skills to departments where you have the right to upload")
+async def require_skill_place(
+    db: AsyncSession, user: Employee, department_ids, type_id: Optional[uuid.UUID],
+) -> Place:
+    """The user may put a skill there: departments and a type, or for an admin also neither of them."""
+    departments = set(department_ids)
+    if not access_of(user).covers_skill("upload", departments, type_id):
+        raise HTTPException(
+            403, "You may only put skills in departments and knowledge types where you have the right to upload",
+        )
+    if bool(departments) != (type_id is not None):
+        raise HTTPException(
+            400, "Choose departments and a knowledge type, or neither of them for a skill that everybody may use",
+        )
+    # Only admins get here with an unknown reference
+    known = set((await db.execute(select(Department.id).where(Department.id.in_(departments)))).scalars())
+    if known != departments or (type_id and not await db.get(KnowledgeType, type_id)):
+        raise HTTPException(400, "The selected knowledge type or department no longer exists")
+    return departments, type_id
 
 
 def _to_response(skill: Skill, access: Access) -> "SkillResponse":
@@ -47,9 +61,8 @@ def _to_response(skill: Skill, access: Access) -> "SkillResponse":
     resp.department_ids = ids
     resp.department_names = [d.department.name for d in departments]
     resp.scope_id = skill.scope_id if access.is_admin or skill.scope_id in ids else None
-    resp.can_edit = not skill.is_system and access.covers_skill(
-        "upload", [d.department_id for d in skill.departments],
-    )
+    resp.knowledge_type_name = skill.knowledge_type.name if skill.knowledge_type else None
+    resp.can_edit = not skill.is_system and access.covers_skill("upload", *skill_place(skill))
     return resp
 
 
@@ -61,6 +74,8 @@ class SkillResponse(BaseModel):
     slug: str
     department_ids: List[uuid.UUID] = []
     department_names: List[str] = []
+    knowledge_type_id: Optional[uuid.UUID] = None
+    knowledge_type_name: Optional[str] = None
     current_version: int
     version_hash: Optional[str]
     status: str
@@ -89,22 +104,10 @@ class SkillListResponse(BaseModel):
     total: int
 
 
-class SkillDeleteRequest(BaseModel):
-    ids: List[uuid.UUID]
-
-
-
-
-class SkillBulkVisibilityRequest(BaseModel):
-    skill_ids: List[uuid.UUID]
-    scope_type: str
-    scope_id: Optional[uuid.UUID] = None
-    department_id: Optional[uuid.UUID] = None  # Legacy single department
-    department_ids: Optional[List[uuid.UUID]] = None  # Legacy support
-
-
 class SkillUpdateRequest(BaseModel):
+    """What is left out stays as it is."""
     name: Optional[str] = None
+    knowledge_type_id: Optional[uuid.UUID] = None
     department_ids: Optional[List[uuid.UUID]] = None
     scope_type: Optional[str] = None
     scope_id: Optional[uuid.UUID] = None
@@ -119,22 +122,23 @@ class SkillUpdateRequest(BaseModel):
 async def upload_skills(
     files: List[UploadFile] = File(...),
     department_ids: Optional[List[uuid.UUID]] = Form(None),
-    scope_type: str = Form("global"),
+    knowledge_type_id: Optional[uuid.UUID] = Form(None),
     scope_id: Optional[uuid.UUID] = Form(None),
     force: bool = Form(False),
     db: AsyncSession = Depends(get_db),
     user: Employee = Depends(require_manager),
 ):
     """Upload one or more ZIP packages containing AI skills."""
-    departments = {*(department_ids or []), *([scope_id] if scope_id else [])}
-    _require_departments(user, departments)
+    place = await require_skill_place(
+        db, user, {*(department_ids or []), *([scope_id] if scope_id else [])}, knowledge_type_id,
+    )
 
     if user.role != "admin":
         # Create contributions instead of direct skills
         results = []
         for file in files:
             contribution = await SkillService.create_contribution_from_zip(
-                db, file, user, department_ids=departments,
+                db, file, user, place=place,
             )
             results.append({
                 "name": file.filename,
@@ -143,10 +147,7 @@ async def upload_skills(
                 "message": "Submitted contribution for review"
             })
         return {"results": results, "message": "Skills submitted for review."}
-    logger.info(f"[Router] Uploading skills for user {department_ids}")
-    results = await SkillService.upload_skills(
-        db, files, department_ids, scope_type, scope_id, force, user.id
-    )
+    results = await SkillService.upload_skills(db, files, place, force, user.id)
     logger.info(f"[Router] Skills uploaded successfully: {results}")
     return {"results": results}
 
@@ -192,6 +193,7 @@ async def list_skills(
     department_id: Optional[uuid.UUID] = Query(None),
     scope_type: Optional[str] = Query(None),
     scope_id: Optional[uuid.UUID] = Query(None),
+    knowledge_type_id: Optional[uuid.UUID] = Query(None),
     ids: Optional[List[uuid.UUID]] = Query(None),
     cursor: Optional[str] = Query(None),
     limit: int = Query(20),
@@ -201,7 +203,7 @@ async def list_skills(
     """List and filter skills available in the system."""
     access = access_of(user)
     skills, total = await SkillService.list_skills(
-        db, access, q, department_id, scope_type, scope_id, ids, cursor, limit,
+        db, access, q, department_id, scope_type, scope_id, ids, cursor, limit, knowledge_type_id,
     )
     return {"items": [_to_response(s, access) for s in skills], "total": total}
 
@@ -434,15 +436,19 @@ async def update_skill(
     user: Employee = Depends(require_manager),
 ):
     """Update a skill's metadata or documentation content."""
-    await _find_skill(db, user, slug, change=True)
+    skill = await _find_skill(db, user, slug, change=True)
 
-    if {"department_ids", "scope_type", "scope_id"} & req.model_fields_set:
-        _require_departments(user, {*(req.department_ids or []), *([req.scope_id] if req.scope_id else [])})
+    place, given = None, req.model_fields_set
+    if {"department_ids", "knowledge_type_id", "scope_type", "scope_id"} & given:
+        departments, type_id, _ = skill_place(skill)
+        if {"department_ids", "scope_type", "scope_id"} & given:
+            departments = {*(req.department_ids or []), *([req.scope_id] if req.scope_id else [])}
+        if "knowledge_type_id" in given:
+            type_id = req.knowledge_type_id
+        elif not departments and req.scope_type == "global":
+            type_id = None
+        place = await require_skill_place(db, user, departments, type_id)
 
-    # Pass explicit fields so service knows if department_id was explicitly set to None
-    req_data = req.model_dump()
-    req_data["_explicit_fields"] = req.model_fields_set
-    
-    updated_skill = await SkillService.update_skill(db, slug, req_data)
+    updated_skill = await SkillService.update_skill(db, slug, req.name, place)
     
     return _to_response(updated_skill, access_of(user))

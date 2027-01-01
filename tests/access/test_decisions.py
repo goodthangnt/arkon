@@ -19,17 +19,30 @@ from app.services.access import (
     Pair,
     access_of,
     branch_clause,
-    contribution_departments,
+    contribution_place,
     covers_contribution,
     covers_draft,
+    covers_submission,
     document_clause,
     document_departments,
     draft_clause,
+    listed_document_clause,
+    may_edit,
     page_clause,
     reviewable_clause,
     skill_clause,
+    skill_place,
+    submission_clause,
 )
-from tests.access.world import CHANGES, DOCUMENTS, PAGES, PEOPLE, SEES, SKILLS
+from tests.access.world import (
+    CHANGES,
+    DOCUMENTS,
+    PAGES,
+    PEOPLE,
+    SEES,
+    SKILLS,
+    SUBMISSIONS,
+)
 
 A, B = uuid.uuid4(), uuid.uuid4()
 S, T = uuid.uuid4(), uuid.uuid4()
@@ -97,9 +110,23 @@ async def test_both_forms_of_every_rule_give_the_written_answer(world, person):
             if level == "view":
                 assert await by_sql(Skill, "skill", skill_clause(rights)) == expected["skill"]
             assert {
-                k for k, d in SKILLS.items()
-                if rights.covers_skill(level, [world.id["department"][x] for x in d])
+                k for k in SKILLS
+                if rights.covers_skill(level, *skill_place(await db.get(Skill, world.id["skill"][k])))
             } == expected["skill"]
+
+        # A document before its approval is found by the rule for submissions and by no other one
+        assert await by_sql(Source, "submission", submission_clause(rights)) == SEES[person]["submission"]
+        assert await by_sql(Source, "submission", listed_document_clause(rights)) == SEES[person]["submission"]
+        assert await by_sql(Source, "document", listed_document_clause(rights)) == SEES[person]["document"]
+        for level in ("view", "submit", "upload"):
+            assert not await by_sql(Source, "submission", document_clause(rights, level))
+        rows = {
+            k: (await world.get(Source, world.id["submission"][k]), await document_departments(db, world.id["submission"][k]))
+            for k in SUBMISSIONS
+        }
+        seen = {k for k, row in rows.items() if covers_submission(rights, *row)}
+        assert seen == SEES[person]["submission"]
+        assert {k for k in seen if may_edit(rights, *rows[k])} == CHANGES[person]["submission"]
 
         assert await by_sql(WikiPageDraft, "draft", draft_clause(rights)) == SEES[person]["draft"]
         assert await by_sql(WikiPageDraft, "draft", reviewable_clause(rights)) == CHANGES[person]["draft"]
@@ -119,6 +146,6 @@ async def test_both_forms_of_every_rule_give_the_written_answer(world, person):
         } == SEES[person]["contribution"]
         assert {
             keys["contribution"][c.id] for c, s in contributions
-            if rights.covers_skill("upload", contribution_departments(c, s))
+            if rights.covers_skill("upload", *contribution_place(c, s))
         } == CHANGES[person]["contribution"]
 

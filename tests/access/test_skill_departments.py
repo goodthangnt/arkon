@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import select
 
 from app.database import async_session_factory
-from app.database.models import SkillContribution, SkillDepartment
+from app.database.models import Skill, SkillContribution, SkillDepartment
 from tests.access.world import marker
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -57,7 +57,7 @@ async def test_a_zip_for_an_existing_skill_keeps_the_departments(world):
 async def test_a_new_skill_needs_departments_of_the_own_scope(world):
     ids = {k: str(v) for k, v in world.id["department"].items()}
     for wanted, ok in ((["A"], True), (["B"], False), (["A", "B"], False), ([], False)):
-        form = {"department_ids": [ids[d] for d in wanted]}
+        form = {"department_ids": [ids[d] for d in wanted], "knowledge_type_id": str(world.id["type"]["s"])}
         name = f"skill-{len(wanted)}{'-'.join(wanted).lower()}"
         file = package(name)["file"]
         answer = await world.api("manager", "POST", "/skills/upload", data=form, files={"files": file})
@@ -65,8 +65,10 @@ async def test_a_new_skill_needs_departments_of_the_own_scope(world):
         if ok:
             stored = await contribution(answer.json()["results"][0]["contribution_id"])
             assert stored.scope_ids == form["department_ids"]
+            assert stored.proposed_knowledge_type_id == world.id["type"]["s"]
         answer = await world.api("manager", "POST", "/skill-contributions", json={
             "title": f"New {name}", "scope_type": "department" if wanted else "global", "scope_ids": form["department_ids"],
+            "knowledge_type_id": form["knowledge_type_id"],
         })
         assert answer.status_code == (200 if ok else 403), answer.text
 
@@ -113,3 +115,51 @@ async def test_editing_a_skill_cannot_move_it(world):
     # Given twice, the two must not contradict each other
     await world.api("manager", "PATCH", path, json={"scope_type": "global", "department_ids": [ids["A"]]})
     assert await departments(world, world.id["skill"]["a"]) == {"A"}
+
+
+async def type_of(world, skill):
+    return (await world.get(Skill, world.id["skill"][skill])).knowledge_type_id
+
+
+async def test_a_place_is_complete_or_empty(world):
+    path, types = f"/skills/{marker('skill', 'a').lower()}", {k: str(v) for k, v in world.id["type"].items()}
+    a, b = (str(world.id["department"][d]) for d in "AB")
+    for change in (
+        {"department_ids": []}, {"knowledge_type_id": None}, {"knowledge_type_id": types["t"], "department_ids": []},
+        {"knowledge_type_id": a}, {"department_ids": [types["s"]]},
+    ):
+        answer = await world.api("admin", "PATCH", path, json=change)
+        assert answer.status_code == 400, (change, answer.text)
+    assert await type_of(world, "a") == world.id["type"]["s"]
+    for form in ({"department_ids": [a]}, {"knowledge_type_id": types["s"]}):
+        answer = await world.api("admin", "POST", "/skills/upload", data=form, files={"files": package()["file"]})
+        assert answer.status_code == 400, answer.text
+
+    answer = await world.api("admin", "PATCH", path, json={"department_ids": [b], "knowledge_type_id": types["t"]})
+    assert (answer.status_code, answer.json()["knowledge_type_name"]) == (200, marker("type", "t"))
+    assert (await world.api("lead", "GET", path)).status_code == 404
+    answer = await world.api("admin", "PATCH", path, json={"department_ids": [], "knowledge_type_id": None})
+    assert answer.status_code == 200 and (await world.api("nobody", "GET", path)).status_code == 200
+
+
+async def test_nobody_gives_a_skill_a_type_outside_the_own_rights(world):
+    path, types = f"/skills/{marker('skill', 'a').lower()}", {k: str(v) for k, v in world.id["type"].items()}
+    assert (await world.api("manager", "PATCH", path, json={"knowledge_type_id": types["t"]})).status_code == 403
+    assert (await world.api("lead", "PATCH", path, json={"knowledge_type_id": types["t"]})).status_code == 200
+    assert (await world.api("manager", "GET", path)).status_code == 404
+
+
+async def test_a_proposal_without_a_type_gets_one_when_it_is_approved(world):
+    path = f"/skill-contributions/{world.id['contribution']['newnotype']}/approve"
+    assert (await world.api("admin", "POST", path)).status_code == 400
+    answer = await world.api("admin", "POST", path, json={"final_knowledge_type_id": str(world.id["type"]["t"])})
+    assert answer.status_code == 200, answer.text
+    async with async_session_factory() as db:
+        assert (await db.get(Skill, answer.json()["skill_id"])).knowledge_type_id == world.id["type"]["t"]
+
+
+async def test_a_type_of_a_skill_stays(world):
+    made = (await world.api("admin", "POST", "/knowledge-types", json={"name": "Spare"})).json()["id"]
+    path = f"/skills/{marker('skill', 'a').lower()}"
+    assert (await world.api("admin", "PATCH", path, json={"knowledge_type_id": made})).status_code == 200
+    assert (await world.api("admin", "DELETE", f"/knowledge-types/{made}")).status_code == 409

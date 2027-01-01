@@ -24,6 +24,7 @@ from sqlalchemy.orm import selectinload
 from app.config import settings
 from app.database import get_db
 from app.database.models import Employee, EmployeeDepartment
+from app.services.access import ADMIN, CONTRIBUTOR, MANAGER
 
 # JWT config
 JWT_ALGORITHM = "HS256"
@@ -172,11 +173,28 @@ async def require_admin(
     return current_user
 
 
+async def require_submitter(
+    current_user: Employee = Depends(get_current_user),
+) -> Employee:
+    """Requires a role that may bring in documents. The place and the document are checked separately."""
+    if current_user.role not in (CONTRIBUTOR, MANAGER, ADMIN):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your role can only view",
+        )
+    return current_user
+
+
 async def require_manager(
     current_user: Employee = Depends(get_current_user),
 ) -> Employee:
     """Requires a role that may change something. The object is checked separately."""
-    if current_user.role not in ("knowledge_manager", "admin"):
+    if current_user.role == CONTRIBUTOR:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your role can only view and submit documents",
+        )
+    if current_user.role not in (MANAGER, ADMIN):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Your role can only view",

@@ -324,7 +324,7 @@ async def test_target_is_checked_before_any_lookup(env, role, can_upload, grante
         department_id=DEPARTMENT_ID, knowledge_type_id=granted_type, can_upload=can_upload,
         knowledge_type=SimpleNamespace(slug="sop"),
     )
-    user = SimpleNamespace(id=uuid.uuid4(), role=role, grants=[grant])
+    user = SimpleNamespace(id=uuid.uuid4(), role=role, grants=[grant], skill_blocks=[])
     if status is None:
         assert (await env.upload(user)).can_edit
         return

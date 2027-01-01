@@ -29,16 +29,30 @@ from app.database.models import (
     WikiPage,
 )
 from app.database.repository import Repository
+from app.services import notification_service
 from app.services.access import (
+    AWAITING_REVIEW,
+    REFUSED,
+    UNAPPROVED,
     Access,
     access_of,
-    document_clause,
     document_departments,
+    document_reviewers_of,
+    listed_document_clause,
+    may_edit,
+    may_resubmit,
+    may_review,
     page_clause,
     require_document,
+    require_listed_document,
 )
 from app.services.audit_service import log_audit
-from app.services.auth_service import get_current_user, require_manager
+from app.services.auth_service import (
+    get_current_user,
+    require_manager,
+    require_submitter,
+)
+from app.services.notification_service import NotificationType
 from app.utils.job_priority import queue_time
 
 router = APIRouter()
@@ -87,6 +101,9 @@ class SourceResponse(BaseModel):
     scope_id: Optional[uuid.UUID] = None
     preserve_verbatim: bool = False
     can_edit: bool = False
+    # Approve or refuse a document that waits; send a refused one again
+    can_review: bool = False
+    can_resubmit: bool = False
     created_at: str
     updated_at: str
 
@@ -139,6 +156,7 @@ def _to_response(
         if access.is_admin or sd.department_id in access.departments("view")
     ]
 
+    departments = [sd.department_id for sd in source.departments]
     return SourceResponse(
         id=source.id,
         title=source.title,
@@ -166,9 +184,9 @@ def _to_response(
         scope_type=source.scope_type or "global",
         scope_id=source.scope_id,
         preserve_verbatim=bool(source.preserve_verbatim),
-        can_edit=access.covers_document(
-            "upload", [sd.department_id for sd in source.departments], source.knowledge_type_id,
-        ),
+        can_edit=may_edit(access, source, departments),
+        can_review=may_review(access, source, departments),
+        can_resubmit=may_resubmit(access, source, departments),
         created_at=source.created_at.isoformat(),
         updated_at=source.updated_at.isoformat(),
     )
@@ -215,6 +233,31 @@ async def _require_target(
     await _require_references(db, knowledge_type_id, department_ids)
 
 
+async def _notify_reviewers(db: AsyncSession, actor: Employee, source: Source, department_ids) -> None:
+    await notification_service.notify_many(
+        db,
+        recipient_ids=await document_reviewers_of(db, source, department_ids),
+        type=NotificationType.DOCUMENT_SUBMITTED,
+        subject=f"Document waits for approval: {source.title or source.file_name}",
+        body=f"Submitted by {actor.name or actor.email}",
+        target_type="source",
+        target_id=str(source.id),
+        actor_id=actor.id,
+    )
+
+
+async def _notify_sender(db: AsyncSession, actor: Employee, source: Source, type: str, subject: str, body: str) -> None:
+    sender = await db.get(Employee, source.contributed_by_employee_id) if source.contributed_by_employee_id else None
+    # The title goes to mail as well, so it must not reach somebody who lost the right meanwhile
+    if sender and sender.is_active and access_of(sender).covers_document(
+        "view", [d.department_id for d in source.departments], source.knowledge_type_id,
+    ):
+        await notification_service.notify_many(
+            db, recipient_ids=[sender.id], type=type, subject=subject, body=body,
+            target_type="source", target_id=str(source.id), actor_id=actor.id,
+        )
+
+
 @router.get("/sources")
 async def list_sources(
     knowledge_type_id: Optional[uuid.UUID] = Query(None),
@@ -226,9 +269,9 @@ async def list_sources(
     db: AsyncSession = Depends(get_db),
     user: Employee = Depends(get_current_user),
 ):
-    """List the documents that the user may see."""
+    """List the documents that the user may see, with those that wait for an approval by or for the user."""
     access = access_of(user)
-    visible = document_clause(access, "view")
+    visible = listed_document_clause(access)
     base = select(Source).options(*_source_load_options()).where(visible)
     count_base = select(func.count(Source.id)).where(visible)
 
@@ -282,7 +325,7 @@ async def get_source(
     db: AsyncSession = Depends(get_db),
     user: Employee = Depends(get_current_user),
 ):
-    source = await require_document(db, user, source_id, "view", *_source_load_options())
+    source = await require_listed_document(db, user, source_id, *_source_load_options())
     access = access_of(user)
     wiki_count = await _wiki_page_count(db, access, source_id)
     img_count = await _image_count(db, source_id)
@@ -309,7 +352,7 @@ async def get_source_progress(
     db: AsyncSession = Depends(get_db),
     user: Employee = Depends(get_current_user),
 ):
-    source = await require_document(db, user, source_id)
+    source = await require_listed_document(db, user, source_id)
     wiki_count = await _wiki_page_count(db, access_of(user), source_id)
     return {
         "id": str(source.id),
@@ -330,8 +373,9 @@ async def upload_source(
     preserve_verbatim: bool = Form(False),
     upload_id: Optional[uuid.UUID] = Form(None),
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(require_manager),
+    user: Employee = Depends(require_submitter),
 ):
+    """Store a file and queue it. The file of a contributor waits for an approval instead."""
     # Parse department_ids
     dept_uuids: list[uuid.UUID] = []
     if department_ids:
@@ -350,6 +394,7 @@ async def upload_source(
 
     # Before anything is stored, and also when a stored upload is repeated
     await _require_target(db, user, dept_uuids, type_id)
+    approved = access_of(user).covers_document("upload", dept_uuids, type_id)
 
     from app.services.kb_service import _guess_content_type
     from app.services.storage_service import storage_service
@@ -381,21 +426,24 @@ async def upload_source(
         )
         try:
             async with db.begin_nested():
-                db.add(Source(
+                new = Source(
                     id=source_id,
                     title=title or file.filename,
                     source_type="file",
-                    status="pending",
+                    status="pending" if approved else AWAITING_REVIEW,
                     progress=0,
-                    progress_message="Queued for ingestion...",
+                    progress_message="Queued for ingestion..." if approved else None,
                     minio_key=minio_key,
-                    job_id=job_id,
+                    job_id=job_id if approved else None,
                     **details,
-                ))
+                )
+                db.add(new)
                 await db.flush()
                 for did in set(dept_uuids):
                     db.add(SourceDepartment(source_id=source_id, department_id=did))
                 await log_audit(db, user, "create", "source", str(source_id), reason=title or file.filename)
+                if not approved:
+                    await _notify_reviewers(db, user, new, dept_uuids)
                 await db.flush()
             await db.commit()
         except IntegrityError:
@@ -408,6 +456,10 @@ async def upload_source(
     same = all(getattr(source, name) == value for name, value in details.items())
     if not same or {d.department_id for d in source.departments} != set(dept_uuids):
         raise HTTPException(409, "This file was already uploaded with different settings. Check the document list.")
+
+    if not approved:
+        # The approval queues the document, also when a contributor repeats the upload after it
+        return _to_response(source, access_of(user))
 
     # A retry from the document list replaces job_id; then there is nothing left to do here.
     if repeated and (source.job_id or "").startswith(job_prefix):
@@ -442,18 +494,20 @@ async def upload_source(
 async def add_url_source(
     req: SourceCreateURL,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(require_manager),
+    user: Employee = Depends(require_submitter),
 ):
+    """Store an address and queue it. That of a contributor is opened only after an approval."""
     await _require_target(db, user, req.department_ids, req.knowledge_type_id)
+    approved = access_of(user).covers_document("upload", req.department_ids, req.knowledge_type_id)
 
     repo = Repository(db)
     source = Source(
         title=req.title or req.url,
         source_type="url",
         url=req.url,
-        status="pending",
+        status="pending" if approved else AWAITING_REVIEW,
         progress=0,
-        progress_message="Queued for ingestion...",
+        progress_message="Queued for ingestion..." if approved else None,
         knowledge_type_id=req.knowledge_type_id,
         contributed_by_employee_id=user.id,
         scope_type=ScopeType.GLOBAL.value,
@@ -468,14 +522,18 @@ async def add_url_source(
     await db.flush()
 
     await log_audit(db, user, "create", "source", str(source.id), reason=source.title)
+    if not approved:
+        await _notify_reviewers(db, user, source, req.department_ids)
     await db.commit()
     await db.refresh(source)
 
-    pool = await get_arq_pool()
-    job = await pool.enqueue_job("ingest_url_task", str(source.id))
-    if job:
-        source.job_id = job.job_id
-    await db.commit()
+    if approved:
+        pool = await get_arq_pool()
+        job = await pool.enqueue_job("ingest_url_task", str(source.id))
+        if job:
+            source.job_id = job.job_id
+        await db.commit()
+        logger.info(f"Enqueued URL ingestion job {job.job_id if job else 'N/A'} for source {source.id}")
 
     source = (await db.execute(
         select(Source)
@@ -483,7 +541,6 @@ async def add_url_source(
         .where(Source.id == source.id)
     )).scalar_one()
 
-    logger.info(f"Enqueued URL ingestion job {job.job_id if job else 'N/A'} for source {source.id}")
     return _to_response(source, access_of(user))
 
 
@@ -492,18 +549,147 @@ async def _lock_document(db: AsyncSession, source_id: uuid.UUID) -> None:
     await db.execute(select(Source.id).where(Source.id == source_id).with_for_update())
 
 
+# ---------------------------------------------------------------------------
+# Approval of documents that contributors sent
+# ---------------------------------------------------------------------------
+
+class UploadRejectRequest(BaseModel):
+    reason: str
+
+
+async def _require_review(db: AsyncSession, user: Employee, source_id: uuid.UUID) -> Source:
+    """A locked document that the user may approve or refuse now."""
+    await _lock_document(db, source_id)
+    source = await require_listed_document(db, user, source_id, *_source_load_options(), change=True)
+    if source.status != AWAITING_REVIEW:
+        raise HTTPException(409, "This document does not wait for an approval any more. Reload the list.")
+    if not may_review(access_of(user), source, [d.department_id for d in source.departments]):
+        raise HTTPException(403, "You cannot approve your own document. Ask another person to review it.")
+    return source
+
+
+@router.post("/sources/{source_id}/approve-upload", response_model=SourceResponse)
+async def approve_upload(
+    source_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user: Employee = Depends(require_manager),
+):
+    """Accept the document of a contributor and queue it like an own upload."""
+    source = await _require_review(db, user, source_id)
+    # The job id is stored before the job exists: if queueing fails, the sweep
+    # finds the document in "pending" and offers a retry
+    source.status = "pending"
+    source.progress_message = "Queued for ingestion..."
+    source.error_message = None
+    source.job_id = f"ingest-{source_id}-{uuid.uuid4().hex[:8]}"
+    await log_audit(db, user, "approve", "source_upload", str(source.id), reason=source.title)
+    await _notify_sender(
+        db, user, source, NotificationType.DOCUMENT_APPROVED,
+        subject=f"Your document was approved: {source.title or source.file_name}",
+        body=f"Approved by {user.name or user.email}",
+    )
+    await db.commit()
+
+    pool = await get_arq_pool()
+    task_name = "ingest_url_task" if source.source_type == "url" else "ingest_file_task"
+    await pool.enqueue_job(
+        task_name, str(source_id), _job_id=source.job_id, _defer_until=queue_time(task_name),
+    )
+    logger.info(f"Upload {source_id} approved by user {user.id}, queued as {source.job_id}")
+    return await _reload_response(db, user, source_id)
+
+
+@router.post("/sources/{source_id}/reject-upload", response_model=SourceResponse)
+async def reject_upload(
+    source_id: uuid.UUID,
+    body: UploadRejectRequest,
+    db: AsyncSession = Depends(get_db),
+    user: Employee = Depends(require_manager),
+):
+    """Refuse the document of a contributor. The sender reads the reason and may send it again."""
+    reason = body.reason.strip()[:2000]
+    if not reason:
+        raise HTTPException(400, "Give a reason, so that the sender knows what to change")
+    source = await _require_review(db, user, source_id)
+    source.status = REFUSED
+    source.error_message = reason
+    await log_audit(db, user, "reject", "source_upload", str(source.id), reason=f"{source.title} — {reason}")
+    await _notify_sender(
+        db, user, source, NotificationType.DOCUMENT_REJECTED,
+        subject=f"Your document was refused: {source.title or source.file_name}", body=reason,
+    )
+    await db.commit()
+    return await _reload_response(db, user, source_id)
+
+
+@router.post("/sources/{source_id}/resubmit", response_model=SourceResponse)
+async def resubmit_upload(
+    source_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user: Employee = Depends(require_submitter),
+):
+    """Send a refused document again. Only its sender may do that."""
+    await _lock_document(db, source_id)
+    source = await require_listed_document(db, user, source_id, *_source_load_options())
+    departments = [d.department_id for d in source.departments]
+    if source.contributed_by_employee_id != user.id:
+        raise HTTPException(403, "Only the sender can send this document again")
+    if source.status != REFUSED:
+        raise HTTPException(409, "Only a refused document can be sent again")
+    await _require_target(db, user, departments, source.knowledge_type_id)
+    source.status = AWAITING_REVIEW
+    source.error_message = None
+    await log_audit(db, user, "resubmit", "source_upload", str(source.id), reason=source.title)
+    await _notify_reviewers(db, user, source, departments)
+    await db.commit()
+    return await _reload_response(db, user, source_id)
+
+
+async def _reload_response(db: AsyncSession, user: Employee, source_id: uuid.UUID) -> SourceResponse:
+    source = (await db.execute(
+        select(Source)
+        .options(*_source_load_options())
+        .where(Source.id == source_id)
+        .execution_options(populate_existing=True)
+    )).scalar_one()
+    access = access_of(user)
+    return _to_response(source, access, await _wiki_page_count(db, access, source_id))
+
+
+async def _update_unapproved(db: AsyncSession, user: Employee, source: Source, body: SourceUpdate) -> None:
+    """Nothing was read from the document yet, so only its own row and departments change."""
+    old_departments = await document_departments(db, source.id)
+    departments = old_departments if body.department_ids is None else set(body.department_ids)
+    type_id = body.knowledge_type_id or source.knowledge_type_id
+    moved = departments != old_departments or type_id != source.knowledge_type_id
+    if moved:
+        await _require_target(db, user, list(departments), type_id)
+        source.knowledge_type_id = type_id
+        await db.execute(sql_delete(SourceDepartment).where(SourceDepartment.source_id == source.id))
+        db.add_all(SourceDepartment(source_id=source.id, department_id=d) for d in departments)
+    if body.title is not None:
+        source.title = body.title
+    await log_audit(db, user, "update", "source", str(source.id), reason=source.title)
+    if moved and source.status == AWAITING_REVIEW:
+        await _notify_reviewers(db, user, source, departments)
+    await db.commit()
+
+
 @router.patch("/sources/{source_id}", response_model=SourceResponse)
 async def update_source(
     source_id: uuid.UUID,
     body: SourceUpdate,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(require_manager),
+    user: Employee = Depends(require_submitter),
 ):
     from app.ai.mrp.pipeline import _resolve_wiki_scopes
     from app.services import wiki_service
 
     await _lock_document(db, source_id)
-    source = await require_document(db, user, source_id, "upload")
+    source = await require_listed_document(db, user, source_id, change=True)
+    if source.status in UNAPPROVED:
+        await _update_unapproved(db, user, source, body)
+        return await _reload_response(db, user, source_id)
     access = access_of(user)
     old_departments = await document_departments(db, source_id)
     new_departments = old_departments if body.department_ids is None else set(body.department_ids)
@@ -588,14 +774,7 @@ async def update_source(
             source.job_id = job.job_id
 
     await db.commit()
-
-    source = (await db.execute(
-        select(Source)
-        .options(*_source_load_options())
-        .where(Source.id == source_id)
-        .execution_options(populate_existing=True)
-    )).scalar_one()
-    return _to_response(source, access, await _wiki_page_count(db, access, source_id))
+    return await _reload_response(db, user, source_id)
 
 
 @router.post("/sources/{source_id}/retry", response_model=SourceResponse)
@@ -921,9 +1100,11 @@ async def reject_compilation_plan(
 async def delete_source(
     source_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    user: Employee = Depends(require_manager),
+    user: Employee = Depends(require_submitter),
 ):
-    source = await require_document(db, user, source_id, "upload")
+    # An approval at the same moment must not find the document half deleted
+    await _lock_document(db, source_id)
+    source = await require_listed_document(db, user, source_id, change=True)
     repo = Repository(db)
 
     try:

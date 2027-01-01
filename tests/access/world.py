@@ -25,6 +25,7 @@ from app.database.models import (
     KnowledgeType,
     Notification,
     Skill,
+    SkillBlock,
     SkillContribution,
     SkillDepartment,
     SkillVersion,
@@ -59,6 +60,14 @@ DOCUMENTS = {
     "as": ("A", "s"), "at": ("A", "t"), "bs": ("B", "s"), "bt": ("B", "t"),
     "abs": ("AB", "s"), "nodept": ("", "s"), "notype": ("A", None),
 }
+# Documents that nobody approved yet. key: (sender, departments, type, status)
+SUBMISSIONS = {
+    "as": ("contributor", "A", "s", "awaiting_review"),
+    "at": ("contributor", "A", "t", "awaiting_review"),  # the sender lost the right for this type
+    "abs": ("contributor", "AB", "s", "awaiting_review"),
+    "bs": ("contributor", "B", "s", "rejected"),  # may only be viewed now
+    "other": ("viewer", "A", "s", "rejected"),
+}
 # key: (department, types)
 PAGES = {
     "as": ("A", ["s"]), "at": ("A", ["t"]), "bs": ("B", ["s"]), "bt": ("B", ["t"]),
@@ -75,11 +84,18 @@ DRAFTS = {
 }
 # key: (author, department)
 BRANCHES = {"one": ("admin", "A"), "mixed": ("admin", "A"), "empty": ("manager", "A"), "b": ("admin", "B")}
-SKILLS = {"a": "A", "b": "B", "ab": "AB", "global": ""}
-# key: (author, skill, proposed departments)
+# key: (departments, type)
+SKILLS = {
+    "a": ("A", "s"), "at": ("A", "t"), "b": ("B", "s"), "ab": ("AB", "s"), "notype": ("A", None),
+    "off": ("A", "t"), "global": ("", None),
+}
+# Switched off by an admin. person: skills
+BLOCKS = {"lead": ["off"], "viewer": ["a", "global"]}
+# key: (author, skill, proposed departments, proposed type)
 CONTRIBUTIONS = {
-    "a": ("admin", "a", ""), "b": ("admin", "b", ""), "bown": ("manager", "b", ""), "newa": ("admin", None, "A"),
-    "newglobal": ("admin", None, ""),
+    "a": ("admin", "a", "", None), "b": ("admin", "b", "", None), "bown": ("manager", "b", "", None),
+    "off": ("admin", "off", "", None), "newa": ("admin", None, "A", "s"), "newat": ("admin", None, "A", "t"),
+    "newnotype": ("admin", None, "A", None), "newglobal": ("admin", None, "", None),
 }
 
 # role, and grants as {department + type: may upload}
@@ -88,11 +104,13 @@ PEOPLE = {
     "manager": ("knowledge_manager", {"As": True, "Bs": False}),
     "lead": ("knowledge_manager", {"As": True, "At": True}),
     "viewer": ("viewer", {"As": True}),  # an upload grant of a viewer counts as view
+    "contributor": ("contributor", {"As": True, "Bs": False}),
     "nobody": ("knowledge_manager", {}),
 }
 
 EVERYTHING = {
-    "department": {"A", "B"}, "type": {"s", "t"}, "document": set(DOCUMENTS), "page": set(PAGES),
+    "department": {"A", "B"}, "type": {"s", "t"}, "document": set(DOCUMENTS),
+    "submission": set(SUBMISSIONS), "page": set(PAGES),
     "draft": set(DRAFTS), "branch": set(BRANCHES), "skill": set(SKILLS), "contribution": set(CONTRIBUTIONS),
 }
 NOTHING = {kind: set() for kind in EVERYTHING}
@@ -102,34 +120,42 @@ SEES = {
         "department": {"A", "B"}, "type": {"s"},
         "document": {"as", "bs", "abs"}, "page": {"as", "bs"},
         "draft": {"as", "bsown", "newas", "branchas", "branchmix1", "branchb"},
-        "branch": {"one", "empty", "b"},
+        "branch": {"one", "empty", "b"}, "submission": {"as", "other"},
         "skill": {"a", "b", "ab", "global"}, "contribution": {"a", "bown", "newa"},
     },
     "lead": {
         "department": {"A"}, "type": {"s", "t"},
         "document": {"as", "at", "abs"}, "page": {"as", "at", "mix"},
         "draft": {"as", "at", "mix", "newas", "newat", "newmix", "branchas", "branchmix1", "branchmix2"},
-        "branch": {"one", "mixed"},
-        "skill": {"a", "ab", "global"}, "contribution": {"a", "newa"},
+        "branch": {"one", "mixed"}, "submission": {"as", "at", "other"},
+        "skill": {"a", "at", "ab", "global"}, "contribution": {"a", "newa", "newat"},
     },
     "viewer": {
         **NOTHING, "department": {"A"}, "type": {"s"}, "document": {"as", "abs"}, "page": {"as"},
-        "skill": {"a", "ab", "global"},
+        "submission": {"other"}, "skill": {"ab"},
+    },
+    "contributor": {
+        **NOTHING, "department": {"A", "B"}, "type": {"s"}, "document": {"as", "bs", "abs"}, "page": {"as", "bs"},
+        "submission": {"as", "abs", "bs"}, "skill": {"a", "b", "ab", "global"},
     },
     "nobody": {**NOTHING, "skill": {"global"}},
 }
 CHANGES = {
     "admin": EVERYTHING,
     "manager": {**NOTHING, "document": {"as"}, "page": {"as"}, "draft": {"as", "newas", "branchas", "branchmix1"},
-                "skill": {"a"}, "contribution": {"a", "newa"}},
-    "lead": {**NOTHING, "document": {"as", "at"}, "page": {"as", "at", "mix"},
+                "submission": {"as", "other"}, "skill": {"a"}, "contribution": {"a", "newa"}},
+    "lead": {**NOTHING, "submission": {"as", "at", "other"}, "document": {"as", "at"}, "page": {"as", "at", "mix"},
              "draft": {"as", "at", "mix", "newas", "newat", "newmix", "branchas", "branchmix1", "branchmix2"},
-             "skill": {"a"}, "contribution": {"a", "newa"}},
+             "skill": {"a", "at"}, "contribution": {"a", "newa", "newat"}},
     "viewer": NOTHING,
+    "contributor": {**NOTHING, "submission": {"as", "abs", "bs"}},
     "nobody": NOTHING,
 }
 # Where somebody may put a new document or page
-TARGETS = {"admin": {"As", "At", "Bs", "Bt"}, "manager": {"As"}, "lead": {"As", "At"}, "viewer": set(), "nobody": set()}
+TARGETS = {"admin": {"As", "At", "Bs", "Bt"}, "manager": {"As"}, "lead": {"As", "At"}, "viewer": set(), "nobody": set(),
+           "contributor": set()}
+# Where somebody may send one that others approve
+SUBMITS = {"contributor": {"As"}}
 OTHERS = [name for name in PEOPLE if name != "admin"]
 
 
@@ -227,6 +253,16 @@ async def build() -> World:
                 source_id=row.id, minio_key=f"images/{word}.png", image_index=0, content_type="image/png", size_bytes=1,
             ))
 
+        for key, (sender, departments, type_, status) in SUBMISSIONS.items():
+            word = marker("submission", key)
+            row = await add("submission", key, Source(
+                title=f"Document {word}", source_type="file", status=status, file_name=f"{word}.pdf",
+                minio_key=f"sources/{word}.pdf", contributed_by_employee_id=w.id["person"][sender],
+                knowledge_type_id=w.id["type"][type_], error_message=f"Not {word}" if status == "rejected" else None,
+            ))
+            for d in departments:
+                db.add(SourceDepartment(source_id=row.id, department_id=w.id["department"][d]))
+
         def types(keys):
             return [k if k.startswith("_") else marker("type", k).lower() for k in keys]
 
@@ -273,23 +309,31 @@ async def build() -> World:
             ))
             db.add(WikiDraftRound(draft_id=row.id, round_no=0, content_md=f"Round {word}. {links}"))
 
-        for key, departments in SKILLS.items():
+        for key, (departments, type_) in SKILLS.items():
             word = marker("skill", key)
-            row = await add("skill", key, Skill(name=f"Skill {word}", slug=word.lower(), storage_path=f"skills/{word}/v1"))
+            row = await add("skill", key, Skill(
+                name=f"Skill {word}", slug=word.lower(), storage_path=f"skills/{word}/v1",
+                knowledge_type_id=w.id["type"].get(type_),
+            ))
             for d in departments:
                 db.add(SkillDepartment(skill_id=row.id, department_id=w.id["department"][d]))
             db.add(SkillVersion(skill_id=row.id, version_number=1, storage_path=f"skills/{word}/v1", changelog=f"Log {word}"))
-        for key, (author, skill, departments) in CONTRIBUTIONS.items():
+        for person, skills in BLOCKS.items():
+            db.add_all(SkillBlock(employee_id=w.id["person"][person], skill_id=w.id["skill"][k]) for k in skills)
+        for key, (author, skill, departments, type_) in CONTRIBUTIONS.items():
             word = marker("contribution", key)
             await add("contribution", key, SkillContribution(
                 title=f"Contribution {word}", contributor_id=w.id["person"][author], status="pending",
                 skill_id=w.id["skill"].get(skill), storage_path=f"contributions/{word}/",
                 scope_type="department" if departments else "global",
                 scope_ids=[str(w.id["department"][d]) for d in departments] or None,
+                proposed_knowledge_type_id=w.id["type"].get(type_),
             ))
 
         for person in PEOPLE:
-            for kind, target in (("draft", "wiki_draft"), ("contribution", "skill_contribution")):
+            for kind, target in (
+                ("draft", "wiki_draft"), ("contribution", "skill_contribution"), ("submission", "source"),
+            ):
                 for key in EVERYTHING[kind]:
                     db.add(Notification(
                         recipient_id=w.id["person"][person], type=f"{target}.submitted",

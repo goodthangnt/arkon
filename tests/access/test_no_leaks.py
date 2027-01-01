@@ -76,6 +76,10 @@ def questions(world, path):
     if parameter != "slug":
         kind = PARAMETERS[parameter]
         objects = urls(kind)
+        if kind == "document":
+            objects = [(name, kind, key) for name, key in objects] + [
+                (name, "submission", key) for name, key in urls("submission")]
+            return [(re.sub(r"\{[^}]+\}", str(name), path), kind, key) for name, kind, key in objects]
     elif path.startswith("/wiki"):
         kind, objects = "page", urls("page", world.slug)
     else:
@@ -110,9 +114,9 @@ async def test_every_get_route(world, person):
             assert answer.status_code < 500, (url, answer.text)
             if kind is None:
                 continue
-            if key in SEES[person][kind]:
+            if key in SEES[person][kind] and not (kind == "submission" and path.endswith("/plan")):
                 needs_change = path.endswith("/plan") and key not in CHANGES[person][kind]
-                assert answer.status_code == (403 if needs_change or role == "manager" and person == "viewer" else 200), (
+                assert answer.status_code == (403 if needs_change or role == "manager" and person in ("viewer", "contributor") else 200), (
                     person, url, answer.text)
                 if answer.status_code == 200 and path not in NO_WORDS and not path.endswith("/drafts"):
                     assert key in found(kind, answer.text), (person, url, answer.text[:1500])
@@ -138,10 +142,12 @@ async def test_lists_and_counts_are_complete(world, person):
 
     documents = await get("/sources", page_size=500)
     assert words("document", documents) == sees["document"]
-    assert documents["total"] == len(documents["items"]) == len(sees["document"])
+    assert words("submission", documents) == sees["submission"]
+    assert documents["total"] == len(documents["items"]) == len(sees["document"]) + len(sees["submission"])
     for item in documents["items"]:
-        key = next(k for k, i in world.id["document"].items() if str(i) == item["id"])
-        assert item["can_edit"] == (key in CHANGES[person]["document"])
+        kind, key = next(
+            (kind, k) for kind in ("document", "submission") for k, i in world.id[kind].items() if str(i) == item["id"])
+        assert item["can_edit"] == (key in CHANGES[person][kind])
 
     pages = await get("/wiki/pages", limit=500)
     assert {key for key in EVERYTHING["page"] if world.slug(key) in {p["slug"] for p in pages}} == sees["page"]
@@ -187,12 +193,14 @@ async def test_lists_and_counts_are_complete(world, person):
     assert words("contribution", await get("/skill-contributions")) == own
 
     notifications = await get("/notifications", limit=200)
-    expected = len(sees["draft"]) + len(sees["contribution"])
+    expected = len(sees["draft"]) + len(sees["contribution"]) + len(sees["submission"])
     assert len(notifications) == (await get("/notifications/unread-count"))["count"] == expected
 
     assert words("department", await get("/departments")) == sees["department"]
     types = await get("/knowledge-types")
     assert words("type", types) == sees["type"]
+    # Documents that nobody approved are not counted
+    assert sum(t["source_count"] for t in types) == len(sees["document"] - {"notype"})
 
 
 @pytest.mark.parametrize("person", OTHERS)
@@ -257,6 +265,7 @@ async def test_every_read_tool(world, person):
 
     async def ask(name, asked="", **arguments):
         text = await world.tool(person, name, **arguments)
+        assert not found("submission", text), "AI never reads a document that nobody approved"
         if person != "admin":
             assert_clean(world, person, (name, arguments), text, asked)
         return text
@@ -288,6 +297,11 @@ async def test_every_read_tool(world, person):
         for tool, more in (("get_source", {}), ("get_source_outline", {}), ("get_source_pages", {"pages": "1"})):
             text = await ask(tool, asked=str(id_), source_id=str(id_), **more)
             assert (key in found("document", text)) if key in sees["document"] else text == f"Source not found: {id_}"
+    for id_ in world.id["submission"].values():
+        for tool, more in (("get_source", {}), ("get_source_outline", {}), ("get_source_pages", {"pages": "1"})):
+            assert await ask(tool, asked=str(id_), source_id=str(id_), **more) == f"Source not found: {id_}"
+    for status in ("awaiting_review", "rejected"):
+        await ask("list_sources", asked=status, status=status, limit=50)
     assert found("document", await ask("search_source_content", query="Common words", limit=50)) == sees["document"]
     assert found("document", await ask("list_sources", status="all", limit=50)) == sees["document"]
 

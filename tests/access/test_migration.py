@@ -191,3 +191,47 @@ async def _scenario(db):
     assert after["newcomer"] == ("knowledge_manager", {("Legal", "law"): True}, {"Legal"})
     assert await stored_fingerprint(db) == approved
     assert await db.fetchval("SELECT to_regclass('employee_access_retained')::text") is None
+
+
+async def test_contributors_and_skills_by_type():
+    old, new = "037_access_grants", "038_contributor_skill_rights"
+    await alembic("upgrade", old)
+    db = await asyncpg.connect(URL.replace("+asyncpg", ""))
+    try:
+        person, department, kind, skill = (uuid.uuid4() for _ in range(4))
+        await db.execute(
+            "INSERT INTO employees (id, name, email, role, is_active) VALUES ($1, 'sender', 's@example.org', 'viewer', true)",
+            person)
+        await db.execute("INSERT INTO departments (id, name) VALUES ($1, 'Skills')", department)
+        await db.execute("INSERT INTO knowledge_types (id, slug, name, sort_order) VALUES ($1, 'guide', 'guide', 0)", kind)
+        await db.execute("INSERT INTO access_grants VALUES ($1, $2, $3, true)", person, department, kind)
+        await db.execute(
+            "INSERT INTO skills (id, name, slug, scope_type, current_version) VALUES ($1, 'x', 'x', 'department', 1)", skill)
+        await db.execute("INSERT INTO skill_departments VALUES ($1, $2)", skill, department)
+        before = await access(db)
+
+        await alembic("upgrade", new)
+        assert await access(db) == before
+        assert await db.fetchval("SELECT knowledge_type_id FROM skills WHERE id = $1", skill) is None
+        await db.execute("UPDATE employees SET role = 'contributor' WHERE id = $1", person)
+        await db.execute("UPDATE skills SET knowledge_type_id = $2 WHERE id = $1", skill, kind)
+        await db.execute("INSERT INTO skill_blocks VALUES ($1, $2)", person, skill)
+        with pytest.raises(asyncpg.ForeignKeyViolationError):
+            await db.execute("DELETE FROM knowledge_types WHERE id = $1", kind)
+        for status, note in (("awaiting_review", None), ("rejected", "Old version"), ("ready", None)):
+            await db.execute(
+                "INSERT INTO sources (id, title, scope_type, status, progress, error_message)"
+                " VALUES ($1, $2, 'global', $2, 0, $3)", uuid.uuid4(), status, note)
+
+        await alembic("downgrade", old)
+        assert (await access(db))["sender"] == before["sender"]
+        found = {r["title"]: (r["status"], r["error_message"]) for r in await db.fetch(
+            "SELECT title, status, error_message FROM sources WHERE title IN ('awaiting_review', 'rejected', 'ready')")}
+        assert found == {
+            "awaiting_review": ("error", "Nobody approved this document: it was waiting for approval"),
+            "rejected": ("error", "Nobody approved this document: Old version"), "ready": ("ready", None),
+        }
+        await alembic("upgrade", new)
+        assert await db.fetchval("SELECT count(*) FROM skill_blocks") == 0
+    finally:
+        await db.close()

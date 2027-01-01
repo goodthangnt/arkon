@@ -35,6 +35,10 @@ class NotificationType:
     SKILL_CONTRIBUTION_CHANGES_REQUESTED = "skill_contribution.changes_requested"
     SKILL_CONTRIBUTION_WITHDRAWN = "skill_contribution.withdrawn"
 
+    DOCUMENT_SUBMITTED = "document.submitted"
+    DOCUMENT_APPROVED = "document.approved"
+    DOCUMENT_REJECTED = "document.rejected"
+
 
 # ---------------------------------------------------------------------------
 # Write helpers

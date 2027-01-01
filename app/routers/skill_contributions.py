@@ -23,9 +23,9 @@ from app.database.models import (
     SkillContributionStatus,
     SkillVersion,
 )
-from app.routers.skills import _find_skill, _require_departments, is_text_file
+from app.routers.skills import _find_skill, is_text_file, require_skill_place
 from app.services import contribution_service
-from app.services.access import access_of, contribution_departments, covers_contribution
+from app.services.access import access_of, contribution_place, covers_contribution
 from app.services.auth_service import get_current_user, require_manager
 from app.services.contribution_service import (
     InvalidTransition,
@@ -52,7 +52,7 @@ async def _load(
     """404 when the contribution is not visible, 403 when it may not be edited or reviewed.
 
     Editing is for the author and admins. Both editing and reviewing need the
-    right to upload in every department of the skill.
+    right to upload in every department of the skill, for its knowledge type.
     """
     access = access_of(user)
     contribution = (await db.execute(
@@ -65,7 +65,7 @@ async def _load(
     if edit and not access.is_admin and contribution.contributor_id != user.id:
         raise HTTPException(403, "Only the author can change this contribution")
     if (edit or review) and not access.covers_skill(
-        "upload", contribution_departments(contribution, contribution.skill),
+        "upload", *contribution_place(contribution, contribution.skill),
     ):
         raise HTTPException(403, "You do not have the right to change this skill")
     return contribution
@@ -94,6 +94,7 @@ class SkillContributionCreate(BaseModel):
     title: str
     scope_type: str = "global"
     scope_ids: Optional[List[uuid.UUID]] = None
+    knowledge_type_id: Optional[uuid.UUID] = None
 
 class SkillContributionResponse(BaseModel):
     id: uuid.UUID
@@ -105,6 +106,7 @@ class SkillContributionResponse(BaseModel):
     storage_path: Optional[str]
     scope_type: str
     scope_ids: Optional[List[uuid.UUID]]
+    proposed_knowledge_type_id: Optional[uuid.UUID] = None
     contributor_name: Optional[str] = None
     created_at: datetime
     updated_at: datetime
@@ -118,6 +120,7 @@ class PutFileRequest(BaseModel):
 class SkillContributionApprove(BaseModel):
     final_scope_type: Optional[str] = None
     final_scope_ids: Optional[List[uuid.UUID]] = None
+    final_knowledge_type_id: Optional[uuid.UUID] = None
 
 # --- Routes ---
 
@@ -152,15 +155,14 @@ async def create_skill_contribution(
 ):
     """Start a new skill contribution (fork from a version or create new)."""
     if req.skill_id:
-        # The contribution belongs to the departments of the skill
+        # The contribution belongs to the place of the skill
         await _find_skill(db, user, str(req.skill_id), change=True)
-        req.scope_type, req.scope_ids = "global", None
+        place = set(), None
     else:
-        _require_departments(user, req.scope_ids or [])
-        req.scope_type = "department" if req.scope_ids else "global"
+        place = await require_skill_place(db, user, req.scope_ids or [], req.knowledge_type_id)
 
     contribution = await SkillService.create_contribution(
-        db, req.skill_id, req.base_version, user.id, req.title, req.scope_type, req.scope_ids
+        db, req.skill_id, req.base_version, user.id, req.title, place,
     )
     return _to_response(await _load(db, user, contribution.id), user)
 
@@ -184,7 +186,7 @@ async def list_pending_skill_contributions(
     access = access_of(admin)
     return [
         _to_response(c, admin) for c in contributions
-        if access.covers_skill("upload", contribution_departments(c, c.skill))
+        if access.covers_skill("upload", *contribution_place(c, c.skill))
     ]
 
 @router.get("/skill-contributions", response_model=List[SkillContributionResponse])
@@ -477,7 +479,7 @@ async def approve_skill_contribution(
 ):
     """
     Approve and merge skill contribution into the main skill.
-    An existing skill keeps its departments unless the reviewer sets others.
+    An existing skill keeps its departments and type unless the reviewer sets others.
     """
     contribution = await _load(db, admin, contribution_id, review=True)
     if contribution.status != SkillContributionStatus.PENDING.value:
@@ -485,21 +487,22 @@ async def approve_skill_contribution(
     if admin.role != "admin" and contribution.contributor_id == admin.id:
         raise HTTPException(403, "You cannot approve your own contribution. Ask another person to review it.")
 
-    final_departments = None
-    if req and (req.final_scope_type or req.final_scope_ids is not None):
-        if req.final_scope_type == "global":
-            final_departments = set()
-        elif req.final_scope_ids is not None:
-            final_departments = set(req.final_scope_ids)
-        else:
-            final_departments = contribution_departments(contribution, contribution.skill)
-        _require_departments(admin, final_departments)
+    final_place = None
+    chosen = req and (req.final_scope_type or req.final_scope_ids is not None or req.final_knowledge_type_id)
+    if chosen or contribution.skill is None:
+        departments, type_id, _ = contribution_place(contribution, contribution.skill)
+        if chosen and req.final_scope_type == "global":
+            departments, type_id = set(), None
+        elif chosen:
+            departments = departments if req.final_scope_ids is None else set(req.final_scope_ids)
+            type_id = req.final_knowledge_type_id or type_id
+        final_place = await require_skill_place(db, admin, departments, type_id)
 
     skill = await SkillService.approve_contribution(
         db,
         contribution_id,
         admin.id,
-        final_department_ids=final_departments,
+        final_place=final_place,
     )
     # Refresh and notify the contributor of the good news.
     contribution = await db.get(SkillContribution, contribution_id)

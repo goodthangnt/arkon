@@ -63,7 +63,7 @@ async def test_wrong_input_changes_nothing(world):
     unknown = {**good["grants"][0], "department_id": str(world.id["type"]["s"])}
     path = f"/employees/{world.id['person']['manager']}"
     for data in (
-        {**good, "role": "contributor"}, {**good, "grants": good["grants"] * 2}, {**good, "grants": [unknown]},
+        {**good, "role": "owner"}, {**good, "grants": good["grants"] * 2}, {**good, "grants": [unknown]},
         {**good, "department_ids": [str(world.id["type"]["s"])]},
     ):
         assert (await world.api("admin", "PUT", path, json=data)).status_code == 400
@@ -78,12 +78,45 @@ async def test_only_admins_give_rights(world):
 
 async def test_the_role_decides_whether_an_upload_right_counts(world):
     slug = world.slug("as")
-    for role, status in (("viewer", 403), ("knowledge_manager", 200)):
+    for role, status in (("viewer", 403), ("contributor", 403), ("knowledge_manager", 200)):
         assert (await save(world, "viewer", role, As=True)).status_code == 200
         answer = await world.api("viewer", "PUT", f"/wiki/pages/{slug}", json={"content_md": "x"})
         assert answer.status_code == status
         profile = (await world.api("viewer", "GET", "/auth/me")).json()
         assert profile["role"] == role
+        assert [(g["can_upload"], g["can_submit"]) for g in profile["grants"]] == [
+            (role == "knowledge_manager", role == "contributor")]
+
+
+async def test_skills_are_switched_off_and_on_for_one_account(world):
+    path, slug = f"/employees/{world.id['person']['manager']}", marker("skill", "a").lower()
+    off = str(world.id["skill"]["a"])
+    data = {k: v for k, v in body(world, "manager", "knowledge_manager").items() if k != "grants"}
+
+    async def saved(blocked):
+        answer = await world.api("admin", "PUT", path, json={**data, **blocked})
+        people = (await world.api("admin", "GET", "/employees")).json()["items"]
+        return answer.status_code, next(p for p in people if p["email"] == "manager@example.org")["blocked_skill_ids"]
+
+    assert await saved({"blocked_skill_ids": [off]}) == (200, [off])
+    assert (await world.api("manager", "GET", f"/skills/{slug}")).status_code == 404
+    assert (await world.api("lead", "GET", f"/skills/{slug}")).status_code == 200
+    assert await saved({}) == (200, [off])
+    unknown = str(world.id["type"]["s"])
+    assert await saved({"blocked_skill_ids": [off, unknown]}) == (400, [off])
+    assert await saved({"blocked_skill_ids": []}) == (200, [])
+    assert (await world.api("manager", "GET", f"/skills/{slug}")).status_code == 200
+    name = f"Skill {marker('skill', 'a')}"
+    assert await audit() == [f"Skill switched off: {name}", f"Skill switched on: {name}"]
+
+
+async def test_an_admin_has_every_skill(world):
+    data = {**body(world, "lead", "admin"), "blocked_skill_ids": [str(world.id["skill"]["a"])]}
+    path = f"/employees/{world.id['person']['lead']}"
+    assert (await world.api("admin", "PUT", path, json=data)).status_code == 400
+    del data["blocked_skill_ids"]
+    assert (await world.api("admin", "PUT", path, json=data)).status_code == 200
+    assert not (await world.employee("lead")).skill_blocks
 
 
 async def test_two_admins_who_save_at_once_lose_nothing(world):

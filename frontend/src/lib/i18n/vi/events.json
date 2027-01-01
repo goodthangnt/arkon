@@ -75,6 +75,27 @@
       "subject": {
         "Withdrawn: {0}": "Đã rút lại: {0}"
       }
+    },
+    "document.submitted": {
+      "subject": {
+        "Document waits for approval: {0}": "Tài liệu chờ duyệt: {0}"
+      },
+      "body": {
+        "Submitted by {0}": "Người gửi: {0}"
+      }
+    },
+    "document.approved": {
+      "subject": {
+        "Your document was approved: {0}": "Tài liệu của bạn đã được duyệt: {0}"
+      },
+      "body": {
+        "Approved by {0}": "Người duyệt: {0}"
+      }
+    },
+    "document.rejected": {
+      "subject": {
+        "Your document was refused: {0}": "Tài liệu của bạn bị từ chối: {0}"
+      }
     }
   },
   "audit": {
@@ -154,7 +175,9 @@
       "reason": {
         "Access removed: {0} / {1}": "Bỏ quyền: {0} / {1}",
         "View allowed: {0} / {1}": "Cho xem: {0} / {1}",
-        "View and upload allowed: {0} / {1}": "Cho xem và tải lên: {0} / {1}"
+        "View and upload allowed: {0} / {1}": "Cho xem và tải lên: {0} / {1}",
+        "Skill switched off: {0}": "Tắt kỹ năng: {0}",
+        "Skill switched on: {0}": "Bật kỹ năng: {0}"
       }
     },
     "update:source": {

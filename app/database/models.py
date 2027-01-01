@@ -663,8 +663,9 @@ class Department(Base):
 class Employee(Base):
     """
     Employee — authenticates via login (JWT) or MCP token.
-    An admin has full access. A viewer reads and a knowledge manager also changes
-    what the grants allow; see app/services/access.py.
+    An admin has full access. Within the grants a viewer reads, a contributor also
+    submits documents for approval, and a knowledge manager changes everything;
+    see app/services/access.py.
     """
     __tablename__ = "employees"
 
@@ -679,7 +680,7 @@ class Employee(Base):
     )
     role: Mapped[str] = mapped_column(
         String(20), default="viewer", server_default="viewer", nullable=False,
-        comment="viewer, knowledge_manager or admin",
+        comment="viewer, contributor, knowledge_manager or admin",
     )
     # Legacy plaintext column — kept nullable for one release so a rollback is
     # possible. The hashed column below is authoritative; new code never reads
@@ -723,6 +724,11 @@ class Employee(Base):
         # Read where nothing was eager-loaded (MCP tools)
         lazy="selectin",
     )
+    skill_blocks: Mapped[list["SkillBlock"]] = relationship(
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy="selectin",
+    )
     departments: Mapped[list["Department"]] = relationship(
         secondary="employee_departments",
         back_populates="employees",
@@ -730,7 +736,9 @@ class Employee(Base):
     )
 
     __table_args__ = (
-        CheckConstraint("role IN ('viewer', 'knowledge_manager', 'admin')", name="ck_employees_role"),
+        CheckConstraint(
+            "role IN ('viewer', 'contributor', 'knowledge_manager', 'admin')", name="ck_employees_role",
+        ),
         Index("ix_employees_mcp_token", "mcp_token"),
         Index(
             "ix_employees_mcp_token_hash",
@@ -744,8 +752,9 @@ class Employee(Base):
 
 class AccessGrant(Base):
     """What one employee may see, and with `can_upload` also change, in one
-    department for one knowledge type. A viewer never changes anything, even
-    with `can_upload`. Admins need no grants.
+    department for one knowledge type. For a contributor `can_upload` means to
+    submit documents for approval; a viewer never changes anything, even with it.
+    Admins need no grants.
     """
     __tablename__ = "access_grants"
 
@@ -807,7 +816,8 @@ class EmployeeDepartment(Base):
 class Skill(Base):
     """
     An AI Skill package (e.g. 'document-generator').
-    Can be scoped to a department or global (NULL department).
+    Its place is departments and a knowledge type, as for a document. Without
+    both it is for everybody and only admins change it.
     """
     __tablename__ = "skills"
 
@@ -823,6 +833,10 @@ class Skill(Base):
     scope_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), nullable=True,
         comment="Scope entity ID. Null for global scope.",
+    )
+    knowledge_type_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        # Without its type a skill would be hidden from everybody, so a type in use stays
+        UUID(as_uuid=True), ForeignKey("knowledge_types.id", ondelete="RESTRICT"), nullable=True,
     )
     current_version: Mapped[int] = mapped_column(Integer, default=1)
     version_hash: Mapped[Optional[str]] = mapped_column(String(64))
@@ -850,6 +864,7 @@ class Skill(Base):
         cascade="all, delete-orphan",
         lazy="selectin",
     )
+    knowledge_type: Mapped[Optional["KnowledgeType"]] = relationship(lazy="selectin")
     versions: Mapped[list["SkillVersion"]] = relationship(
         back_populates="skill", cascade="all, delete-orphan"
     )
@@ -859,9 +874,7 @@ class Skill(Base):
 
 
 class SkillDepartment(Base):
-    """Many-to-many: Skill ↔ Department.
-    A skill with NO rows here is considered Global (visible to all).
-    """
+    """Many-to-many: Skill ↔ Department."""
     __tablename__ = "skill_departments"
 
     skill_id: Mapped[uuid.UUID] = mapped_column(
@@ -876,6 +889,20 @@ class SkillDepartment(Base):
     # Relationships
     skill: Mapped["Skill"] = relationship(back_populates="departments")
     department: Mapped["Department"] = relationship(back_populates="skill_departments")
+
+
+class SkillBlock(Base):
+    """A skill that an admin switched off for one account."""
+    __tablename__ = "skill_blocks"
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), primary_key=True,
+    )
+    skill_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("skills.id", ondelete="CASCADE"), primary_key=True,
+    )
+
+    __table_args__ = (Index("ix_skill_blocks_skill_id", "skill_id"),)
 
 
 class SkillVersion(Base):
@@ -1215,6 +1242,10 @@ class SkillContribution(Base):
     scope_ids: Mapped[Optional[list]] = mapped_column(
         JSONB, nullable=True,
         comment="List of Department IDs if scope_type is department",
+    )
+    proposed_knowledge_type_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("knowledge_types.id", ondelete="RESTRICT"), nullable=True,
+        comment="Knowledge type for NEW skills",
     )
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     storage_path: Mapped[Optional[str]] = mapped_column(

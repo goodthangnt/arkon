@@ -26,6 +26,7 @@ from tests.access.world import (
     EVERYTHING,
     PEOPLE,
     SEES,
+    SUBMITS,
     TARGETS,
     marker,
     revisions,
@@ -34,7 +35,7 @@ from tests.access.world import (
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 MODELS = {
-    "document": Source, "page": WikiPage, "draft": WikiPageDraft, "skill": Skill, "contribution": SkillContribution,
+    "document": Source, "page": WikiPage, "draft": WikiPageDraft, "submission": Source, "skill": Skill, "contribution": SkillContribution,
 }
 # (kind, method, path, body, status when allowed)
 ACTIONS = [
@@ -52,6 +53,8 @@ ACTIONS = [
     ("draft", "POST", "/wiki/drafts/{}/approve", {"allow_conflict": True}, 200),
     ("draft", "POST", "/wiki/drafts/{}/reject", {"reviewer_note": "No"}, 200),
     ("draft", "POST", "/wiki/drafts/{}/request-changes", {"reviewer_note": "More"}, 200),
+    ("submission", "PATCH", "/sources/{}", {"title": "Changed"}, 200),
+    ("submission", "DELETE", "/sources/{}", None, 200),
     ("skill", "PATCH", "/skills/{}", {"name": "Changed"}, 200),
     ("skill", "POST", "/skills/{}/set-latest?version=1", None, 200),
     ("skill", "DELETE", "/skills/{}", None, 200),
@@ -85,9 +88,13 @@ async def test_web_api(world, person, action):
         # The same name may be changed only once
         data = {**body, "name": f"Changed {key}"} if body and "name" in body else body
         answer = await world.api(person, method, url, json=data)
+        # A contributor has these two only for documents that wait for approval
+        own = (method, path) in (("PATCH", "/sources/{}"), ("DELETE", "/sources/{}"))
         expected = (
-            success if key in allowed
+            400 if key == "newnotype" and key in allowed and path.endswith("/approve")  # needs a type first
+            else success if key in allowed
             else 403 if PEOPLE[person][0] == "viewer" or key in SEES[person][kind]
+            or PEOPLE[person][0] == "contributor" and not own
             else 404
         )
         assert answer.status_code == expected, (person, url, answer.text)
@@ -145,7 +152,8 @@ async def test_new_documents(world, person):
     for departments, type_ in PLACES:
         ids = [str(world.id["department"][d]) for d in departments]
         type_id = str(world.id["type"][type_]) if type_ else None
-        ok = may_put(person, departments, type_)
+        waits = bool(departments and type_) and {d + type_ for d in departments} <= SUBMITS.get(person, set())
+        ok = waits or may_put(person, departments, type_)
         form = {k: v for k, v in {"department_ids": ",".join(ids), "knowledge_type_id": type_id}.items() if v}
         by_file = await world.api(person, "POST", "/sources/upload", data=form, files={"file": ("new.txt", b"text")})
         by_url = await world.api(person, "POST", "/sources/url", json={
@@ -156,6 +164,7 @@ async def test_new_documents(world, person):
             if ok:
                 count += 1
                 assert answer.json()["can_edit"]
+                assert answer.json()["status"] == ("awaiting_review" if waits else "pending")
                 assert set(answer.json()["department_ids"]) == set(ids)
     async with async_session_factory() as db:
         assert len((await db.execute(select(Source.id))).all()) == count

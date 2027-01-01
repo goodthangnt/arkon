@@ -11,6 +11,7 @@ from app.services.auth_service import (
     get_current_user,
     require_admin,
     require_manager,
+    require_submitter,
 )
 from tests.access.world import PEOPLE
 
@@ -62,17 +63,23 @@ ROUTES = {
         POST /notifications/{notification_id}/read
         POST /wiki/images/resolve
     """,
+    # And the right for the place of the document
+    "submitter": """
+        DELETE /sources/{source_id}
+        PATCH /sources/{source_id}
+        POST /sources/upload
+        POST /sources/url
+        POST /sources/{source_id}/resubmit
+    """,
     # And the right to change the object
     "manager": """
         DELETE /skill-contributions/{contribution_id}
         DELETE /skill-contributions/{contribution_id}/files
         DELETE /skills/{slug}
-        DELETE /sources/{source_id}
         DELETE /wiki/pages/{slug:path}
         GET /admin/skill-contributions
         GET /sources/{source_id}/plan
         PATCH /skills/{slug}
-        PATCH /sources/{source_id}
         PATCH /wiki/drafts/{draft_id}/content
         PATCH /wiki/pages/{slug:path}/status
         POST /skill-contributions
@@ -88,12 +95,12 @@ ROUTES = {
         POST /skills/upload
         POST /skills/{slug}/reupload
         POST /skills/{slug}/set-latest
-        POST /sources/upload
-        POST /sources/url
         POST /sources/{source_id}/approve-extraction
+        POST /sources/{source_id}/approve-upload
         POST /sources/{source_id}/plan/approve
         POST /sources/{source_id}/plan/regenerate
         POST /sources/{source_id}/plan/reject
+        POST /sources/{source_id}/reject-upload
         POST /sources/{source_id}/retry
         POST /wiki/branches
         POST /wiki/branches/{branch_id}/close
@@ -188,12 +195,15 @@ def test_every_route_has_the_written_role():
     for key, checks in routes():
         found[key] = (
             "admin" if require_admin in checks else "manager" if require_manager in checks
+            else "submitter" if require_submitter in checks
             else "signed in" if get_current_user in checks else "nobody signed in"
         )
     assert found == GATES
 
 
-REFUSED = {"manager": ["viewer"], "admin": ["viewer", "nobody", "lead"]}
+REFUSED = {
+    "submitter": ["viewer"], "manager": ["viewer", "contributor"], "admin": ["viewer", "contributor", "nobody", "lead"],
+}
 
 
 @pytest.mark.asyncio(loop_scope="session")
@@ -204,4 +214,6 @@ async def test_people_without_the_role_are_refused(world):
             url = re.sub(r"\{(\w+)[^}]*\}", lambda m: "1" if m[1] == "version" else str(uuid.uuid4()), path)
             answer = await world.api(person, method, url, json={})
             assert answer.status_code == 403, (person, method, path, answer.text)
-            assert answer.json()["detail"] in ("Admin access required", "Your role can only view")
+            assert answer.json()["detail"] in (
+                "Admin access required", "Your role can only view", "Your role can only view and submit documents",
+            )

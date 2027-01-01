@@ -20,10 +20,23 @@ from app.database.models import (
     SkillDepartment,
     SkillVersion,
 )
-from app.services.access import Access, contribution_departments, skill_clause
+from app.services.access import Access, contribution_place, skill_clause
 from app.services.storage_service import storage_service
 from app.utils.text import slugify
 from app.worker import get_arq_pool
+
+# Departments and knowledge type of a skill; (empty set, None) means for everybody
+Place = Tuple[set[uuid.UUID], Optional[uuid.UUID]]
+
+
+async def set_place(db: AsyncSession, skill: Skill, place: Place) -> None:
+    """Replace departments and knowledge type of a skill. The caller has checked the right and both references."""
+    departments, type_id = place
+    await db.execute(sa.delete(SkillDepartment).where(SkillDepartment.skill_id == skill.id))
+    db.add_all(SkillDepartment(skill_id=skill.id, department_id=d) for d in departments)
+    skill.knowledge_type_id = type_id
+    skill.scope_type = "department" if departments else "global"
+    skill.scope_id = min(departments) if departments else None
 
 
 class SkillService:
@@ -93,9 +106,7 @@ class SkillService:
         db: AsyncSession,
         name: str,
         file_hash: str,
-        department_ids: Optional[List[uuid.UUID]],
-        scope_type: str,
-        scope_id: Optional[uuid.UUID],
+        place: Place,
         force: bool
     ) -> Tuple[Optional[Skill], Optional[int], Optional[str]]:
         """
@@ -105,18 +116,13 @@ class SkillService:
             db (AsyncSession): Database session.
             name (str): Skill name.
             file_hash (str): Content-based hash.
-            department_ids (List[uuid.UUID]): List of department IDs.
-            scope_type (str): 'global' or 'department'.
-            scope_id (uuid.UUID): Primary scope ID.
+            place (Place): Departments and knowledge type.
             force (bool): Whether to overwrite if exists.
             
         Returns:
             Tuple[Optional[Skill], Optional[int], Optional[str]]: 
                 (Skill object, new version number, error/status message)
         """
-        # Collect all unique department IDs from both legacy and new sources
-        all_depts = list(set(filter(None, (department_ids or []) + ([scope_id] if scope_id else []))))
-        
         # Check for existing skill by name
         stmt = select(Skill).where(Skill.name == name)
         res = await db.execute(stmt)
@@ -126,19 +132,7 @@ class SkillService:
             if not force:
                 return None, None, "duplicate"
             
-            # Update Visibility/Department Metadata
-            if scope_type == "department" or all_depts:
-                existing_skill.scope_type = "department"
-                existing_skill.scope_id = scope_id or (all_depts[0] if all_depts else None)
-                
-                # Wipe and recreate Many-to-Many links
-                await db.execute(sa.delete(SkillDepartment).where(SkillDepartment.skill_id == existing_skill.id))
-                for d_id in all_depts:
-                    db.add(SkillDepartment(skill_id=existing_skill.id, department_id=d_id))
-            else:
-                existing_skill.scope_type = "global"
-                existing_skill.scope_id = None
-                await db.execute(sa.delete(SkillDepartment).where(SkillDepartment.skill_id == existing_skill.id))
+            await set_place(db, existing_skill, place)
 
             # Skip versioning if content hasn't changed
             if existing_skill.version_hash == file_hash:
@@ -153,17 +147,11 @@ class SkillService:
             # Create a brand new Skill record
             new_skill = Skill(
                 name=name, slug=slugify(name), status="processing", current_version=1,
-                version_hash=file_hash, 
-                scope_type="department" if all_depts else "global",
-                scope_id=all_depts[0] if all_depts else None
+                version_hash=file_hash,
             )
             db.add(new_skill)
             await db.flush() # Get ID for M2M links
-            
-            if all_depts:
-                for d_id in all_depts:
-                    db.add(SkillDepartment(skill_id=new_skill.id, department_id=d_id))
-            
+            await set_place(db, new_skill, place)
             return new_skill, 1, "created"
 
     @staticmethod
@@ -188,9 +176,7 @@ class SkillService:
     async def upload_skills(
         db: AsyncSession, 
         files: List[Any], 
-        department_ids: Optional[List[uuid.UUID]], 
-        scope_type: str,
-        scope_id: Optional[uuid.UUID],
+        place: Place,
         force: bool, 
         current_user_id: uuid.UUID
     ) -> List[Any]:
@@ -222,7 +208,7 @@ class SkillService:
 
                 # 3. DB Upsert
                 skill, new_v_num, status = await SkillService._upsert_skill_db_records(
-                    db, name, file_hash, department_ids, scope_type, scope_id, force
+                    db, name, file_hash, place, force
                 )
 
                 if status == "duplicate":
@@ -391,6 +377,7 @@ class SkillService:
         scope_type: Optional[str] = None,
         scope_id: Optional[uuid.UUID] = None,
         ids: Optional[List[uuid.UUID]] = None,
+        knowledge_type_id: Optional[uuid.UUID] = None,
     ):
         """
         Applies shared filtering logic to a Skill SQLAlchemy statement.
@@ -404,6 +391,7 @@ class SkillService:
             scope_type (str): Filter by scope type (global/department).
             scope_id (UUID): Filter by specific scope ID.
             ids (List[UUID]): Filter by a specific set of Skill IDs.
+            knowledge_type_id (UUID): Filter by knowledge type.
 
         Returns:
             The modified statement.
@@ -431,6 +419,8 @@ class SkillService:
         if department_id:
             stmt = stmt.where(Skill.departments.any(SkillDepartment.department_id == department_id))
             
+        if knowledge_type_id:
+            stmt = stmt.where(Skill.knowledge_type_id == knowledge_type_id)
         if scope_type:
             stmt = stmt.where(Skill.scope_type == scope_type)
             if scope_id:
@@ -449,6 +439,7 @@ class SkillService:
         ids: Optional[List[uuid.UUID]], 
         cursor: Optional[str], 
         limit: int,
+        knowledge_type_id: Optional[uuid.UUID] = None,
     ) -> Tuple[List[Skill], int]:
         """
         Retrieves a paginated and filtered list of skills.
@@ -484,13 +475,13 @@ class SkillService:
 
         # Apply common filters to the data query
         stmt = SkillService._apply_skill_filters(
-            stmt, access, q, department_id, scope_type, scope_id, ids
+            stmt, access, q, department_id, scope_type, scope_id, ids, knowledge_type_id
         )
 
         # Build and apply filters to the count query
         count_stmt = select(func.count(func.distinct(Skill.id))).select_from(Skill)
         count_stmt = SkillService._apply_skill_filters(
-            count_stmt, access, q, department_id, scope_type, scope_id, ids
+            count_stmt, access, q, department_id, scope_type, scope_id, ids, knowledge_type_id
         )
 
         # Execute count query
@@ -639,27 +630,22 @@ class SkillService:
             # Note: Skill is already hidden in DB, so it's safe even if task fails initially.
 
     @staticmethod
-    async def update_skill(db: AsyncSession, slug: str, req_data: dict) -> Skill:
+    async def update_skill(
+        db: AsyncSession, slug: str, name: Optional[str] = None, place: Optional[Place] = None,
+    ) -> Skill:
         """
-        Updates a skill's metadata, including name, slug, and department visibility.
-        Ensures all provided departments (from both scope_id and department_ids) are saved.
+        Updates a skill's name with its slug, and its departments and knowledge type.
         
         Args:
             db (AsyncSession): Database session.
             slug (str): Skill identifier (UUID or slug).
-            req_data (dict): Dictionary containing the fields to update.
+            name (str, optional): New name. None keeps the old one.
+            place (Place, optional): New departments and knowledge type. None keeps the old ones.
             
         Returns:
             Skill: The updated Skill object.
         """
         skill = await SkillService.get_skill(db, slug)
-        
-        name = req_data.get("name")
-        department_ids = req_data.get("department_ids")
-        is_department_explicit = "department_ids" in req_data.get("_explicit_fields", [])
-        scope_type = req_data.get("scope_type")
-        scope_id = req_data.get("scope_id")
-        is_scope_explicit = "scope_type" in req_data.get("_explicit_fields", [])
 
         # 1. Update Name and Slug
         if name is not None and name != skill.name:
@@ -670,27 +656,8 @@ class SkillService:
             skill.name = name
             skill.slug = slugify(name)
 
-        # 2. Update Visibility / Departments (Merged Logic)
-        if (scope_type is not None or is_scope_explicit or 
-            department_ids is not None or is_department_explicit):
-            
-            # Combine all unique department IDs from both sources
-            all_depts = list(set(filter(None, (department_ids or []) + ([scope_id] if scope_id else []))))
-            
-            if all_depts:
-                skill.scope_type = "department"
-                # Primary department ID for legacy/fast-filtering
-                skill.scope_id = scope_id or all_depts[0]
-                
-                # Sync Many-to-Many links
-                await db.execute(sa.delete(SkillDepartment).where(SkillDepartment.skill_id == skill.id))
-                for d_id in all_depts:
-                    db.add(SkillDepartment(skill_id=skill.id, department_id=d_id))
-            else:
-                # If explicitly set to global or no departments provided
-                skill.scope_type = "global"
-                skill.scope_id = None
-                await db.execute(sa.delete(SkillDepartment).where(SkillDepartment.skill_id == skill.id))
+        if place is not None:
+            await set_place(db, skill, place)
 
         await db.commit()
         skill_id = str(skill.id)
@@ -704,16 +671,16 @@ class SkillService:
         base_version: Optional[int],
         user_id: uuid.UUID,
         title: str,
-        scope_type: str = "global",
-        scope_ids: Optional[List[uuid.UUID]] = None
+        place: Place = (set(), None),
     ) -> SkillContribution:
         contribution = SkillContribution(
             skill_id=skill_id,
             contributor_id=user_id,
             base_version=base_version,
             title=title,
-            scope_type=scope_type,
-            scope_ids=[str(i) for i in scope_ids] if scope_ids else None,
+            scope_type="department" if place[0] else "global",
+            scope_ids=[str(d) for d in sorted(place[0])] or None,
+            proposed_knowledge_type_id=place[1],
             status=SkillContributionStatus.DRAFT.value
         )
         db.add(contribution)
@@ -764,35 +731,6 @@ class SkillService:
         return contribution
 
     @staticmethod
-
-    async def bulk_change_scope(
-        db: AsyncSession, 
-        skill_ids: List[uuid.UUID], 
-        scope_type: str,
-        scope_id: Optional[uuid.UUID]
-    ) -> int:
-        if not skill_ids:
-            return 0
-        
-        # Sync department_ids for compatibility
-        dept_ids = [scope_id] if (scope_type == "department" and scope_id) else []
-        
-        stmt = sa.update(Skill).where(Skill.id.in_(skill_ids)).values(
-            scope_type=scope_type,
-            scope_id=scope_id
-        )
-        await db.execute(stmt)
-
-        # Update M2M for all skills
-        await db.execute(sa.delete(SkillDepartment).where(SkillDepartment.skill_id.in_(skill_ids)))
-        if dept_ids:
-            for skill_id in skill_ids:
-                for d_id in dept_ids:
-                    db.add(SkillDepartment(skill_id=skill_id, department_id=d_id))
-        await db.commit()
-        return len(skill_ids)
-
-    @staticmethod
     async def submit_contribution(db: AsyncSession, contribution_id: uuid.UUID):
         contribution = await db.get(SkillContribution, contribution_id)
         if not contribution:
@@ -806,10 +744,10 @@ class SkillService:
         db: AsyncSession, 
         contribution_id: uuid.UUID, 
         admin_id: uuid.UUID,
-        final_department_ids: Optional[set[uuid.UUID]] = None,
+        final_place: Optional[Place] = None,
     ):
-        """`final_department_ids` is what a reviewer chose. Without it an existing skill keeps
-        its departments and a new one gets the proposed ones; an empty set means global."""
+        """`final_place` is what a reviewer chose. Without it an existing skill keeps
+        its place and a new one gets the proposed one."""
         stmt = select(SkillContribution).where(SkillContribution.id == contribution_id).options(selectinload(SkillContribution.skill))
         res = await db.execute(stmt)
         contribution = res.scalars().first()
@@ -834,10 +772,9 @@ class SkillService:
 
         # 2. Update or create the skill
         skill = contribution.skill
-        departments = final_department_ids
         if not skill:
-            if departments is None:
-                departments = contribution_departments(contribution, None)
+            if final_place is None:
+                final_place = contribution_place(contribution, None)[:2]
             skill = Skill(
                 name=contribution.title,
                 slug=slugify(contribution.title),
@@ -848,13 +785,9 @@ class SkillService:
             db.add(skill)
             await db.flush()
 
-        # 3. Departments, only when they were chosen or the skill is new
-        if departments is not None:
-            await db.execute(sa.delete(SkillDepartment).where(SkillDepartment.skill_id == skill.id))
-            for d_id in departments:
-                db.add(SkillDepartment(skill_id=skill.id, department_id=d_id))
-            skill.scope_type = "department" if departments else "global"
-            skill.scope_id = min(departments) if departments else None
+        # 3. Departments and type, only when they were chosen or the skill is new
+        if final_place is not None:
+            await set_place(db, skill, final_place)
 
         # 5. Create New Version
         new_v = skill.current_version + 1
@@ -905,7 +838,7 @@ class SkillService:
         user: Employee,
         skill_id: Optional[uuid.UUID] = None,
         base_version: Optional[int] = None,
-        department_ids: Optional[set[uuid.UUID]] = None,
+        place: Place = (set(), None),
     ) -> SkillContribution:
         """
         Initializes a skill contribution by extracting an uploaded ZIP file.
@@ -918,7 +851,7 @@ class SkillService:
             user (Employee): The contributor.
             skill_id (UUID, optional): Targeted skill if this is an update contribution.
             base_version (int, optional): The version number this contribution intends to update.
-            department_ids (set, optional): Departments of a new skill.
+            place (Place): Departments and knowledge type of a new skill.
 
         Returns:
             SkillContribution: The initialized contribution record in DRAFT status.
@@ -944,8 +877,9 @@ class SkillService:
             base_version=base_version,
             status=SkillContributionStatus.PENDING.value,
             title=f"Upload: {zip_name}",
-            scope_type="department" if department_ids else "global",
-            scope_ids=[str(d) for d in sorted(department_ids)] if department_ids else None,
+            scope_type="department" if place[0] else "global",
+            scope_ids=[str(d) for d in sorted(place[0])] or None,
+            proposed_knowledge_type_id=place[1],
         )
         db.add(contribution)
         await db.flush()

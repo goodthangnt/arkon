@@ -46,7 +46,7 @@ from app.database.models import (
 from app.services import notification_service
 from app.services.access import (
     access_of,
-    contribution_departments,
+    contribution_place,
     covers_contribution,
     covers_draft,
     draft_target,
@@ -235,7 +235,7 @@ class SkillContributionAdapter:
 
     async def reviewers(self, db: AsyncSession, obj: SkillContribution) -> list[uuid.UUID]:
         skill = await self._skill(db, obj)
-        return await skill_reviewers_of(db, contribution_departments(obj, skill))
+        return await skill_reviewers_of(db, contribution_place(obj, skill))
 
     async def audience(self, db: AsyncSession, obj: SkillContribution, ids) -> list[uuid.UUID]:
         skill = await self._skill(db, obj)

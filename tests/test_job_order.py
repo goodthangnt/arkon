@@ -43,7 +43,7 @@ def test_every_later_step_is_queued_with_its_priority():
                 continue
             calls += 1
             assert "_defer_until" in [k.arg for k in node.keywords], f"{name}:{node.lineno}"
-    assert calls == 8
+    assert calls == 9
 
 
 @pytest.mark.asyncio

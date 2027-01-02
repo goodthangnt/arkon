@@ -620,16 +620,17 @@ async def _edited_by_people(session: AsyncSession, pages: list[WikiPage]) -> set
 
 async def detach_source_from_wiki(
     session: AsyncSession, source_id: uuid.UUID, type_slug: Optional[str],
-) -> int:
+) -> set[tuple[str, Optional[uuid.UUID]]]:
     """
-    Remove a document from every page. Returns the number of deleted pages.
+    Remove a document from every page. Returns the scopes (type, id) in which pages were
+    deleted. Their index is locked until the transaction ends.
 
     A page without another document is deleted, unless a person worked on it or it
     has another knowledge type as well. Then it stays and is marked `orphaned`.
     """
     pages = await _lock_pages_of(session, source_id)
     edited = await _edited_by_people(session, pages)
-    deleted = 0
+    deleted = []
     for page in pages:
         page.source_ids = [sid for sid in page.source_ids if sid != source_id]
         page.has_detached_text = True
@@ -639,11 +640,11 @@ async def detach_source_from_wiki(
             page.orphaned = True
         else:
             await session.delete(page)
-            deleted += 1
+            deleted.append((page.scope_type, page.scope_id))
     await session.flush()
     if deleted:
-        logger.info(f"detach_source_from_wiki({source_id}): deleted {deleted} single-source pages")
-    return deleted
+        logger.info(f"detach_source_from_wiki({source_id}): deleted {len(deleted)} single-source pages")
+    return set(deleted)
 
 
 async def pages_that_keep_text(

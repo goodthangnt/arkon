@@ -42,6 +42,7 @@ ROUTES = {
         GET /skills/{slug}
         GET /skills/{slug}/versions
         GET /sources
+        GET /sources/selectable
         GET /sources/{source_id}
         GET /sources/{source_id}/progress
         GET /wiki/branches

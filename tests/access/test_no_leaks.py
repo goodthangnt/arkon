@@ -149,6 +149,10 @@ async def test_lists_and_counts_are_complete(world, person):
             (kind, k) for kind in ("document", "submission") for k, i in world.id[kind].items() if str(i) == item["id"])
         assert item["can_edit"] == (key in CHANGES[person][kind])
 
+    selectable = (await world.api(person, "GET", "/sources/selectable")).json()["items"]
+    ids = {str(world.id[kind][key]) for kind in ("document", "submission") for key in CHANGES[person][kind]}
+    assert {item["id"] for item in selectable} == ids and len(selectable) == len(ids)
+
     pages = await get("/wiki/pages", limit=500)
     assert {key for key in EVERYTHING["page"] if world.slug(key) in {p["slug"] for p in pages}} == sees["page"]
     assert len(pages) == len(sees["page"])

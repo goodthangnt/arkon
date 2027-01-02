@@ -136,3 +136,4 @@ All decisions are in [`app/services/access.py`](../app/services/access.py): `acc
 | `POST` / `PUT` | `/api/employees`, `/api/employees/{id}` | Account with `role`, `grants` (`department_id`, `knowledge_type_id`, `can_upload`) and `blocked_skill_ids`. A list replaces the stored one; leave it out to keep that |
 | `POST` | `/api/sources/{id}/approve-upload`, `/api/sources/{id}/reject-upload` | Decide about a document of a contributor; a refusal needs `reason` |
 | `POST` | `/api/sources/{id}/resubmit` | Send a refused document again |
+| `GET` | `/api/sources/selectable` | The documents of a filter that the signed-in person may change or delete. Bulk actions of the portal then send one request for each document, and each one checks the rights |

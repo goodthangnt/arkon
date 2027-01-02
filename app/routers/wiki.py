@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, field_validator
 from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.database import get_db
 from app.database.models import (
@@ -208,12 +209,12 @@ async def list_wiki_pages(
     knowledge_type_slug: Optional[str] = Query(None),
     scope_type: Optional[str] = Query(None, description="Filter to a specific scope: global or department"),
     scope_id: Optional[uuid.UUID] = Query(None, description="UUID of the scope (required for department)"),
-    limit: int = Query(50, ge=1, le=500),
+    limit: Optional[int] = Query(None, ge=1, le=500, description="Without it: all pages"),
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
     user: Employee = Depends(get_current_user),
 ):
-    """List the wiki pages that the user may see.
+    """List the wiki pages that the user may see, all of them unless `limit` is given.
 
     Optional `scope_type` + `scope_id` narrow the result to one scope. Each page
     has a `scope_name`, because the same slug can exist in several departments.
@@ -221,8 +222,9 @@ async def list_wiki_pages(
     access = access_of(user)
     stmt = (
         _pages_with_scope_name(WikiPage)
+        .options(defer(WikiPage.content_md, raiseload=True))
         .where(page_clause(access, "view"))
-        .order_by(WikiPage.updated_at.desc())
+        .order_by(WikiPage.updated_at.desc(), WikiPage.id)
         .limit(limit)
         .offset(offset)
     )

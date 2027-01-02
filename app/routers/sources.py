@@ -12,11 +12,11 @@ from arq.connections import ArqRedis, create_pool
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from loguru import logger
 from pydantic import BaseModel
+from sqlalchemy import ColumnElement, and_, exists, false, func, select, update
 from sqlalchemy import delete as sql_delete
-from sqlalchemy import exists, false, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, selectinload
 
 from app.config import settings
 from app.database import get_db
@@ -259,52 +259,58 @@ async def _notify_sender(db: AsyncSession, actor: Employee, source: Source, type
         )
 
 
-@router.get("/sources")
-async def list_sources(
+def document_filters(
     knowledge_type_id: Optional[uuid.UUID] = Query(None),
     department_id: Optional[uuid.UUID] = Query(None),
     status: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
+    user: Employee = Depends(get_current_user),
+) -> ColumnElement[bool]:
+    """The documents that the user may see, with those that wait for an approval by or for
+    the user, narrowed by the filters of the document list."""
+    access = access_of(user)
+    conditions = [listed_document_clause(access)]
+    if knowledge_type_id:
+        conditions.append(Source.knowledge_type_id == knowledge_type_id)
+    if department_id:
+        if access.is_admin or department_id in access.departments("view"):
+            conditions.append(exists(
+                select(SourceDepartment.source_id).where(
+                    SourceDepartment.source_id == Source.id,
+                    SourceDepartment.department_id == department_id,
+                )
+            ))
+        else:
+            # Or the filter would tell that a visible document is also in a hidden department
+            conditions.append(false())
+    if status:
+        conditions.append(Source.status == status)
+    if search:
+        like = f"%{search}%"
+        conditions.append(Source.title.ilike(like) | Source.file_name.ilike(like))
+    return and_(*conditions)
+
+
+# A fixed order, also for documents of the same moment, so that no page repeats or skips one
+_NEWEST_FIRST = (Source.created_at.desc(), Source.id)
+
+
+@router.get("/sources")
+async def list_sources(
+    wanted: ColumnElement[bool] = Depends(document_filters),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
     user: Employee = Depends(get_current_user),
 ):
-    """List the documents that the user may see, with those that wait for an approval by or for the user."""
+    """One page of the documents that the user may see."""
     access = access_of(user)
-    visible = listed_document_clause(access)
-    base = select(Source).options(*_source_load_options()).where(visible)
-    count_base = select(func.count(Source.id)).where(visible)
+    total = (await db.execute(select(func.count(Source.id)).where(wanted))).scalar() or 0
 
-    # --- Additional filters ---
-    if knowledge_type_id:
-        base = base.where(Source.knowledge_type_id == knowledge_type_id)
-        count_base = count_base.where(Source.knowledge_type_id == knowledge_type_id)
-    if department_id:
-        dept_exists = exists(
-            select(SourceDepartment.source_id)
-            .where(
-                SourceDepartment.source_id == Source.id,
-                SourceDepartment.department_id == department_id,
-            )
-        )
-        if not access.is_admin and department_id not in access.departments("view"):
-            # Or the filter would tell that a visible document is also in a hidden department
-            dept_exists = false()
-        base = base.where(dept_exists)
-        count_base = count_base.where(dept_exists)
-    if status:
-        base = base.where(Source.status == status)
-        count_base = count_base.where(Source.status == status)
-    if search:
-        like = f"%{search}%"
-        base = base.where(Source.title.ilike(like) | Source.file_name.ilike(like))
-        count_base = count_base.where(Source.title.ilike(like) | Source.file_name.ilike(like))
-
-    total = (await db.execute(count_base)).scalar() or 0
-
-    offset = (max(page, 1) - 1) * page_size
-    stmt = base.order_by(Source.created_at.desc()).offset(offset).limit(page_size)
+    stmt = (
+        select(Source).options(*_source_load_options()).where(wanted)
+        .order_by(*_NEWEST_FIRST).offset((page - 1) * page_size).limit(page_size)
+    )
     sources = (await db.execute(stmt)).scalars().all()
 
     items: list[SourceResponse] = []
@@ -318,6 +324,32 @@ async def list_sources(
         "page_size": page_size,
         "total_pages": max(1, -(-total // page_size)),
     }
+
+
+# Declared before the document itself, whose path would match this one as well
+@router.get("/sources/selectable")
+async def list_selectable_sources(
+    wanted: ColumnElement[bool] = Depends(document_filters),
+    db: AsyncSession = Depends(get_db),
+    user: Employee = Depends(get_current_user),
+):
+    """All documents of the filter that the user may change or delete, without pages."""
+    access = access_of(user)
+    rows = (await db.execute(
+        select(Source)
+        .options(
+            load_only(
+                Source.id, Source.title, Source.file_name, Source.status,
+                Source.knowledge_type_id, Source.contributed_by_employee_id,
+            ),
+            selectinload(Source.departments),
+        )
+        .where(wanted).order_by(*_NEWEST_FIRST)
+    )).scalars().all()
+    return {"items": [
+        {"id": s.id, "title": s.title or s.file_name or "", "status": s.status}
+        for s in rows if may_edit(access, s, [d.department_id for d in s.departments])
+    ]}
 
 
 @router.get("/sources/{source_id}")
@@ -817,6 +849,7 @@ async def update_source(
 @router.post("/sources/{source_id}/retry", response_model=SourceResponse)
 async def retry_source(
     source_id: uuid.UUID,
+    failed_only: bool = Query(False, description="Refuse a document that waits for the review of its plan"),
     db: AsyncSession = Depends(get_db),
     user: Employee = Depends(require_manager),
 ):
@@ -828,6 +861,8 @@ async def retry_source(
     """
     await _lock_document(db, source_id, user)
     source = await require_document(db, user, source_id, "upload")
+    if failed_only and source.status != "error":
+        raise HTTPException(409, "This document is not in the failed state any more.")
     allowed_statuses = ("error", "plan_ready")
     if source.status not in allowed_statuses:
         raise HTTPException(
@@ -1142,24 +1177,24 @@ async def delete_source(
     # An approval at the same moment must not find the document half deleted
     await _lock_document(db, source_id, user)
     source = await require_listed_document(db, user, source_id, change=True)
-    repo = Repository(db)
 
-    try:
-        from app.services.storage_service import storage_service
-        storage_service.delete_prefix(f"sources/{source_id}/")
-    except Exception as e:
-        logger.warning(f"Failed to clean MinIO files for source {source_id}: {e}")
-
-    # Detach from wiki — single-source pages are deleted, then rebuild index.
-    from app.ai.mrp.pipeline import _resolve_wiki_scopes
+    # Detach from wiki — pages made only from this document are deleted. The index names
+    # nothing but pages, so it changes only where that happened.
     from app.services import wiki_service
-    scopes = await _resolve_wiki_scopes(db, source)
-    await wiki_service.detach_source_from_wiki(
+    for scope_type, scope_id in await wiki_service.detach_source_from_wiki(
         db, source_id, await wiki_service.type_slug_of(db, source_id),
-    )
-    for scope_type, scope_id in scopes:
+    ):
         await wiki_service.regenerate_index(db, scope_type=scope_type, scope_id=scope_id)
 
     await log_audit(db, user, "delete", "source", str(source.id), reason=source.title)
-    await repo.delete_by_id(Source, source_id)
+    await Repository(db).delete_by_id(Source, source_id)
+    # `get_db` commits after the answer was sent. Then a failure would still look like
+    # a success, and the files of a document that stays would be gone.
+    await db.commit()
+
+    try:
+        from app.services.storage_service import storage_service
+        await asyncio.to_thread(storage_service.delete_prefix, f"sources/{source_id}/")
+    except Exception as e:
+        logger.warning(f"Failed to clean MinIO files for source {source_id}: {e}")
     return {"deleted": True}

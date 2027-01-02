@@ -227,6 +227,24 @@ Open `http://<server-ip>:3119` from your browser and log in.
 
 ---
 
+### Optional: Your own logo and name
+
+Without these settings the portal shows a neutral mark. They need `docker-compose.prod.yml`:
+
+| Variable | Meaning |
+|---|---|
+| `ARKON_BRAND_NAME` | Name of your organization, e.g. `Acme`. It appears in the tab title and switches your logo on. |
+| `ARKON_BRAND_DIR` | Folder on the host, e.g. `/srv/acme-brand`. Default: `deploy/brand`, where git ignores the files. |
+
+The folder holds two files:
+
+- `logo.png` for the sign-in pages and the sidebar. It is shown in a frame of 480 x 354.
+- `icon.png` for the browser tab, square.
+
+Use values without spaces, because scripts may read the settings file as shell code. The folder and both files must be readable for others (`chmod -R a+rX`), because the frontend does not run as root. Recreate the `frontend` and `api` containers after a change.
+
+---
+
 ### Optional: Nginx reverse proxy (custom domain + SSL)
 
 Required for MCP with Claude Desktop / Claude.ai — OAuth 2.1 needs HTTPS.

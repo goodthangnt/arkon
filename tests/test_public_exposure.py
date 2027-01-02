@@ -119,6 +119,28 @@ async def test_language_link_keeps_the_request(oauth_client):
         assert '<html lang="en">' in (await client.get(f"/oauth/authorize{link}")).text
 
 
+@pytest.mark.parametrize("language", ["vi", "en"])
+@pytest.mark.parametrize("organization", ["", 'Acme"<b>'])
+def test_login_form_shows_the_brand(monkeypatch, organization, language):
+    monkeypatch.setattr(oauth.settings, "arkon_brand_name", organization)
+    html = _login_form(*["x"] * 5, language=language)
+    assert oauth.LOGIN_TEXTS[language]["product"] in html
+    assert "Arkon" not in html
+    if organization:
+        assert 'src="/brand/logo.png"' in html and 'href="/brand/icon.png"' in html
+        assert "<b>" not in html and "&lt;b&gt;" in html
+    else:
+        assert "<img" not in html and "/brand/" not in html
+
+
+def test_gateway_lets_the_login_page_load_only_its_own_images():
+    template = Path(oauth.__file__).parents[2] / "deploy" / "gateway.conf.template"
+    location = template.read_text(encoding="utf-8").split("location = /oauth/authorize {")[1].split("}")[0]
+    policy = re.search(r'Content-Security-Policy "([^"]+)"', location).group(1)
+    assert "default-src 'none'" in policy
+    assert "img-src 'self';" in policy
+
+
 @pytest.mark.parametrize("uri", [
     "https://claude.ai/api/mcp/auth_callback",
     "http://localhost:5000/callback",

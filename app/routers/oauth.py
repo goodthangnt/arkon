@@ -138,6 +138,7 @@ LANGUAGE_COOKIE = "arkon_lang"
 LANGUAGES = {"vi": "Tiếng Việt", "en": "English"}
 LOGIN_TEXTS = {
     "vi": {
+        "product": "Trung tâm tri thức",
         "tagline": "Trung tâm điều hành AI doanh nghiệp",
         "sign_in": "Đăng nhập",
         "password": "Mật khẩu",
@@ -146,6 +147,7 @@ LOGIN_TEXTS = {
         "wrong_login": "Email hoặc mật khẩu không đúng.",
     },
     "en": {
+        "product": "Knowledge Center",
         "tagline": "Enterprise AI Control Center",
         "sign_in": "Sign in",
         "password": "Password",
@@ -190,15 +192,21 @@ def _login_form(
         for v in (client_id, redirect_uri, state, code_challenge, code_challenge_method, error)
     )
     error_html = f'<p class="error">{error}</p>' if error else ""
+    organization = escape(settings.arkon_brand_name.strip(), quote=True)
+    title = f"{organization} - {text['product']}" if organization else text["product"]
+    # Without a brand the API may run on an address that serves no images
+    icon_html = '<link rel="icon" href="/brand/icon.png">' if organization else ""
+    logo_html = f'<img src="/brand/logo.png" alt="{organization}">' if organization else ""
     return f"""<!DOCTYPE html>
 <html lang="{language}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Arkon — {text['sign_in']}</title>
+  <title>{title} — {text['sign_in']}</title>
+  {icon_html}
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:wght@400;500&family=Manrope:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@600&family=Manrope:wght@400;500;600&display=swap" rel="stylesheet">
   <style>
     *, *::before, *::after {{ box-sizing: border-box; margin: 0; padding: 0; }}
     body {{
@@ -206,9 +214,9 @@ def _login_form(
       display: flex;
       align-items: center;
       justify-content: center;
-      background: #faf5ee;
+      background: #f5f8fb;
       font-family: 'Manrope', ui-sans-serif, system-ui, sans-serif;
-      color: #3a302a;
+      color: #1b2a38;
     }}
     .wrap {{
       width: 100%;
@@ -219,45 +227,47 @@ def _login_form(
       text-align: center;
       margin-bottom: 32px;
     }}
+    .brand img {{ height: 96px; width: auto; margin-bottom: 16px; }}
     .brand h1 {{
-      font-family: 'EB Garamond', ui-serif, Georgia, serif;
-      font-size: 48px;
-      font-weight: 400;
-      color: #3a302a;
-      line-height: 1;
+      font-family: 'Be Vietnam Pro', ui-sans-serif, system-ui, sans-serif;
+      font-size: 28px;
+      font-weight: 600;
+      color: #1b2a38;
+      line-height: 1.2;
       margin-bottom: 6px;
     }}
     .brand p {{
       font-size: 13px;
-      color: #78706a;
+      color: #4a5b6b;
     }}
     .card {{
-      background: #f6f0e8;
-      border: 1px solid #e5ddd2;
+      background: #ffffff;
+      border: 1px solid #d5dee7;
       border-radius: 14px;
       padding: 36px 32px;
-      box-shadow: 0 2px 12px rgba(58,48,42,0.06);
+      box-shadow: 0 2px 12px rgba(27,42,56,0.06);
     }}
     .card h2 {{
-      font-size: 22px;
-      font-weight: 500;
-      color: #3a302a;
+      font-family: 'Be Vietnam Pro', ui-sans-serif, system-ui, sans-serif;
+      font-size: 20px;
+      font-weight: 600;
+      color: #1b2a38;
       margin-bottom: 24px;
     }}
     label {{
       display: block;
       font-size: 13px;
       font-weight: 500;
-      color: #605850;
+      color: #4a5b6b;
       margin-bottom: 6px;
     }}
     input[type=email], input[type=password] {{
       width: 100%;
       padding: 10px 14px;
-      background: #faf5ee;
-      border: 1px solid #d8d0c6;
+      background: #ffffff;
+      border: 1px solid #7b8ea0;
       border-radius: 8px;
-      color: #3a302a;
+      color: #1b2a38;
       font-family: 'Manrope', sans-serif;
       font-size: 14px;
       margin-bottom: 18px;
@@ -265,13 +275,13 @@ def _login_form(
       transition: border-color 0.15s, box-shadow 0.15s;
     }}
     input:focus {{
-      border-color: #c2652a;
-      box-shadow: 0 0 0 3px rgba(194,101,42,0.12);
+      border-color: #165d9a;
+      box-shadow: 0 0 0 3px rgba(22,93,154,0.25);
     }}
     .error {{
-      background: #fdf0ea;
-      border: 1px solid #e8b49a;
-      color: #9b3e12;
+      background: #fdecec;
+      border: 1px solid #e9a9a9;
+      color: #b91c1c;
       border-radius: 8px;
       padding: 10px 14px;
       font-size: 13px;
@@ -280,7 +290,7 @@ def _login_form(
     button {{
       width: 100%;
       padding: 11px;
-      background: #c2652a;
+      background: #165d9a;
       border: none;
       border-radius: 8px;
       color: #fff;
@@ -291,20 +301,21 @@ def _login_form(
       transition: background 0.15s;
       margin-top: 4px;
     }}
-    button:hover {{ background: #a8521f; }}
+    button:hover {{ background: #124c7e; }}
     .footer {{
       text-align: center;
       font-size: 12px;
-      color: #a09890;
+      color: #4a5b6b;
       margin-top: 20px;
     }}
-    .footer a {{ color: #9b3e12; }}
+    .footer a {{ color: #165d9a; }}
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="brand">
-      <h1>Arkon</h1>
+      {logo_html}
+      <h1>{text['product']}</h1>
       <p>{text['tagline']}</p>
     </div>
     <div class="card">
@@ -317,13 +328,13 @@ def _login_form(
         <input type="hidden" name="code_challenge" value="{code_challenge}">
         <input type="hidden" name="code_challenge_method" value="{code_challenge_method}">
         <label for="email">Email</label>
-        <input id="email" type="email" name="email" placeholder="admin@arkon.local" required autofocus>
+        <input id="email" type="email" name="email" placeholder="name@example.com" required autofocus>
         <label for="password">{text['password']}</label>
         <input id="password" type="password" name="password" placeholder="{text['enter_password']}" required>
         <button type="submit">{text['sign_in']}</button>
       </form>
     </div>
-    <p class="footer">Arkon v0.5 — {text['footer']}</p>
+    <p class="footer">{text['footer']}</p>
     <p class="footer"><a href="{other_url}" lang="{other}">{LANGUAGES[other]}</a></p>
   </div>
 </body>

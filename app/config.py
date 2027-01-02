@@ -75,6 +75,11 @@ class Settings(BaseSettings):
                     "source documents in MCP search results. Empty → relative "
                     "'/wiki/source/<id>' paths.",
     )
+    arkon_brand_name: str = Field(
+        default="",
+        description="Organization shown with its logo on the sign-in page for MCP "
+                    "clients. Empty: neutral page.",
+    )
 
     # --- Redis (arq worker queue) ---
     redis_host: str = Field(default="localhost")

@@ -171,6 +171,7 @@ app.mount("/mcp", mcp_http_app)
 # --- REST API Routers ---
 from app.routers import (  # noqa: E402
     admin_chat_models,
+    admin_chat_styles,
     admin_embeddings,
     admin_models,
     admin_omniroute,
@@ -209,6 +210,7 @@ app.include_router(admin_embeddings.router, prefix="/api", tags=["settings"])
 app.include_router(admin_models.router, prefix="/api", tags=["settings"])
 app.include_router(admin_omniroute.router, prefix="/api", tags=["settings"])
 app.include_router(admin_chat_models.router, prefix="/api", tags=["settings"])
+app.include_router(admin_chat_styles.router, prefix="/api", tags=["settings"])
 app.include_router(admin_search.router, prefix="/api", tags=["settings"])
 app.include_router(chat.router, prefix="/api", tags=["chat"])
 app.include_router(admin_stats.router, prefix="/api", tags=["statistics"])

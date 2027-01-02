@@ -26,10 +26,12 @@ from app.database.models import (
     ChatMessage,
     Employee,
     SearchPassage,
+    Skill,
     Source,
     SourceDepartment,
 )
 from app.routers import chat as chat_router
+from app.services import skill_content
 from app.services.chat import answer as answers
 from app.services.chat import files, store
 from app.services.config_service import ConfigService
@@ -57,10 +59,11 @@ class Model:
     """Plays a list of turns: tool calls, or a text. A function gets the messages."""
 
     def __init__(self):
-        self.turns, self.requests, self.asked_for = [], [], []
+        self.turns, self.requests, self.asked_for, self.systems = [], [], [], []
 
     async def stream(self, messages, tools, system=None, max_tokens=None, may_call=True):
         self.requests.append(json.dumps(messages, default=lambda c: c.arguments, ensure_ascii=False))
+        self.systems.append(system or "")
         turn = self.turns.pop(0) if self.turns else "Done."
         if callable(turn):
             turn = turn(messages)
@@ -851,3 +854,119 @@ async def test_errors_of_the_database_do_not_repeat_the_values(chat_world):
         with pytest.raises(Exception) as failed:
             await db.execute(update(Employee).values(role=SECRET * 100))
         assert SECRET not in str(failed.value)
+
+
+# ---------------------------------------------------------------------------
+# Answer styles
+# ---------------------------------------------------------------------------
+
+async def style(world, key, offered=True, status=200):
+    answer = await world.api("admin", "PUT", f"/settings/chat-styles/skills/{world.id['skill'][key]}", json={"offered": offered})
+    assert answer.status_code == status, answer.text
+    return str(world.id["skill"][key])
+
+
+async def preselect(world, status=200, **choice):
+    answer = await world.api(
+        "admin", "PUT", f"/settings/chat-styles/departments/{world.id['department']['B']}", json=choice)
+    assert answer.status_code == status, answer.text
+
+
+async def choices(world, person):
+    return (await world.api(person, "GET", "/chat/choices")).json()
+
+
+@pytest.fixture
+def rules(monkeypatch):
+    texts = {"text": "---\nname: x\ndescription: HEADER\n---\nList every step."}
+
+    async def read_text(path, name="SKILL.md"):
+        return (skill_content.SkillText(texts["text"], False, []), ["SKILL.md"]) if texts["text"] is not None else (None, [])
+
+    monkeypatch.setattr(skill_content, "read_text", read_text)
+    return texts
+
+
+async def test_the_text_of_a_style_goes_with_every_question(chat_world, model, rules):
+    world = chat_world
+    await offer()
+    chosen = await style(world, "a")
+    conversation = await open_conversation(world, "lead")
+    await ask(world, "lead", conversation, style_id=chosen)
+    await ask(world, "lead", conversation)
+    assert "List every step." in model.systems[0] and "HEADER" not in model.systems[0]
+    with_style = [s for s in model.systems if "List every step." in s]
+    assert with_style and "List every step." not in model.systems[-1]
+    first, second = [m for m in (await read(world, "lead", conversation))["messages"] if m["role"] == "assistant"]
+    assert first["style_id"] == chosen and first["style_name"].startswith("Skill")
+    assert (second["style_id"], second["style_name"]) == (None, None)
+
+
+async def test_a_style_is_offered_only_to_people_who_may_see_its_skill(chat_world, model, rules):
+    world = chat_world
+    await offer()
+    ids = {k: await style(world, k) for k in ("a", "b", "global")}
+    await preselect(world, style_id=ids["b"], model_id="public")
+    for person in PEOPLE:
+        found = await choices(world, person)
+        assert {s["id"] for s in found["styles"]} == {ids[k] for k in SEES[person]["skill"] & ids.keys()}, person
+        assert found["style_id"] == (ids["b"] if "b" in SEES[person]["skill"] else None), person
+        assert found["model_id"] == "public"
+    conversation = await open_conversation(world, "viewer")
+    assert "no longer offered" in await ask(world, "viewer", conversation, style_id=ids["b"], status=409)
+    not_offered = str(world.id["skill"]["ab"])
+    assert "no longer offered" in await ask(world, "viewer", conversation, style_id=not_offered, status=409)
+    assert model.requests == []
+
+
+async def test_a_style_that_is_withdrawn_is_preselected_nowhere(chat_world, rules):
+    world = chat_world
+    await offer()
+    chosen = await style(world, "b")
+    await preselect(world, style_id=chosen)
+    await style(world, "b", offered=False)
+    assert await choices(world, "manager") == {"styles": [], "style_id": None, "model_id": None}
+    state = (await world.api("admin", "GET", "/settings/chat-styles")).json()
+    assert all(d["style_id"] is None for d in state["departments"])
+    await preselect(world, style_id=chosen, status=409)
+    await preselect(world, model_id="unknown", status=409)
+
+
+async def test_an_answer_outlives_the_skill_of_its_style(chat_world, model, rules):
+    world = chat_world
+    await offer()
+    chosen = await style(world, "a")
+    conversation = await open_conversation(world, "lead")
+    model.turns = [[call("search", query="anything")], "Kept."]
+    await ask(world, "lead", conversation, style_id=chosen)
+    async with async_session_factory() as db:
+        await db.execute(delete(Skill).where(Skill.id == uuid.UUID(chosen)))
+        await db.commit()
+    answer = (await read(world, "lead", conversation))["messages"][-1]
+    assert answer["text"] == "Kept." and answer["style_id"] is None and answer["style_name"]
+
+
+@pytest.mark.parametrize("text, reason", [
+    ("x" * 16_001, "too long"), ("---\nname: x\n---\n", "no text"), (None, "no text"),
+], ids=["long", "header-only", "missing"])
+async def test_a_style_is_used_whole_or_not_at_all(chat_world, model, rules, text, reason):
+    world = chat_world
+    await offer()
+    chosen = await style(world, "a")
+    rules["text"] = text  # a new version after it was offered
+    conversation = await open_conversation(world, "lead")
+    await ask(world, "lead", conversation, style_id=chosen)
+    answer = (await read(world, "lead", conversation))["messages"][-1]
+    assert answer["state"] == "failed" and reason in answer["error"] and model.requests == []
+    await style(world, "a", status=422)
+
+
+async def test_a_model_with_little_room_refuses_a_long_style(chat_world, model, rules):
+    world = chat_world
+    await offer(context=16_000)
+    rules["text"] = "x" * 15_000
+    chosen = await style(world, "a")
+    conversation = await open_conversation(world, "lead")
+    await ask(world, "lead", conversation, style_id=chosen)
+    answer = (await read(world, "lead", conversation))["messages"][-1]
+    assert answer["state"] == "failed" and "too little text" in answer["error"] and model.requests == []

@@ -41,7 +41,7 @@ from app.database.models import (
 from app.services.access import access_of
 from app.services.auth_service import get_current_user
 from app.services.chat import answer as answers
-from app.services.chat import files, store
+from app.services.chat import files, store, styles
 from app.services.chat.tools import passages_of, plain_links, visible_owner
 from app.services.omniroute_service import load_values
 from app.services.storage_service import chat_storage, safe_content_type
@@ -62,6 +62,7 @@ class AskBody(BaseModel):
     file_ids: list[uuid.UUID] = Field(default=[], max_length=files.MAX_FILES)
     # The person agreed that files of an internal conversation go to this public model
     public_ok: bool = False
+    style_id: Optional[uuid.UUID] = None
 
 
 class RatingBody(BaseModel):
@@ -74,6 +75,19 @@ async def list_models(db: AsyncSession = Depends(get_db), _user: Employee = Depe
         {"model_id": m.model_id, "name": m.name, "in_house": m.in_house, "images": m.images}
         for m in chat_models(await load_values(db)) if m.ready
     ]
+
+
+@router.get("/choices")
+async def get_choices(db: AsyncSession = Depends(get_db), user: Employee = Depends(get_current_user)):
+    """The styles of answers that the person can choose, and what a new conversation starts with."""
+    offered = await styles.styles_for(db, access_of(user))
+    of_styles, of_models = await styles.preselected(db, user)
+    known, ready = {s.id for s in offered}, {m.model_id for m in chat_models(await load_values(db)) if m.ready}
+    return {
+        "styles": [{"id": str(s.id), "name": s.name} for s in offered],
+        "style_id": next((str(i) for i in of_styles if i in known), None),
+        "model_id": next((i for i in of_models if i in ready), None),
+    }
 
 
 @router.get("/conversations")
@@ -232,7 +246,9 @@ async def ask(
     text = body.text.replace("\x00", "").strip()
     if not text:
         raise HTTPException(400, "The question is empty.")
-    question = await store.ask(db, user, conversation_id, text, body.model_id, body.in_house, set(body.file_ids), body.public_ok)
+    question = await store.ask(
+        db, user, conversation_id, text, body.model_id, body.in_house, set(body.file_ids),
+        body.public_ok, body.style_id)
     await db.commit()
     # The answer can take minutes and must not keep this connection
     await db.close()

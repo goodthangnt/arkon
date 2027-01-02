@@ -230,6 +230,7 @@ export function AnswerView({
           )}
           <span className="ml-1.5 text-xs">
             {message.model_name} ({message.in_house ? t("Internal||model") : t("Public||model")})
+            {message.style_name && ` · ${message.style_name}`}
           </span>
           {message.rating && <span className="ml-1.5 text-xs">{t("Thank you. Administrators see only the number of ratings.")}</span>}
         </div>

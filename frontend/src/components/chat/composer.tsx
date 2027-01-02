@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n/provider";
 import { Icon, IconButton } from "./icon";
-import type { ChatFile, ChatModel } from "./types";
+import type { ChatFile, ChatModel, ChatStyle } from "./types";
 
 const FILE_TYPES = ".pdf,.docx,.xlsx,.png,.jpg,.jpeg,.webp"; // i18n-ignore: file types
 const MAX_CHARS = 4_000;
@@ -50,7 +50,7 @@ export function FileChip({
 }
 
 export function Composer({
-  input, text, onText, models, model, onModel, asked, canKeep, onAsked, files, uploads, fileCount, running, blocked, wide, first, error,
+  input, text, onText, models, model, onModel, styles, style, onStyle, asked, canKeep, onAsked, files, uploads, fileCount, running, blocked, wide, first, error,
   onAttach, onRemove, onSend, onStop,
 }: {
   input: RefObject<HTMLTextAreaElement | null>;
@@ -59,6 +59,10 @@ export function Composer({
   models: ChatModel[];
   model: ChatModel;
   onModel: (model: ChatModel) => void;
+  /** Ways of answering that the organization wrote. Null is the general one. */
+  styles: ChatStyle[];
+  style: string | null;
+  onStyle: (id: string | null) => void;
   /** A public model that waits for the agreement of the person, because the conversation has files. */
   asked: ChatModel | null;
   /** There is an internal model to stay with. */
@@ -138,7 +142,7 @@ export function Composer({
               }
             }}
           />
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <input
               ref={picker} type="file" multiple hidden accept={FILE_TYPES}
               onChange={(e) => {
@@ -150,6 +154,18 @@ export function Composer({
               icon="attach_file" label={t("Attach PDF, Word, Excel or an image, up to 20 MB")}
               onClick={() => picker.current?.click()}
             />
+            {styles.length > 0 && (
+              <select
+                aria-label={t("Choose the answer style")}
+                title={t("Choose the answer style")}
+                value={style ?? ""}
+                className="min-w-0 max-w-[210px] truncate rounded-md border border-border bg-card px-2 py-1.5 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onChange={(e) => onStyle(e.target.value || null)}
+              >
+                <option value="">{t("General answer")}</option>
+                {styles.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            )}
             <select
               aria-label={t("Choose the AI model")}
               value={model.model_id}

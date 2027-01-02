@@ -372,6 +372,10 @@
       "en": "Update chat models",
       "vi": "Đổi mô hình cho chat"
     },
+    "update_chat_styles": {
+      "en": "Update answer styles",
+      "vi": "Đổi kiểu trả lời của chat"
+    },
     "send": {
       "en": "Send",
       "vi": "Gửi"

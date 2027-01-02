@@ -406,5 +406,11 @@
   "An attached file is no longer stored. Attach it again in a new conversation.": "Một tệp đính kèm không còn được lưu. Hãy đính kèm lại trong cuộc trò chuyện mới.",
   "The AI model gave no answer. Ask again or choose another model.": "Mô hình AI không đưa ra câu trả lời. Hãy hỏi lại hoặc chọn mô hình khác.",
   "The answer could not be written because of an error in Arkon. Ask again.": "Arkon gặp lỗi nên chưa viết được câu trả lời. Hãy hỏi lại.",
-  "The server was restarted while it wrote this answer. Ask again.": "Máy chủ khởi động lại khi đang viết câu trả lời này. Hãy hỏi lại."
+  "The server was restarted while it wrote this answer. Ask again.": "Máy chủ khởi động lại khi đang viết câu trả lời này. Hãy hỏi lại.",
+  "This answer style is no longer offered. Choose another one.": "Kiểu trả lời này không còn được cung cấp. Hãy chọn kiểu khác.",
+  "The answer style could not be read. Try again or choose another one.": "Không đọc được kiểu trả lời. Hãy thử lại hoặc chọn kiểu khác.",
+  "The skill of this answer style has no text.": "Kỹ năng của kiểu trả lời này không có nội dung.",
+  "The text of this answer style is too long. At most 16,000 characters are possible.": "Nội dung của kiểu trả lời này quá dài. Tối đa 16.000 ký tự.",
+  "This AI model reads too little text for this answer style. Choose another model or style.": "Mô hình AI này đọc được quá ít chữ so với kiểu trả lời. Hãy chọn mô hình hoặc kiểu khác.",
+  "This skill is not ready yet.": "Kỹ năng này chưa sẵn sàng."
 }

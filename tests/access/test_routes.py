@@ -27,6 +27,7 @@ ROUTES = {
         DELETE /chat/conversations/{conversation_id}
         DELETE /chat/files/{file_id}
         GET /auth/me
+        GET /chat/choices
         GET /chat/conversations
         GET /chat/conversations/{conversation_id}
         GET /chat/files/{file_id}
@@ -153,6 +154,7 @@ ROUTES = {
         GET /settings/chat-models
         GET /settings/chat-models/offered
         GET /settings/chat-models/usage
+        GET /settings/chat-styles
         GET /settings/embeddings/catalog
         GET /settings/embeddings/jobs/{job_id}
         GET /settings/embeddings/status
@@ -191,6 +193,8 @@ ROUTES = {
         PUT /settings
         PUT /settings/chat-models
         PUT /settings/chat-models/search
+        PUT /settings/chat-styles/departments/{department_id}
+        PUT /settings/chat-styles/skills/{skill_id}
         PUT /settings/omniroute
         PUT /settings/search
     """,

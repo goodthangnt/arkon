@@ -1,5 +1,10 @@
 export type ChatModel = { model_id: string; name: string; in_house: boolean; images: boolean };
 
+export type ChatStyle = { id: string; name: string };
+
+/** What this person can choose, and what a new conversation starts with. */
+export type ChatChoices = { styles: ChatStyle[]; style_id: string | null; model_id: string | null };
+
 export type ChatSource = {
   n: number;
   kind: "page" | "source" | "file";
@@ -27,6 +32,8 @@ export type ChatMessage = {
   model_id: string | null;
   model_name: string | null;
   in_house: boolean | null;
+  style_id: string | null;
+  style_name: string | null;
   sources: ChatSource[];
   steps: ChatStep[];
   notices: ChatNotice[];

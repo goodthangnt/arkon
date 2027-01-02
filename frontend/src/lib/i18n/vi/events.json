@@ -197,6 +197,12 @@
         "Search model {0}: runs in-house: {1}": "Mô hình tìm kiếm {0}: chạy nội bộ: {1}"
       }
     },
+    "update_chat_styles:settings": {
+      "reason": {
+        "Answer style {0}: offered in the chat: {1}": "Kiểu trả lời {0}: dùng trong chat: {1}",
+        "Chat of {0}: answer style {1}, AI model {2}": "Chat của {0}: kiểu trả lời {1}, mô hình AI {2}"
+      }
+    },
     "send:chat_conversation": {
       "reason": {
         "{0} files to the public AI model {1}": "{0} tệp gửi tới mô hình AI công khai {1}"

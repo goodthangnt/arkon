@@ -9,7 +9,7 @@ the right for one of them, the answer is hidden as well and is not used for late
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Iterable
+from typing import Iterable, Optional
 
 from fastapi import HTTPException
 from sqlalchemy import and_, case, delete, exists, func, select, update
@@ -28,11 +28,13 @@ from app.database.models import (
 )
 from app.services.access import (
     Access,
+    access_of,
     document_clause,
     page_clause,
     usable_skill_clause,
 )
 from app.services.audit_service import log_audit
+from app.services.chat.styles import Style, find_style
 from app.services.omniroute_service import load_values
 
 MAX_QUESTION_CHARS = 4_000
@@ -79,6 +81,7 @@ def message_out(message: ChatMessage, hidden: bool = False) -> dict:
     out = {
         "id": str(message.id), "role": message.role, "text": message.text, "state": message.state,
         "error": message.error, "model_id": message.model_id, "model_name": message.model_name, "in_house": message.in_house,
+        "style_id": str(message.style_id) if message.style_id else None, "style_name": message.style_name,
         "sources": message.sources, "steps": message.steps, "notices": message.notices,
         "rating": message.rating, "hidden": hidden, "created_at": message.created_at,
     }
@@ -187,11 +190,12 @@ class Question:
     model: ChatModel
     files: list[ChatFile]
     earlier: list[ChatMessage]
+    style: Optional[Style] = None
 
 
 async def ask(
     db: AsyncSession, user: Employee, conversation_id: uuid.UUID, text: str, model_id: str, in_house: bool,
-    file_ids: set[uuid.UUID], public_ok: bool = False,
+    file_ids: set[uuid.UUID], public_ok: bool = False, style_id: Optional[uuid.UUID] = None,
 ) -> Question:
     """Store a question and an empty answer, or refuse it. The caller commits."""
     # One question of a person at a time
@@ -219,6 +223,8 @@ async def ask(
         # The person decided with the label that the page showed
         raise HTTPException(409, "This AI model is no longer marked as internal. Reload the page and choose again.")
 
+    style = await find_style(db, access_of(user), style_id) if style_id else None
+
     files = await files_of(db, conversation.id)
     if {f.id for f in files if f.message_id is None} != file_ids:
         raise HTTPException(409, "The attached files have changed. Reload the page.")
@@ -237,7 +243,8 @@ async def ask(
         id=uuid.uuid4(), conversation_id=conversation.id, position=position, role="user", text=text, created_at=now)
     answer = ChatMessage(
         id=uuid.uuid4(), conversation_id=conversation.id, position=position + 1, role="assistant", state="running",
-        model_id=model.model_id, model_name=model.name, in_house=model.in_house, alive_at=now, created_at=now)
+        model_id=model.model_id, model_name=model.name, in_house=model.in_house, alive_at=now, created_at=now,
+        style_id=style.id if style else None, style_name=style.name if style else None)
     db.add_all([question, answer, ChatQuestion(employee_id=user.id, asked_at=now)])
     await db.flush()
     await db.execute(
@@ -251,7 +258,7 @@ async def ask(
             db, user, "send", "chat_conversation", str(conversation.id),
             reason=f"{len(files)} files to the public AI model {model.name}",
         )
-    return Question(user.id, conversation.id, answer.id, text, model, files, earlier)
+    return Question(user.id, conversation.id, answer.id, text, model, files, earlier, style)
 
 
 # ---------------------------------------------------------------------------

@@ -12,7 +12,7 @@ import { ConversationList } from "./conversation-list";
 import { IconButton } from "./icon";
 import { SourcePanel } from "./source-panel";
 import type {
-  ChatFile, ChatMessage, ChatModel, ChatStep, Conversation, ConversationEntry, LiveAnswer, OpenSource,
+  ChatChoices, ChatFile, ChatMessage, ChatModel, ChatStep, Conversation, ConversationEntry, LiveAnswer, OpenSource,
 } from "./types";
 
 const HISTORY_KEY = "chat-history-hidden";
@@ -20,6 +20,8 @@ const POLL_MS = 1_500;
 const MAX_BYTES = 20 * 1024 * 1024;
 
 const EMPTY: Conversation = { id: "", title: "", messages: [], files: [] };
+
+const NO_CHOICES: ChatChoices = { styles: [], style_id: null, model_id: null };
 
 const reason = (e: unknown, other: string) => (e instanceof Error && e.message ? e.message : other);
 
@@ -69,6 +71,9 @@ export function ChatView({ id, onOpen }: { id: string | null; onOpen: (id: strin
   const { isAdmin } = useAuth();
   const [models, setModels] = useState<ChatModel[] | null>(null);
   const [modelId, setModelId] = useState<string | null>(null);
+  const [choices, setChoices] = useState(NO_CHOICES);
+  // Undefined until the person or an earlier answer decides; null is the general style
+  const [styleId, setStyleId] = useState<string | null | undefined>();
   const [asked, setAsked] = useState<ChatModel | null>(null);
   const [agreed, setAgreed] = useState("");
   const [entries, setEntries] = useState<ConversationEntry[] | null>(null);
@@ -97,7 +102,8 @@ export function ChatView({ id, onOpen }: { id: string | null; onOpen: (id: strin
   const fresh = id === null || (conversation !== null && conversation.messages.length === 0 && live?.conversationId !== id);
   const liveHere = live && live.conversationId === id ? live : null;
   const chosen = models?.find((m) => m.model_id === modelId) ?? null;
-  const model = chosen ?? models?.[0] ?? null;
+  const model = chosen ?? models?.find((m) => m.model_id === choices.model_id) ?? models?.[0] ?? null;
+  const style = choices.styles.find((s) => s.id === (styleId === undefined ? choices.style_id : styleId))?.id ?? null;
   const unsent = conversation?.files.filter((f) => f.message_id === null && !liveHere?.files.some((l) => l.id === f.id)) ?? [];
   const uploading = uploads.filter((u) => u.conversationId === (id ?? ""));
   const fileCount = (conversation?.files.length ?? 0) + uploading.length;
@@ -140,7 +146,10 @@ export function ChatView({ id, onOpen }: { id: string | null; onOpen: (id: strin
       setLoaded(found);
       setFailed(null);
       const last = found.messages.findLast((m) => m.role === "assistant");
-      if (withModel) setModelId(last?.model_id ?? null);
+      if (withModel) {
+        setModelId(last?.model_id ?? null);
+        setStyleId(last ? last.style_id : undefined);
+      }
     } catch (e) {
       if (shownId.current !== wanted) return forget();
       setError(reason(e, t("Action failed")));
@@ -154,7 +163,12 @@ export function ChatView({ id, onOpen }: { id: string | null; onOpen: (id: strin
     async function start() {
       void loadEntries();
       try {
-        setModels(await api<ChatModel[]>("/api/chat/models"));
+        // Together, so that nobody asks before the style of the department is there
+        const [offered, mine] = await Promise.all([
+          api<ChatModel[]>("/api/chat/models"), api<ChatChoices>("/api/chat/choices"),
+        ]);
+        setChoices(mine);
+        setModels(offered);
       } catch (e) {
         setError(reason(e, t("Action failed")));
       }
@@ -207,6 +221,7 @@ export function ChatView({ id, onOpen }: { id: string | null; onOpen: (id: strin
     if (next === null) {
       setLoaded(EMPTY);
       setModelId(null);
+      setStyleId(undefined);
       input.current?.focus({ preventScroll: true });
     }
     if (next !== id) onOpen(next);
@@ -216,6 +231,7 @@ export function ChatView({ id, onOpen }: { id: string | null; onOpen: (id: strin
   async function ensure(): Promise<string> {
     if (id) return id;
     if (model) setModelId(model.model_id);
+    setStyleId(style);
     creating.current ??= (async () => {
       const made = await api<{ id: string }>("/api/chat/conversations", { method: "POST", body: {} });
       if (shownId.current !== null) return made.id; // another one was opened in the meantime
@@ -302,7 +318,7 @@ export function ChatView({ id, onOpen }: { id: string | null; onOpen: (id: strin
     try {
       const events = apiStream(`/api/chat/conversations/${target}/messages`, {
         text: wanted, model_id: model.model_id, in_house: model.in_house, file_ids: sent.map((f) => f.id),
-        public_ok: agreed === `${target} ${model.model_id}`,
+        style_id: style, public_ok: agreed === `${target} ${model.model_id}`,
       }, controller.signal);
       for await (const { event, data } of events) {
         if (event === "start") {
@@ -489,6 +505,7 @@ export function ChatView({ id, onOpen }: { id: string | null; onOpen: (id: strin
         {model && models && (
           <Composer
             input={input} text={text} onText={setText} models={models} model={model} onModel={chooseModel}
+            styles={choices.styles} style={style} onStyle={setStyleId}
             asked={toConfirm} canKeep={internal !== null}
             onAsked={(yes) => {
               if (yes && toConfirm) {

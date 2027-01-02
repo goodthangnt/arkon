@@ -645,6 +645,13 @@ class Department(Base):
     )
     name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
     description: Mapped[Optional[str]] = mapped_column(Text)
+    chat_style_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("skills.id", ondelete="SET NULL", name="fk_departments_chat_style"),
+        comment="Preselected in the chat for the people of the department",
+    )
+    chat_model_id: Mapped[Optional[str]] = mapped_column(
+        String(300), comment="The same for the AI model. Empty for the general default",
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -860,6 +867,10 @@ class Skill(Base):
     is_system: Mapped[bool] = mapped_column(
         Boolean, default=False, nullable=False, server_default="false",
         comment="True for skills seeded from source code. Immutable via API.",
+    )
+    answer_style: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False, server_default="false",
+        comment="Offered in the chat, where its text then goes with every question",
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -1444,6 +1455,7 @@ class ChatMessage(Base):
         CheckConstraint("state IN ('running', 'done', 'stopped', 'failed')", name="ck_chat_messages_state"),
         CheckConstraint("rating IN (-1, 1)", name="ck_chat_messages_rating"),
         Index("ix_chat_messages_running", "alive_at", postgresql_where=text("state = 'running'")),
+        Index("ix_chat_messages_style", "style_id", postgresql_where=text("style_id IS NOT NULL")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -1457,6 +1469,9 @@ class ChatMessage(Base):
     model_id: Mapped[Optional[str]] = mapped_column(String(300))
     model_name: Mapped[Optional[str]] = mapped_column(String(300))
     in_house: Mapped[Optional[bool]] = mapped_column(Boolean)
+    style_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("skills.id", ondelete="SET NULL", name="fk_chat_messages_style"))
+    style_name: Mapped[Optional[str]] = mapped_column(String(200))
     used: Mapped[list] = mapped_column(
         JSONB, nullable=False, default=list, server_default="[]",
         comment="Everything that the tools returned, cited or not. Decides who may still see the answer")

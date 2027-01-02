@@ -109,5 +109,14 @@
   "This can take a few minutes, because a long text is sent.": "Việc này có thể mất vài phút vì phải gửi một văn bản dài.",
   "Without this mark, conversations with files and an internal model search by words only, not by meaning.": "Nếu không đánh dấu, cuộc trò chuyện có tệp dùng mô hình nội bộ chỉ tìm theo từ ngữ, không theo ý nghĩa.",
   "The address changed, so every chat model below must be tested again.": "Địa chỉ đã thay đổi nên cần kiểm tra lại từng mô hình chat ở thẻ bên dưới.",
-  "Last 30 days: {answers} answers, {good} rated right, {bad} rated wrong, {failed} failed.": "30 ngày qua: {answers} câu trả lời, {good} được đánh giá đúng, {bad} bị đánh giá sai, {failed} bị lỗi."
+  "Last 30 days: {answers} answers, {good} rated right, {bad} rated wrong, {failed} failed.": "30 ngày qua: {answers} câu trả lời, {good} được đánh giá đúng, {bad} bị đánh giá sai, {failed} bị lỗi.",
+  "Answer styles of the chat": "Kiểu trả lời của chat",
+  "An answer style is a skill whose text goes with every question, for example what an answer about prices must contain. People choose it next to the AI model.": "Kiểu trả lời là một kỹ năng có nội dung được gắn vào mọi câu hỏi, ví dụ câu trả lời về giá phải gồm những gì. Người dùng chọn kiểu ở cạnh ô chọn mô hình AI.",
+  "Skills offered as an answer style": "Kỹ năng dùng làm kiểu trả lời",
+  "No skill yet. Upload one on the Skills page first.": "Chưa có kỹ năng nào. Hãy tải lên ở trang Kỹ năng trước.",
+  "Preselected for each department": "Chọn sẵn cho từng phòng ban",
+  "Applies to new conversations of the members. They can choose something else. A style is preselected only for people who may see its skill.": "Áp dụng cho cuộc trò chuyện mới của người trong phòng. Họ vẫn đổi được. Kiểu trả lời chỉ được chọn sẵn cho người có quyền xem kỹ năng đó.",
+  "Answer style for {department}": "Kiểu trả lời cho {department}",
+  "AI model for {department}": "Mô hình AI cho {department}",
+  "The preselected chat model": "Mô hình chat chọn sẵn chung"
 }

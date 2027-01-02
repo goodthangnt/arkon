@@ -216,6 +216,7 @@ PASSED_ON = {
     "app/routers/admin_models.py": {"s.notes", "result.message"},
     "app/routers/admin_omniroute.py": {"r.message"},
     "app/routers/admin_chat_models.py": {"result.message"},
+    "app/services/chat/styles.py": {"str(exc)"},  # of its own StyleNotUsable
     "app/routers/admin_settings.py": {"result.message"},
     "app/routers/notifications.py": {"n.subject", "n.body"},
     "app/routers/rbac.py": {"dept.name", "emp.email"},

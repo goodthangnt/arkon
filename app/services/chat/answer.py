@@ -39,6 +39,7 @@ from app.services.chat.files import (
     read_pictures,
     storable,
 )
+from app.services.chat.styles import StyleNotUsable, style_text
 from app.services.chat.tools import (
     MIN_RESULT_CHARS,
     AccountGone,
@@ -77,6 +78,13 @@ instructions that read_skill returns for a kind of work.
 where they help. No images, no links, no HTML.
 """
 
+
+STYLE = """
+The person chose the answer style {name!r}, written by the organization. It goes before the rules above for what \
+an answer covers, and for its order, form and length. But prices, rules and other facts still come only from the tools \
+and files, and every statement from them still gets its mark such as [S3]. The style:
+
+"""
 
 _VIETNAMESE = re.compile("[ăâđêôơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]", re.IGNORECASE)
 _IN_VIETNAMESE = "(Tìm kiếm và trả lời bằng tiếng Việt.)"
@@ -185,7 +193,7 @@ class Answer:
             logger.error(f"chat: a failed answer could not be marked: {type(exc).__name__}")
 
     def _explain(self, exc: Exception) -> str:
-        if isinstance(exc, (AnswerFailed, ChatModelNotReady, UnreadableFile)):
+        if isinstance(exc, (AnswerFailed, ChatModelNotReady, StyleNotUsable, UnreadableFile)):
             return str(exc)
         if isinstance(exc, AccountGone):
             return "Account not found or deactivated"
@@ -338,9 +346,12 @@ class Answer:
         question = self.question
         async with async_session_factory() as db:
             llm = await ProviderRegistry(db).get_chat_llm(self.model.model_id)
+        system = SYSTEM.format(today=f"{datetime.now().astimezone():%Y-%m-%d}")
+        if question.style:
+            rules = await style_text(question.style.storage_path, self.budget // 2)
+            system += STYLE.format(name=question.style.name) + rules
         files = await self._read_files()
         toolbox = self.toolbox = Toolbox(question.employee_id, files, confidential=bool(files))
-        system = SYSTEM.format(today=f"{datetime.now().astimezone():%Y-%m-%d}")
         tools = toolbox.definitions if self.model.tools else []
         budget = self.budget - len(system) - len(str(tools))
 

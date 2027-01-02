@@ -77,6 +77,12 @@ An assistant does not have to call them by itself. If it overlooks a skill, name
 
 ---
 
+## Skills in the chat
+
+The chat can read every skill that the person may see, but the model decides whether it does. To make the text of a skill apply to every question, an administrator offers it as an answer style, see [CHAT.md](CHAT.md#for-administrators).
+
+---
+
 ## API reference
 
 | Method | Endpoint | Description |

@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { EmbeddingSettingsCard } from "@/components/settings/embedding-settings-card";
 import { OmniRouteCard, type OmniRoute } from "@/components/settings/omniroute-card";
 import { ChatModelsCard } from "@/components/settings/chat-models-card";
+import { ChatStylesCard } from "@/components/settings/chat-styles-card";
 import { SearchEngineCard } from "@/components/settings/search-engine-card";
 import { NotificationChannelsCard } from "@/components/settings/notification-channels-card";
 import {
@@ -126,6 +127,8 @@ export default function SettingsPage() {
         <SearchEngineCard revision={revision} />
 
         <ChatModelsCard revision={revision} />
+
+        <ChatStylesCard />
 
         <section className="flex flex-col gap-6">
           <button

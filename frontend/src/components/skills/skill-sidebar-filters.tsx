@@ -94,7 +94,7 @@ function FilterItem({ label, icon, active, onClick }: FilterItemProps) {
     >
       <span className={cn(
         "material-symbols-outlined text-sm transition-all duration-300",
-        active ? "scale-110" : "text-muted-foreground group-hover:text-primary/40"
+        active ? "scale-110" : "text-muted-foreground group-hover:text-primary"
       )}>
         {icon}
       </span>

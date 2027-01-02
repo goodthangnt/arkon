@@ -112,7 +112,7 @@ function ScopeLegendSection({ scopeCounts }: { scopeCounts: ScopeCount[] }) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("Filter scopes…")}
-            className="w-full h-6 pl-5 pr-5 text-[11px] rounded border border-input bg-background/70 focus:bg-background outline-none focus:border-primary transition-colors"
+            className="w-full h-6 pl-5 pr-5 text-[11px] rounded border border-input bg-background/70 focus:bg-background outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-colors"
           />
           {query && (
             <button

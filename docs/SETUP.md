@@ -238,10 +238,16 @@ Without these settings the portal shows a neutral mark. They need `docker-compos
 
 The folder holds two files:
 
-- `logo.png` for the sign-in pages and the sidebar. It is shown in a frame of 480 x 354.
+- `logo.png` for the sign-in pages and the sidebar. Use proportions of about 4:3, e.g. 480 x 354; a much wider logo does not fit the sidebar.
 - `icon.png` for the browser tab, square.
 
-Use values without spaces, because scripts may read the settings file as shell code. The folder and both files must be readable for others (`chmod -R a+rX`), because the frontend does not run as root. Recreate the `frontend` and `api` containers after a change.
+Use values without spaces, because scripts may read the settings file as shell code. The folder and both files must be readable for others (`chmod -R a+rX`), because the frontend does not run as root. It does not start at all when it cannot open the folder. Recreate the `frontend` and `api` containers after a change:
+
+```bash
+docker compose --env-file .env.docker -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build --force-recreate frontend api
+```
+
+`docker-compose.prod.yml` also needs `ARKON_TAG` and the other `ARKON_` variables that it names, and images built with that tag.
 
 ---
 

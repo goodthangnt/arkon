@@ -546,7 +546,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
               </button>
               <DropdownMenu>
                 <DropdownMenuTrigger
-                  className="h-7 w-7 flex items-center justify-center opacity-0 group-hover:opacity-100 hover:bg-muted rounded-md transition-all outline-none"
+                  className="h-7 w-7 flex items-center justify-center opacity-0 group-hover:opacity-100 hover:bg-muted rounded-md transition-all outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
                   title={t("Actions")}
                 >
                   <span className="material-symbols-outlined text-[18px]">more_vert</span>
@@ -621,7 +621,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
           <DropdownMenu>
             <DropdownMenuTrigger
               className={cn(
-                "h-7 w-7 flex items-center justify-center transition-all mr-1 hover:bg-muted rounded-md outline-none",
+                "h-7 w-7 flex items-center justify-center transition-all mr-1 hover:bg-muted rounded-md outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring",
                 isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
               )}
               title={t("Actions")}

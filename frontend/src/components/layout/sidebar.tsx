@@ -17,6 +17,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { NotificationBell } from "@/components/notifications/notification-bell";
 
 /* ─── Types ─── */
@@ -129,7 +130,7 @@ function SidebarNavItem({
     <Link
       href={item.href}
       className={cn(
-        "group relative flex items-center gap-2 rounded-md px-2 py-[5px] text-[13px] transition-colors duration-100",
+        "group relative flex items-center gap-2 rounded-md px-2 py-[5px] text-[13px] transition-colors max-md:py-2.5 max-md:text-sm duration-100",
         indented && "ml-3",
         active
           ? "bg-sidebar-accent font-semibold text-sidebar-accent-foreground"
@@ -249,7 +250,8 @@ function UserHeader({
 
 /* ─── Main Sidebar ─── */
 
-export function Sidebar() {
+/** Content of the sidebar, shared with the menu on small screens. */
+function SidebarContent() {
   const pathname = usePathname();
   const { user, isAdmin } = useAuth();
   const { t } = useI18n();
@@ -257,7 +259,7 @@ export function Sidebar() {
   const visibleSections = navSections.filter((s) => isAdmin || !s.adminsOnly);
 
   return (
-    <nav className="hidden md:flex flex-col h-full w-[240px] shrink-0 bg-sidebar border-r border-sidebar-border">
+    <>
       <div aria-hidden className="brand-line" />
       {/* Brand, then the user menu */}
       <div className="pt-2">
@@ -299,6 +301,41 @@ export function Sidebar() {
           {t("On-Premise · Internal")}
         </span>
       </div>
+    </>
+  );
+}
+
+export function Sidebar() {
+  return (
+    <nav className="hidden md:flex flex-col h-full w-[240px] shrink-0 bg-sidebar border-r border-sidebar-border">
+      <SidebarContent />
     </nav>
+  );
+}
+
+/** Opens the sidebar as a panel. Use the path as `key`, so that a new page closes it. */
+export function MobileMenu() {
+  const [open, setOpen] = useState(false);
+  const { t } = useI18n();
+
+  return (
+    <Sheet open={open} onOpenChange={setOpen}>
+      <SheetTrigger
+        aria-label={t("Menu")}
+        className="flex size-10 shrink-0 items-center justify-center rounded-md text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span className="material-symbols-outlined">menu</span>
+      </SheetTrigger>
+      <SheetContent side="left" showCloseButton={false} className="gap-0 bg-sidebar data-[side=left]:w-[280px]">
+        <SheetTitle className="sr-only">{t("Menu")}</SheetTitle>
+        <nav
+          className="flex min-h-0 flex-1 flex-col"
+          // A link to the page that is already open does not change the path
+          onClick={(e) => { if ((e.target as Element).closest("a")) setOpen(false); }}
+        >
+          <SidebarContent />
+        </nav>
+      </SheetContent>
+    </Sheet>
   );
 }

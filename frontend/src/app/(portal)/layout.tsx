@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import { BrandLogo } from "@/components/layout/brand";
 import { LanguageSwitch } from "@/components/layout/language-switch";
-import { Sidebar } from "@/components/layout/sidebar";
+import { MobileMenu, Sidebar } from "@/components/layout/sidebar";
 import { useI18n } from "@/lib/i18n/provider";
 
 export default function PortalLayout({
@@ -15,6 +15,7 @@ export default function PortalLayout({
 }) {
   const { user, loading } = useAuth();
   const router = useRouter();
+  const pathname = usePathname();
   const { t } = useI18n();
 
   useEffect(() => {
@@ -42,9 +43,10 @@ export default function PortalLayout({
     <div className="h-screen flex bg-background overflow-hidden">
       <Sidebar />
       <main className="flex-1 flex flex-col h-screen overflow-hidden min-w-0">
-        {/* Small screens have no sidebar and therefore no user menu */}
-        <div className="md:hidden flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2">
+        {/* Small screens have no sidebar; its content opens from the menu button */}
+        <div className="md:hidden flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-2 py-2">
           <div className="flex items-center gap-2">
+            <MobileMenu key={pathname} />
             <BrandLogo className="h-8" />
             <span className="font-heading text-sm font-semibold text-primary">{t("Knowledge Center")}</span>
           </div>

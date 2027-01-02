@@ -14,6 +14,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   for MCP clients, without a new image. Without them the portal looks neutral.
   The portal also has new colors and fonts, a reworked sidebar and sign-in page,
   and better contrast. See `docs/SETUP.md`.
+- **Menu on phones.** A button at the top opens all sections, the notifications
+  and the user menu. Before, small screens showed no navigation.
 - **Delete or retry many documents at once.** Tick documents on one page, or all
   documents of the filter that the account may change. The portal shows the
   progress, can stop after the current document, and names each one that failed.

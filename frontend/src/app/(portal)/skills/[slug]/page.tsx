@@ -387,9 +387,9 @@ export default function SkillDetailPage() {
         .markdown-content blockquote { padding: 0 1em; color: #636c76; border-left: .25em solid #d0d7de; margin-bottom: 16px; }
         .markdown-content table { border-spacing: 0; border-collapse: collapse; margin-top: 0; margin-bottom: 16px; width: 100%; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
         .markdown-content th, .markdown-content td { padding: 8px 16px; border: 1px solid var(--border); }
-        .markdown-content th { background-color: rgba(194, 101, 42, 0.05); font-weight: 700; }
+        .markdown-content th { background-color: rgba(22, 93, 154, 0.05); font-weight: 700; }
         .markdown-content tr { background-color: transparent; }
-        .markdown-content tr:nth-child(2n) { background-color: rgba(58, 48, 42, 0.02); }
+        .markdown-content tr:nth-child(2n) { background-color: rgba(27, 42, 56, 0.02); }
       `}</style>
 
       {activeContributionId && (
@@ -410,7 +410,7 @@ export default function SkillDetailPage() {
                   <button 
                     id="force-submit-button"
                     onClick={handleSubmitContribution}
-                    className="h-8 px-4 flex items-center justify-center bg-[#c2652a] text-white rounded-lg font-bold text-xs uppercase tracking-wider hover:opacity-90 shadow-lg transition-all"
+                    className="h-8 px-4 flex items-center justify-center bg-primary text-primary-foreground rounded-lg font-bold text-xs uppercase tracking-wider hover:opacity-90 shadow-lg transition-all"
                   >
                     {t("Contribute")}
                   </button>
@@ -499,7 +499,7 @@ export default function SkillDetailPage() {
                     variant="default" 
                     size="sm" 
                     onClick={() => setApproving(pendingContributions.find((c) => c.id === reviewContributionId) ?? null)}
-                    className="h-8 gap-2 bg-[#c2652a] text-white hover:opacity-90 shadow-lg transition-all font-bold"
+                    className="h-8 gap-2 bg-primary text-primary-foreground hover:opacity-90 shadow-lg transition-all font-bold"
                   >
                     <span className="material-symbols-outlined text-sm">check_circle</span>
                     {t("Approve & Merge")}

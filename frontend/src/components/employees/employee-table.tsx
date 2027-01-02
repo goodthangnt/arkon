@@ -145,7 +145,7 @@ export function EmployeeTable({
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder={t("Search by name or email...")}
-              className="h-9 pl-9 pr-3 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary/50 w-[280px] placeholder:text-muted-foreground/60"
+              className="h-9 pl-9 pr-3 text-sm rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary w-[280px] placeholder:text-muted-foreground"
             />
             {searchInput && (
               <button
@@ -249,7 +249,7 @@ export function EmployeeTable({
                         {t("Connected")}
                       </span>
                     ) : (
-                      <span className="text-xs text-muted-foreground/50">—</span>
+                      <span className="text-xs text-muted-foreground">—</span>
                     )}
                   </TableCell>
 

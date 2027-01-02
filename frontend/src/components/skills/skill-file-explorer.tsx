@@ -219,7 +219,7 @@ export function SkillFileExplorer({ skillId, version }: SkillFileExplorerProps) 
         >
           <span className={cn(
             "material-symbols-outlined text-[20px] shrink-0",
-            isSelected ? "text-primary" : "text-muted-foreground/60 group-hover:text-primary/70"
+            isSelected ? "text-primary" : "text-muted-foreground group-hover:text-primary/70"
           )}>
             {node.name.toLowerCase().endsWith(".md") ? "article" : node.is_text ? "description" : "draft"}
           </span>
@@ -255,8 +255,8 @@ export function SkillFileExplorer({ skillId, version }: SkillFileExplorerProps) 
               ))}
             </div>
           ) : files.length === 0 ? (
-            <div className="flex flex-col items-center justify-center h-40 opacity-40 text-center px-4">
-              <span className="material-symbols-outlined text-4xl mb-2">folder_open</span>
+            <div className="flex flex-col items-center justify-center h-40 text-center px-4">
+              <span className="material-symbols-outlined text-4xl mb-2 opacity-40">folder_open</span>
               <p className="text-xs font-medium">{t("No files available in this package.")}</p>
             </div>
           ) : (
@@ -341,9 +341,9 @@ export function SkillFileExplorer({ skillId, version }: SkillFileExplorerProps) 
             </div>
           </>
         ) : (
-          <div className="flex flex-col items-center justify-center h-full gap-6 opacity-30 bg-muted/5">
+          <div className="flex flex-col items-center justify-center h-full gap-6 bg-muted/5">
             <div className="w-32 h-32 rounded-full bg-primary/5 flex items-center justify-center animate-pulse">
-              <span className="material-symbols-outlined text-8xl text-primary/40">account_tree</span>
+              <span className="material-symbols-outlined text-8xl text-primary/40 opacity-30">account_tree</span>
             </div>
             <div className="text-center">
               <p className="text-2xl font-serif text-foreground">{t("Skill Explorer")}</p>

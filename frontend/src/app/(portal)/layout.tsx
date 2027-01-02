@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth";
+import { BrandLogo } from "@/components/layout/brand";
 import { LanguageSwitch } from "@/components/layout/language-switch";
 import { Sidebar } from "@/components/layout/sidebar";
 import { useI18n } from "@/lib/i18n/provider";
@@ -42,7 +43,13 @@ export default function PortalLayout({
       <Sidebar />
       <main className="flex-1 flex flex-col h-screen overflow-hidden min-w-0">
         {/* Small screens have no sidebar and therefore no user menu */}
-        <LanguageSwitch className="md:hidden justify-end px-4 pt-2" />
+        <div className="md:hidden flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-2">
+          <div className="flex items-center gap-2">
+            <BrandLogo className="h-8" />
+            <span className="font-heading text-sm font-semibold text-primary">{t("Knowledge Center")}</span>
+          </div>
+          <LanguageSwitch />
+        </div>
         <div className="p-6 md:p-8 lg:p-10 pt-4! w-full flex-1 min-h-0 flex flex-col gap-8 overflow-y-auto">
           {children}
         </div>

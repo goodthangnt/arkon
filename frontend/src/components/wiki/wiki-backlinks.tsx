@@ -109,12 +109,12 @@ export function WikiSidebarRight({ slug, page, linkSuffix = "" }: Props) {
           {/* Version & Date */}
           <div className="grid grid-cols-2 gap-2 text-xs">
             <div>
-              <p className="text-muted-foreground/60 mb-0.5">{t("Version")}</p>
+              <p className="text-muted-foreground mb-0.5">{t("Version")}</p>
               {/* i18n-ignore: version number */}
               <p className="text-foreground font-medium">v{page.version}</p>
             </div>
             <div>
-              <p className="text-muted-foreground/60 mb-0.5">{t("Updated")}</p>
+              <p className="text-muted-foreground mb-0.5">{t("Updated")}</p>
               <p className="text-foreground font-medium">
                 {formatDate(page.updated_at)}
               </p>
@@ -124,7 +124,7 @@ export function WikiSidebarRight({ slug, page, linkSuffix = "" }: Props) {
           {/* Knowledge Types */}
           {page.knowledge_type_slugs.length > 0 && (
             <div>
-              <p className="text-xs text-muted-foreground/60 mb-1.5">{t("Knowledge Types")}</p>
+              <p className="text-xs text-muted-foreground mb-1.5">{t("Knowledge Types")}</p>
               <div className="flex flex-wrap gap-1">
                 {page.knowledge_type_slugs.map((kt) => (
                   <span
@@ -141,7 +141,7 @@ export function WikiSidebarRight({ slug, page, linkSuffix = "" }: Props) {
           {/* Source documents */}
           {page.source_ids.length > 0 && (
             <div>
-              <p className="text-xs text-muted-foreground/60 mb-1.5">
+              <p className="text-xs text-muted-foreground mb-1.5">
                 {t("Source Documents ({n})", { n: page.source_ids.length })}
               </p>
               <Link

@@ -679,7 +679,7 @@ function ReviewConsole() {
                     <select
                       value={compareWithDraftId}
                       onChange={(e) => setCompareWithDraftId(e.target.value)}
-                      className="h-6 rounded border border-input bg-background px-1.5 text-[11px] focus:outline-none"
+                      className="h-6 rounded border border-input bg-background px-1.5 text-[11px] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <option value="">{t("Current page")}</option>
                       {drafts
@@ -834,7 +834,7 @@ function ReviewConsole() {
                         ? t("Tell the author why this was rejected…")
                         : t("Explain what to fix before resubmission…")
                     }
-                    className="w-full rounded-md border border-input bg-background px-2.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-ring/30 resize-none"
+                    className="w-full rounded-md border border-input bg-background px-2.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-ring resize-none"
                   />
                   <p className="text-[10px] text-muted-foreground">
                     {t("{n}/{min} characters minimum", { n: note.trim().length, min: MIN_NOTE_LENGTH })}

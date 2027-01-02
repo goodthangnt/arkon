@@ -10,17 +10,17 @@
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(194, 101, 42, 0.1);
+  background: rgba(22, 93, 154, 0.1);
   border-radius: 10px;
   transition: all 0.3s ease;
 }
 
 .custom-scrollbar:hover::-webkit-scrollbar-thumb {
-  background: rgba(194, 101, 42, 0.3);
+  background: rgba(22, 93, 154, 0.3);
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(194, 101, 42, 0.6);
+  background: rgba(22, 93, 154, 0.6);
 }
 
 .no-scrollbar::-webkit-scrollbar {

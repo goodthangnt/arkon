@@ -9,6 +9,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Your own logo and name.** `ARKON_BRAND_NAME` and `ARKON_BRAND_DIR` show the
+  brand of an organization in the portal, the browser tab and the sign-in page
+  for MCP clients, without a new image. Without them the portal looks neutral.
+  The portal also has new colors and fonts, a reworked sidebar and sign-in page,
+  and better contrast. See `docs/SETUP.md`.
 - **Delete or retry many documents at once.** Tick documents on one page, or all
   documents of the filter that the account may change. The portal shows the
   progress, can stop after the current document, and names each one that failed.

@@ -6,13 +6,13 @@ const TYPE_CONFIG: Record<
   WikiPageType,
   { icon: string; color: string; bg: string }
 > = {
-  entity: { icon: "article", color: "#c2652a", bg: "rgba(194,101,42,0.1)" },
-  concept: { icon: "article", color: "#8c7b6b", bg: "rgba(140,123,107,0.1)" },
-  topic: { icon: "article", color: "#6b8c7b", bg: "rgba(107,140,123,0.1)" },
-  source: { icon: "description", color: "#7b6b8c", bg: "rgba(123,107,140,0.1)" },
-  index: { icon: "list_alt", color: "#78706a", bg: "rgba(120,112,106,0.1)" },
-  log: { icon: "history", color: "#78706a", bg: "rgba(120,112,106,0.1)" },
-  hot: { icon: "local_fire_department", color: "#c2652a", bg: "rgba(194,101,42,0.1)" },
+  entity: { icon: "article", color: "#165d9a", bg: "rgba(22,93,154,0.1)" },
+  concept: { icon: "article", color: "#475569", bg: "rgba(71,85,105,0.1)" },
+  topic: { icon: "article", color: "#115e59", bg: "rgba(17,94,89,0.1)" },
+  source: { icon: "description", color: "#6d4ba3", bg: "rgba(109,75,163,0.1)" },
+  index: { icon: "list_alt", color: "#4a5b6b", bg: "rgba(74,91,107,0.1)" },
+  log: { icon: "history", color: "#4a5b6b", bg: "rgba(74,91,107,0.1)" },
+  hot: { icon: "local_fire_department", color: "#a21caf", bg: "rgba(162,28,175,0.1)" },
 };
 
 export function WikiTypeBadge({ type }: { type: string }) {
@@ -37,7 +37,7 @@ export function wikiTypeIcon(type: string): string {
 }
 
 export function wikiTypeColor(type: string): string {
-  return TYPE_CONFIG[type as WikiPageType]?.color ?? "#78706a";
+  return TYPE_CONFIG[type as WikiPageType]?.color ?? "#4a5b6b";
 }
 
 const GROUP_LABELS: Record<string, Message> = {

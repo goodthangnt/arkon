@@ -88,13 +88,13 @@ function FilterItem({ label, icon, active, onClick }: FilterItemProps) {
       className={cn(
         "flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm transition-all duration-300 group relative text-left",
         active 
-          ? "bg-primary/10 text-primary font-bold shadow-[0_2px_12px_rgba(194,101,42,0.1)]" 
+          ? "bg-primary/10 text-primary font-bold shadow-[0_2px_12px_rgba(22,93,154,0.1)]" 
           : "text-muted-foreground hover:bg-secondary/40 hover:text-foreground"
       )}
     >
       <span className={cn(
         "material-symbols-outlined text-sm transition-all duration-300",
-        active ? "scale-110" : "text-muted-foreground/30 group-hover:text-primary/40"
+        active ? "scale-110" : "text-muted-foreground group-hover:text-primary/40"
       )}>
         {icon}
       </span>

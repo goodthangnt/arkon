@@ -231,7 +231,7 @@ export function WikiAiCheckPanel({ status, results }: Props) {
                             </span>
                             <div className="flex-1 min-w-0">
                               <span>{desc.label}</span>
-                              <span className="ml-1.5 text-muted-foreground/70 text-[10px] uppercase tracking-wide">
+                              <span className="ml-1.5 text-muted-foreground text-[10px] uppercase tracking-wide">
                                 {desc.category}
                               </span>
                               {c.message && (

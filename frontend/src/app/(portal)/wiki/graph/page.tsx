@@ -161,7 +161,7 @@ export default function WikiGraphPage() {
 
           <div className="flex items-center gap-2">
             {/* Search */}
-            <div className="flex items-center gap-2 bg-background border border-border rounded-lg px-2.5 py-1.5">
+            <div className="flex items-center gap-2 bg-background border rounded-lg px-2.5 py-1.5 border-input focus-within:border-primary focus-within:ring-1 focus-within:ring-primary">
               <span className="material-symbols-outlined text-sm text-muted-foreground">search</span>
               <input
                 type="text"
@@ -198,14 +198,14 @@ export default function WikiGraphPage() {
                     className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs transition-all border"
                     style={{
                       background: active ? `${color}14` : "transparent",
-                      color: active ? color : "var(--color-muted-foreground, #78706a)",
+                      color: active ? color : "var(--color-muted-foreground, #4a5b6b)",
                       borderColor: active ? `${color}30` : "transparent",
                     }}
                     title={t(wikiTypeGroupLabel(type))}
                   >
                     <span
                       className="w-2 h-2 rounded-full shrink-0 transition-colors"
-                      style={{ background: active ? color : "var(--color-muted-foreground, #78706a)" }}
+                      style={{ background: active ? color : "var(--color-muted-foreground, #4a5b6b)" }}
                     />
                     <span className="material-symbols-outlined" style={{ fontSize: 12 }}>
                       {wikiTypeIcon(type)}

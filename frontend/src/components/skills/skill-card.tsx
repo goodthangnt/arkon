@@ -52,7 +52,7 @@ export function SkillCard({
       <div className="flex items-start justify-between mb-3 pr-6">
         <div className="flex items-center gap-2.5">
           <div className="w-6 h-6 rounded-md bg-secondary/40 flex items-center justify-center shrink-0 transition-colors group-hover:bg-secondary/60">
-            <span className="material-symbols-outlined text-muted-foreground/40 text-[16px] group-hover:scale-110 transition-transform duration-300">auto_awesome</span>
+            <span className="material-symbols-outlined text-muted-foreground text-[16px] group-hover:scale-110 transition-transform duration-300">auto_awesome</span>
           </div>
           <div>
             <h3
@@ -85,9 +85,9 @@ export function SkillCard({
               )}
               <span className={cn(
                 "text-[10px] uppercase font-bold",
-                skill.status === "active" ? "text-green-500" :
+                skill.status === "active" ? "text-green-600" :
                   skill.status === "deleting" ? "text-destructive animate-pulse" :
-                    "text-yellow-500"
+                    "text-yellow-600"
               )}>{label("skillStatus", skill.status)}</span>
             </div>
           </div>

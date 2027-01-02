@@ -180,7 +180,7 @@ export function KnowledgeTable({
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder={t("Search documents...")}
-              className="h-9 pl-9 pr-3 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary/50 w-[260px] placeholder:text-muted-foreground/60"
+              className="h-9 pl-9 pr-3 text-sm rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary w-[260px] placeholder:text-muted-foreground"
             />
             {searchInput && (
               <button
@@ -331,7 +331,7 @@ export function KnowledgeTable({
                           {source.knowledge_type_name}
                         </Badge>
                       ) : (
-                        <span className="text-xs text-muted-foreground/50">—</span>
+                        <span className="text-xs text-muted-foreground">—</span>
                       )}
                       {source.preserve_verbatim && (
                         <Badge
@@ -356,7 +356,7 @@ export function KnowledgeTable({
                         ))}
                       </div>
                     ) : (
-                      <span className="text-xs text-muted-foreground/50 italic">{t("Administrators only")}</span>
+                      <span className="text-xs text-muted-foreground italic">{t("Administrators only")}</span>
                     )}
                   </TableCell>
 
@@ -374,7 +374,7 @@ export function KnowledgeTable({
                         {source.wiki_page_count}
                       </span>
                     ) : (
-                      <span className="text-xs text-muted-foreground/50">—</span>
+                      <span className="text-xs text-muted-foreground">—</span>
                     )}
                   </TableCell>
 
@@ -383,7 +383,7 @@ export function KnowledgeTable({
                     {source.contributed_by_name ? (
                       <span className="text-xs text-muted-foreground">{source.contributed_by_name}</span>
                     ) : (
-                      <span className="text-xs text-muted-foreground/50">—</span>
+                      <span className="text-xs text-muted-foreground">—</span>
                     )}
                   </TableCell>
 

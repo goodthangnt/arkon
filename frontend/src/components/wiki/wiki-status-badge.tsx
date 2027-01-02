@@ -16,19 +16,19 @@ const STATUS_CONFIGS: Record<
 > = {
   seed: {
     description: msg("Early knowledge that was just added to the system."),
-    classes: "border-[#a8977e]/40 text-[#8a7a62] bg-[#a8977e]/8 hover:bg-[#a8977e]/15",
+    classes: "border-[#64748b]/40 text-[#475569] bg-[#64748b]/8 hover:bg-[#64748b]/15",
   },
   developing: {
     description: msg("Still growing as more documents are added."),
-    classes: "border-[#d4872e]/40 text-[#c07522] bg-[#d4872e]/8 hover:bg-[#d4872e]/15",
+    classes: "border-[#b45309]/40 text-[#92400e] bg-[#b45309]/8 hover:bg-[#b45309]/15",
   },
   mature: {
     description: msg("Well-supported knowledge that is mostly complete."),
-    classes: "border-[#2e8b8b]/40 text-[#1f7a7a] bg-[#2e8b8b]/8 hover:bg-[#2e8b8b]/15",
+    classes: "border-[#0e7490]/40 text-[#155e75] bg-[#0e7490]/8 hover:bg-[#0e7490]/15",
   },
   evergreen: {
     description: msg("Core knowledge that is lasting and highly reliable."),
-    classes: "border-[#3a8a3f]/40 text-[#2d7a32] bg-[#3a8a3f]/10 hover:bg-[#3a8a3f]/18",
+    classes: "border-[#15803d]/40 text-[#166534] bg-[#15803d]/10 hover:bg-[#15803d]/18",
   },
 };
 

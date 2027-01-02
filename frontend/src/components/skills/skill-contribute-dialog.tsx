@@ -143,7 +143,7 @@ export function SkillContributeDialog({ skillId, skillName, versions, department
             <DialogDescription className="font-manrope">
               {skillId
                 ? t("Propose changes to improve this skill.")
-                : t("Propose a brand new skill to the Arkon platform.")}
+                : t("Propose a brand new skill to the Knowledge Center.")}
             </DialogDescription>
           </DialogHeader>
 

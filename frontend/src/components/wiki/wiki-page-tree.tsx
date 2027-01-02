@@ -266,10 +266,10 @@ export function WikiPageTree({
         : "";
 
     const statusColors: Record<string, string> = {
-      seed: "bg-[#a8977e]/20 border-[#a8977e]/50",
-      developing: "bg-[#d4872e]/20 border-[#d4872e]/50",
-      mature: "bg-[#2e8b8b]/20 border-[#2e8b8b]/50",
-      evergreen: "bg-[#3a8a3f]/20 border-[#3a8a3f]/50",
+      seed: "bg-[#64748b] border-[#64748b]",
+      developing: "bg-[#b45309] border-[#b45309]",
+      mature: "bg-[#0e7490] border-[#0e7490]",
+      evergreen: "bg-[#15803d] border-[#15803d]",
     };
     const statusTitle = t("Status: {status}", { status: label("wikiStatus", page.status || "seed") });
 
@@ -326,7 +326,7 @@ export function WikiPageTree({
               e.stopPropagation();
               handleDelete(page);
             }}
-            className="shrink-0 mr-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-destructive text-destructive-foreground hover:bg-destructive/90 animate-pulse transition-colors"
+            className="shrink-0 mr-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-destructive text-white hover:bg-destructive/90 animate-pulse transition-colors"
             title={t("Click again to confirm delete \"{title}\"", { title: page.title })}
           >
             {t("Confirm")}
@@ -385,7 +385,7 @@ export function WikiPageTree({
 
       {/* Search */}
       <div className="px-3 py-2 border-b border-border">
-        <div className="flex items-center gap-2 bg-background border border-border rounded-lg px-2.5 py-1.5">
+        <div className="flex items-center gap-2 bg-background border rounded-lg px-2.5 py-1.5 border-input focus-within:border-primary focus-within:ring-1 focus-within:ring-primary">
           <span className="material-symbols-outlined text-sm text-muted-foreground">
             search
           </span>

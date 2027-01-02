@@ -97,7 +97,7 @@ export function WikiImage({
               target="_blank"
               rel="noopener noreferrer"
               download
-              className="text-primary underline underline-offset-2 hover:text-primary/80 shrink-0"
+              className="text-primary underline underline-offset-2 hover:text-primary/90 shrink-0"
             >
               {t("Download")}
             </a>

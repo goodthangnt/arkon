@@ -31,10 +31,10 @@ export function McpConnectionCard() {
         {t("MCP Connection")}
       </h3>
       <p className="text-xs text-muted-foreground mb-4">
-        {t("Connect Claude Desktop to Arkon with this config snippet.")}
+        {t("Connect Claude Desktop to the Knowledge Center with this config snippet.")}
       </p>
 
-      <div className="bg-[#3a302a] rounded-lg p-4 font-mono text-xs text-[#faf5ee] overflow-x-auto">
+      <div className="bg-foreground rounded-lg p-4 font-mono text-xs text-background overflow-x-auto">
         <pre>{configSnippet}</pre>
       </div>
 
@@ -42,7 +42,7 @@ export function McpConnectionCard() {
         variant="ghost"
         size="sm"
         onClick={handleCopy}
-        className="mt-3 text-primary hover:text-primary/80 text-xs"
+        className="mt-3 text-primary hover:text-primary/90 text-xs"
       >
         <span className="material-symbols-outlined text-sm mr-1">
           {copied ? "check" : "content_copy"}

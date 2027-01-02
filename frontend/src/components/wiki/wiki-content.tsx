@@ -213,7 +213,7 @@ export function WikiContent({
                   return (
                     <button
                       onClick={() => onWikiLinkClick(slug)}
-                      className="text-primary underline underline-offset-2 hover:text-primary/80 transition-colors"
+                      className="text-primary underline underline-offset-2 hover:text-primary/90 transition-colors"
                     >
                       {children}
                     </button>
@@ -222,7 +222,7 @@ export function WikiContent({
                 return (
                   <Link
                     href={`${href}${linkSuffix}`}
-                    className="text-primary underline underline-offset-2 hover:text-primary/80 transition-colors"
+                    className="text-primary underline underline-offset-2 hover:text-primary/90 transition-colors"
                   >
                     {children}
                   </Link>
@@ -233,7 +233,7 @@ export function WikiContent({
                   href={href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-primary underline underline-offset-2 hover:text-primary/80 transition-colors"
+                  className="text-primary underline underline-offset-2 hover:text-primary/90 transition-colors"
                 >
                   {children}
                 </a>

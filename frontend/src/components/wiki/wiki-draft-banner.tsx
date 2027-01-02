@@ -358,7 +358,7 @@ export function WikiDraftBanner({
           <select
             value={compareWithDraftId}
             onChange={(e) => setCompareWithDraftId(e.target.value)}
-            className="h-6 rounded border border-current/20 bg-white/60 dark:bg-black/20 px-1.5 text-[11px] focus:outline-none"
+            className="h-6 rounded border border-current/20 bg-white/60 dark:bg-black/20 px-1.5 text-[11px] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <option value="">{t("Current page")}</option>
             {drafts
@@ -418,7 +418,7 @@ export function WikiDraftBanner({
             onChange={(e) => setNote(e.target.value)}
             rows={3}
             placeholder={notePrompt}
-            className={`w-full rounded-lg border ${palette.tabBorder} bg-white/70 dark:bg-black/20 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-current/20 resize-none placeholder:opacity-60`}
+            className={`w-full rounded-lg border ${palette.tabBorder} bg-white/70 dark:bg-black/20 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-none placeholder:opacity-60`}
           />
           <p className={`text-[11px] ${palette.muted} mt-1`}>
             {t("{n}/{min} characters minimum", { n: note.trim().length, min: MIN_NOTE_LENGTH })}

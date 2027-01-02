@@ -79,7 +79,7 @@ export function SkillTable({
                 onSearch(val);
               }}
               placeholder={t("Search skills...")}
-              className="h-9 pl-9 pr-3 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary/50 w-[280px] placeholder:text-muted-foreground/60"
+              className="h-9 pl-9 pr-3 text-sm rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary w-[280px] placeholder:text-muted-foreground"
             />
             {searchInput && (
               <button
@@ -133,7 +133,7 @@ export function SkillTable({
                   <TableCell>
                     <div className="flex items-center gap-2.5 py-0.5">
                       <div className="w-6 h-6 rounded-md bg-secondary/40 flex items-center justify-center shrink-0 transition-colors group-hover:bg-secondary/60">
-                        <span className="material-symbols-outlined text-muted-foreground/40 text-[16px] group-hover:scale-110 transition-transform duration-300">auto_awesome</span>
+                        <span className="material-symbols-outlined text-muted-foreground text-[16px] group-hover:scale-110 transition-transform duration-300">auto_awesome</span>
                       </div>
                       <div className="flex items-center gap-2 min-w-0">
                         <span
@@ -198,7 +198,7 @@ export function SkillTable({
                       <span className={`w-2 h-2 rounded-full ${skill.status === "active" ? "bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.4)]" :
                         skill.status === "deleting" ? "bg-destructive animate-pulse" : "bg-yellow-500"
                         }`} />
-                      <span className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground/70">
+                      <span className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
                         {label("skillStatus", skill.status)}
                       </span>
                     </div>
@@ -215,7 +215,7 @@ export function SkillTable({
                   <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                     {skill.can_edit && (
                       <DropdownMenu>
-                        <DropdownMenuTrigger className="inline-flex items-center justify-center h-8 w-8 rounded-full hover:bg-secondary text-muted-foreground transition-colors focus:outline-none">
+                        <DropdownMenuTrigger className="inline-flex items-center justify-center h-8 w-8 rounded-full hover:bg-secondary text-muted-foreground transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                           <span className="material-symbols-outlined text-lg">more_vert</span>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end" className="w-40 rounded-xl shadow-xl border-border">

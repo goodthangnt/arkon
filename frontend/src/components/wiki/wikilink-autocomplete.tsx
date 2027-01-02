@@ -137,7 +137,7 @@ export function WikilinkAutocomplete({ pages, query, caret, onPick, onClose }: P
                     <p className="text-[11px] text-muted-foreground font-mono truncate">
                       {p.slug}
                       {p.scope_type && p.scope_type !== "global" && p.scope_name && (
-                        <span className="ml-1.5 text-muted-foreground/70">
+                        <span className="ml-1.5 text-muted-foreground">
                           · {p.scope_name}
                         </span>
                       )}

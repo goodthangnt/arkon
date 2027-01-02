@@ -370,11 +370,11 @@ export default function WikiPageViewer() {
                   >
                     {t("Wiki")}
                   </Link>
-                  <span className="material-symbols-outlined text-muted-foreground/50" style={{ fontSize: 14 }}>chevron_right</span>
+                  <span className="material-symbols-outlined text-muted-foreground" style={{ fontSize: 14 }}>chevron_right</span>
                   <span className="font-medium">
                     {t(wikiTypeGroupLabel(page.page_type))}
                   </span>
-                  <span className="material-symbols-outlined text-muted-foreground/50" style={{ fontSize: 14 }}>chevron_right</span>
+                  <span className="material-symbols-outlined text-muted-foreground" style={{ fontSize: 14 }}>chevron_right</span>
                   <span className="text-foreground font-semibold truncate max-w-[200px]">
                     {page.title || t("Document")}
                   </span>
@@ -536,7 +536,7 @@ export default function WikiPageViewer() {
                         </div>
                       ) : (
                         <div className="flex flex-col items-center justify-center p-12 text-center text-sm text-muted-foreground gap-3 min-h-[300px]">
-                          <span className="material-symbols-outlined text-4xl text-muted-foreground/60">draft</span>
+                          <span className="material-symbols-outlined text-4xl text-muted-foreground">draft</span>
                           <div className="font-semibold text-foreground">{t("This format cannot be previewed here")}</div>
                           <p className="text-xs max-w-sm">{t("\"{name}\" is not a PDF or an image. Click \"Download original\" to read it.", { name: sourceData.file_name })}</p>
                         </div>
@@ -581,7 +581,7 @@ export default function WikiPageViewer() {
                         {citations.map((c, idx) => (
                           <div key={c.id} className="rounded-xl border bg-card p-4 flex flex-col justify-between shadow-sm hover:shadow-md transition-shadow">
                             <div>
-                              <div className="flex items-center gap-1 text-[10px] text-muted-foreground/80 font-mono font-semibold mb-1 bg-black/[0.02] border rounded px-1.5 py-0.5 w-fit">
+                              <div className="flex items-center gap-1 text-[10px] text-muted-foreground font-mono font-semibold mb-1 bg-black/[0.02] border rounded px-1.5 py-0.5 w-fit">
                                 <span>{t("Citation [{n}]", { n: idx + 1 })}</span>
                               </div>
                               <h4 className="font-semibold text-sm line-clamp-2 text-foreground" title={c.title || c.file_name}>

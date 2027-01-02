@@ -34,7 +34,7 @@ export function StatusDot({ source }: { source: Source }) {
     <div className="flex flex-col gap-1">
       <div className="flex items-center gap-1.5">
         <span className={`w-2 h-2 rounded-full ${colors[status] || colors.pending}`} />
-        <span className={`text-xs ${highlight ? (status === "plan_ready" ? "text-blue-500 font-medium" : "text-orange-500 font-medium") : "text-muted-foreground"}`}>
+        <span className={`text-xs ${highlight ? (status === "plan_ready" ? "text-blue-700 font-medium" : "text-orange-700 font-medium") : "text-muted-foreground"}`}>
           {label("sourceStatus", status)}
         </span>
         {status === "processing" && source.progress !== undefined && (

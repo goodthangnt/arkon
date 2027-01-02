@@ -13,7 +13,7 @@ type SeriesPoint = { date: string; value: number | null };
 export function LineChart({
   data,
   height = 120,
-  color = "#2a7ec2",
+  color = "var(--chart-1)",
   label,
 }: {
   data: SeriesPoint[];
@@ -27,7 +27,7 @@ export function LineChart({
   const tick = (n: number) => formatNumber(n, { maximumFractionDigits: 0, useGrouping: false });
   if (!data.length) {
     return (
-      <div className="h-[120px] flex items-center justify-center text-xs text-muted-foreground/60">
+      <div className="h-[120px] flex items-center justify-center text-xs text-muted-foreground">
         {t("No data")}
       </div>
     );
@@ -74,13 +74,13 @@ export function LineChart({
           </circle>
         ))}
         {/* y-axis ticks */}
-        <text x={4} y={pad.top + 4} fontSize={9} fill="currentColor" fillOpacity={0.45}>{tick(max)}</text>
-        <text x={4} y={height - pad.bottom + 2} fontSize={9} fill="currentColor" fillOpacity={0.45}>{tick(min)}</text>
+        <text x={4} y={pad.top + 4} fontSize={9} fill="currentColor" fillOpacity={0.75}>{tick(max)}</text>
+        <text x={4} y={height - pad.bottom + 2} fontSize={9} fill="currentColor" fillOpacity={0.75}>{tick(min)}</text>
         {/* x labels: first + last */}
         {data.length > 0 && (
           <>
-            <text x={pad.left} y={height - 4} fontSize={9} fill="currentColor" fillOpacity={0.45}>{day(data[0].date)}</text>
-            <text x={width - pad.right} y={height - 4} fontSize={9} textAnchor="end" fill="currentColor" fillOpacity={0.45}>
+            <text x={pad.left} y={height - 4} fontSize={9} fill="currentColor" fillOpacity={0.75}>{day(data[0].date)}</text>
+            <text x={width - pad.right} y={height - 4} fontSize={9} textAnchor="end" fill="currentColor" fillOpacity={0.75}>
               {day(data[data.length - 1].date)}
             </text>
           </>
@@ -95,7 +95,7 @@ export function BarList({
   valueKey = "count",
   labelKey = "name",
   emptyText,
-  color = "#2a7ec2",
+  color = "var(--chart-1)",
   maxItems = 10,
 }: {
   items: Array<Record<string, unknown>>;
@@ -107,7 +107,7 @@ export function BarList({
 }) {
   const { t, formatNumber } = useI18n();
   if (!items?.length) {
-    return <div className="text-xs text-muted-foreground/60 px-1 py-3">{emptyText ?? t("No data")}</div>;
+    return <div className="text-xs text-muted-foreground px-1 py-3">{emptyText ?? t("No data")}</div>;
   }
   const sliced = items.slice(0, maxItems);
   const max = Math.max(1, ...sliced.map((i) => Number(i[valueKey] ?? 0)));

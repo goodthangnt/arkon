@@ -762,7 +762,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
                     <div className="flex h-full divide-x divide-border">
                       <div className="flex-1 overflow-hidden bg-muted/5">
                         <textarea
-                          className="w-full h-full p-6 md:p-8 font-mono text-[13px] bg-transparent outline-none resize-none no-scrollbar"
+                          className="w-full h-full p-6 md:p-8 font-mono text-[13px] bg-transparent outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset resize-none no-scrollbar"
                           value={content}
                           onChange={(e) => setContent(e.target.value)}
                           placeholder={t("Enter markdown here...")}
@@ -776,7 +776,7 @@ export function SkillEditor({ contributionId, onSubmitted, onStatusChange, mode 
                     </div>
                   ) : isEditMode ? (
                     <textarea
-                      className="w-full h-full p-6 md:p-8 font-mono text-[13px] bg-transparent outline-none resize-none no-scrollbar"
+                      className="w-full h-full p-6 md:p-8 font-mono text-[13px] bg-transparent outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset resize-none no-scrollbar"
                       value={content}
                       onChange={(e) => setContent(e.target.value)}
                       placeholder={t("Enter code or markdown here...")}
@@ -859,7 +859,7 @@ function DiffViewer({ original, modified }: { original: string; modified: string
               newLineCount++;
               return (
                 <div key={`${i}-${j}`} className="flex hover:bg-muted/30 group border-b border-border/10">
-                  <div className="w-[100px] flex shrink-0 border-r border-border/30 bg-muted/10 text-[10px] text-muted-foreground/50 select-none">
+                  <div className="w-[100px] flex shrink-0 border-r border-border/30 bg-muted/10 text-[10px] text-muted-foreground select-none">
                     <span className="w-1/2 text-right pr-2 py-1">{oldLineCount}</span>
                     <span className="w-1/2 text-right pr-2 py-1">{newLineCount}</span>
                   </div>
@@ -869,8 +869,8 @@ function DiffViewer({ original, modified }: { original: string; modified: string
             } else if (part.removed) {
               oldLineCount++;
               return (
-                <div key={`${i}-${j}`} className="flex bg-destructive/10 border-b border-destructive/20 text-destructive-foreground group">
-                  <div className="w-[100px] flex shrink-0 border-r border-destructive/20 bg-destructive/20 text-[10px] text-destructive-foreground/60 select-none">
+                <div key={`${i}-${j}`} className="flex bg-destructive/10 border-b border-destructive/20 text-foreground group">
+                  <div className="w-[100px] flex shrink-0 border-r border-destructive/20 bg-destructive/20 text-[10px] text-foreground/80 select-none">
                     <span className="w-1/2 text-right pr-2 py-1">{oldLineCount}</span>
                     <span className="w-1/2 text-right pr-2 py-1">-</span>
                   </div>
@@ -884,7 +884,7 @@ function DiffViewer({ original, modified }: { original: string; modified: string
               newLineCount++;
               return (
                 <div key={`${i}-${j}`} className="flex bg-emerald-500/10 border-b border-emerald-500/20 text-emerald-900 group">
-                  <div className="w-[100px] flex shrink-0 border-r border-emerald-500/20 bg-emerald-500/20 text-[10px] text-emerald-900/60 select-none">
+                  <div className="w-[100px] flex shrink-0 border-r border-emerald-500/20 bg-emerald-500/20 text-[10px] text-emerald-900 select-none">
                     <span className="w-1/2 text-right pr-2 py-1">-</span>
                     <span className="w-1/2 text-right pr-2 py-1">{newLineCount}</span>
                   </div>

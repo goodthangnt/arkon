@@ -300,7 +300,7 @@ export function MarkdownEditor({
                 }
               }, 150);
             }}
-            className={`w-full ${minHeightClass} resize-y p-4 font-mono text-sm leading-6 bg-background text-foreground focus:outline-none placeholder:text-muted-foreground`}
+            className={`w-full ${minHeightClass} resize-y p-4 font-mono text-sm leading-6 bg-background text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset placeholder:text-muted-foreground`}
             placeholder={placeholder ?? t("Write markdown here...")}
             spellCheck={false}
             onKeyDown={(e) => {

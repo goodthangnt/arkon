@@ -45,22 +45,22 @@ type Props = {
   onNodeClick?: (slug: string) => void;
 };
 
-const EDGE_COLOR = "rgba(120,112,106,0.35)";
-const EDGE_HIGHLIGHT = "#c2652a";
-const LABEL_COLOR = "#3a302a";
-const BG_COLOR = "#faf5ee";
+const EDGE_COLOR = "rgba(74,91,107,0.35)";
+const EDGE_HIGHLIGHT = "#165d9a";
+const LABEL_COLOR = "#1b2a38";
+const BG_COLOR = "#f5f8fb";
 
 const SCOPE_COLORS: Record<string, string> = {
-  global: "#bfa88f",
-  department: "#c2652a",
-  project: "#d38b80",
+  global: "#64748b",
+  department: "#165d9a",
+  project: "#6d4ba3",
 };
 
 const STATUS_COLORS: Record<string, string> = {
-  seed: "#a8977e",
-  developing: "#d4872e",
-  mature: "#2e8b8b",
-  evergreen: "#3a8a3f",
+  seed: "#64748b",
+  developing: "#b45309",
+  mature: "#0e7490",
+  evergreen: "#15803d",
 };
 
 function getNodeColor(n: Node, mode: "scope" | "status"): string {
@@ -94,7 +94,7 @@ function ScopeLegendSection({ scopeCounts }: { scopeCounts: ScopeCount[] }) {
     <>
       <div className="mt-2 pt-2 border-t border-border/50 mb-1.5 font-semibold text-foreground text-xs flex items-center justify-between gap-2">
         <span>{t("Scope")}</span>
-        <span className="text-[10px] font-normal text-muted-foreground/70 tabular-nums">
+        <span className="text-[10px] font-normal text-muted-foreground tabular-nums">
           {showFilter && query
             ? `${visible.length}/${scopeCounts.length}`
             : scopeCounts.length}
@@ -103,7 +103,7 @@ function ScopeLegendSection({ scopeCounts }: { scopeCounts: ScopeCount[] }) {
       {showFilter && (
         <div className="mb-1.5 relative">
           <span
-            className="material-symbols-outlined absolute left-1.5 top-1/2 -translate-y-1/2 text-muted-foreground/60 pointer-events-none"
+            className="material-symbols-outlined absolute left-1.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
             style={{ fontSize: 12 }}
           >
             search
@@ -112,13 +112,13 @@ function ScopeLegendSection({ scopeCounts }: { scopeCounts: ScopeCount[] }) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("Filter scopes…")}
-            className="w-full h-6 pl-5 pr-5 text-[11px] rounded border border-border/60 bg-background/70 focus:bg-background outline-none focus:border-primary/40 transition-colors"
+            className="w-full h-6 pl-5 pr-5 text-[11px] rounded border border-input bg-background/70 focus:bg-background outline-none focus:border-primary transition-colors"
           />
           {query && (
             <button
               type="button"
               onClick={() => setQuery("")}
-              className="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground/60 hover:text-foreground"
+              className="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
               aria-label={t("Clear filter")}
             >
               <span className="material-symbols-outlined" style={{ fontSize: 12 }}>
@@ -134,7 +134,7 @@ function ScopeLegendSection({ scopeCounts }: { scopeCounts: ScopeCount[] }) {
         }`}
       >
         {visible.length === 0 ? (
-          <p className="text-[11px] text-muted-foreground/60 italic px-1 py-0.5">
+          <p className="text-[11px] text-muted-foreground italic px-1 py-0.5">
             {t("No matching scopes.")}
           </p>
         ) : (
@@ -154,7 +154,7 @@ function ScopeLegendSection({ scopeCounts }: { scopeCounts: ScopeCount[] }) {
                   : "public"}
               </span>
               <span className="text-muted-foreground truncate">{label}</span>
-              <span className="text-muted-foreground/60 ml-auto tabular-nums">{count}</span>
+              <span className="text-muted-foreground ml-auto tabular-nums">{count}</span>
             </div>
           ))
         )}
@@ -443,7 +443,7 @@ export function WikiGraph({
       // Border.
       ctx.lineWidth = isCenter ? 2.5 : isHovered ? 2 : 1;
       ctx.strokeStyle = isCenter
-        ? "#3a302a"
+        ? LABEL_COLOR
         : isHovered
           ? color
           : "rgba(255,255,255,0.85)";
@@ -481,7 +481,7 @@ export function WikiGraph({
       const s = typeof l.source === "string" ? l.source : l.source.id;
       const t = typeof l.target === "string" ? l.target : l.target.id;
       const hot = s === hovered || t === hovered;
-      return hot ? EDGE_HIGHLIGHT : "rgba(120,112,106,0.08)";
+      return hot ? EDGE_HIGHLIGHT : "rgba(74,91,107,0.08)";
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [hoverVersion]
@@ -663,8 +663,8 @@ export function WikiGraph({
               left: Math.min(tooltip.x + 12, dimensions.w - 220),
               top: Math.max(tooltip.y - 8, 8),
               background: "var(--color-card, #fff)",
-              color: "var(--color-foreground, #3a302a)",
-              border: "1px solid var(--color-border, rgba(216,208,200,0.6))",
+              color: "var(--color-foreground, #1b2a38)",
+              border: "1px solid var(--color-border, #d5dee7)",
               maxWidth: 220,
             }}
           >
@@ -724,7 +724,7 @@ export function WikiGraph({
                         }}
                       />
                       <span className="text-muted-foreground">{label("wikiStatus", status)}</span>
-                      <span className="text-muted-foreground/60 ml-auto tabular-nums">
+                      <span className="text-muted-foreground ml-auto tabular-nums">
                         {statusCounts[status] ?? 0}
                       </span>
                     </div>
@@ -763,7 +763,7 @@ export function WikiGraph({
                         {iconMap[scope]}
                       </span>
                       <span className="text-muted-foreground">{label("scope", scope)}</span>
-                      <span className="text-muted-foreground/60 ml-auto tabular-nums">
+                      <span className="text-muted-foreground ml-auto tabular-nums">
                         {scopeTypeCounts[scope] ?? 0}
                       </span>
                     </div>

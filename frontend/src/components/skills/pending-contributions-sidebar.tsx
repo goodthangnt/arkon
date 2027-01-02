@@ -96,11 +96,11 @@ export function PendingContributionsSidebar({
               </span>
             </div>
             <div className="flex items-center gap-2 w-full">
-              <span className="text-[10px] text-muted-foreground/60 truncate font-medium">
+              <span className="text-[10px] text-muted-foreground truncate font-medium">
                 {t("by {name}", { name: c.contributor_name })}
               </span>
               <span className="text-[10px] text-muted-foreground/30">•</span>
-              <span className="text-[10px] text-muted-foreground/40 font-medium">
+              <span className="text-[10px] text-muted-foreground font-medium">
                 {formatDateTime(c.created_at)}
               </span>
             </div>

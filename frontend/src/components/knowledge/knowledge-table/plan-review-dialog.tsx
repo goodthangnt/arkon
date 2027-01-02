@@ -266,7 +266,7 @@ export function PlanReviewDialog({
             onChange={(e) => setReviewNote(e.target.value)}
             placeholder={t("Feedback or correction for the AI (e.g. 'Page X already exists, it should be UPDATE not CREATE'). Required to regenerate.")}
             disabled={isRegenerating}
-            className="w-full text-sm rounded-lg border border-border bg-background px-3 py-2 resize-none h-16 focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary/50 disabled:opacity-60"
+            className="w-full text-sm rounded-lg border border-input bg-background px-3 py-2 resize-none h-16 focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary disabled:opacity-60"
           />
           <p className="text-[11px] text-muted-foreground">
             {rich("Write feedback then click {regenerate} to have AI redo the plan, or click {approve} to proceed as-is.", {

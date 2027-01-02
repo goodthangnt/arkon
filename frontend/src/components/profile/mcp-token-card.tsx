@@ -61,7 +61,7 @@ export function McpTokenCard() {
             {t("MCP Token")}
           </h3>
           <p className="text-xs text-muted-foreground">
-            {t("Connect your Claude Desktop to Arkon")}
+            {t("Connect your Claude Desktop to the Knowledge Center")}
           </p>
         </div>
       </div>
@@ -69,7 +69,7 @@ export function McpTokenCard() {
       {token ? (
         /* Token was just generated — show it */
         <div className="flex flex-col gap-3">
-          <div className="bg-[#3a302a] rounded-lg p-3 font-mono text-xs text-[#faf5ee] break-all">
+          <div className="bg-foreground rounded-lg p-3 font-mono text-xs text-background break-all">
             {token}
           </div>
           <div className="flex gap-2">

@@ -88,7 +88,7 @@ export function MySkillContributions({ onEdit, onRefreshNeeded, departments, ref
           {t("Your Active Drafts & Proposals")}
         </h3>
         <div className="flex items-center gap-3">
-          <span className="text-[11px] font-bold text-muted-foreground/60 uppercase tracking-tight">
+          <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-tight">
             {contributions.length === 1
               ? t("{n} proposal", { n: contributions.length })
               : t("{n} proposals", { n: contributions.length })}
@@ -168,7 +168,7 @@ export function MySkillContributions({ onEdit, onRefreshNeeded, departments, ref
                         c.status === "pending" ? "bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.4)]" :
                           "bg-destructive shadow-[0_0_8px_rgba(239,68,68,0.4)]"
                     )} />
-                    <span className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground/70">
+                    <span className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
                       {label("draftStatus", c.status)}
                     </span>
                   </div>
@@ -182,7 +182,7 @@ export function MySkillContributions({ onEdit, onRefreshNeeded, departments, ref
 
                 <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                   <DropdownMenu>
-                    <DropdownMenuTrigger className="inline-flex items-center justify-center h-8 w-8 rounded-full hover:bg-secondary text-muted-foreground transition-colors focus:outline-none">
+                    <DropdownMenuTrigger className="inline-flex items-center justify-center h-8 w-8 rounded-full hover:bg-secondary text-muted-foreground transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                       <span className="material-symbols-outlined text-lg">more_vert</span>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-40 rounded-xl shadow-xl border-border">

@@ -465,7 +465,7 @@ function ContentTab({ data, onExport }: { data: SectionResponse | null; onExport
     <div className="space-y-4">
       <div className="grid md:grid-cols-2 gap-4">
         <Card title={t("Pages updated per day")}><LineChart data={seriesPoints(data, "wiki.pages.updated")} /></Card>
-        <Card title={t("Revisions per day")}><LineChart data={seriesPoints(data, "wiki.revisions.daily")} color="#c2652a" /></Card>
+        <Card title={t("Revisions per day")}><LineChart data={seriesPoints(data, "wiki.revisions.daily")} color="var(--chart-1)" /></Card>
         <Card title={t("Stale pages (>30d, snapshot)")}><LineChart data={seriesPoints(data, "wiki.pages.stale_30d")} color="#a04848" /></Card>
         <Card title={t("Orphan pages (snapshot)")}><LineChart data={seriesPoints(data, "wiki.pages.orphan")} color="#8a6dba" /></Card>
       </div>
@@ -502,7 +502,7 @@ function ContributionTab({ data, onExport }: { data: SectionResponse | null; onE
           <LineChart data={seriesPoints(data, "draft.approved")} color="#3d8a4e" label={label("draftStatus", "approved")} />
           <LineChart data={seriesPoints(data, "draft.rejected")} color="#a04848" label={label("draftStatus", "rejected")} />
         </Card>
-        <Card title={t("Pending drafts (snapshot)")}><LineChart data={seriesPoints(data, "draft.pending")} color="#c2652a" /></Card>
+        <Card title={t("Pending drafts (snapshot)")}><LineChart data={seriesPoints(data, "draft.pending")} color="var(--chart-1)" /></Card>
         <Card title={t("Avg time-to-review (seconds)")}>
           <LineChart data={seriesPoints(data, "draft.time_to_review_avg_seconds")} />
         </Card>
@@ -636,7 +636,7 @@ function DiagnosticsTab({ data, loading }: { data: LintResponse | null; loading?
           <div className="mt-0.5 text-xs text-muted-foreground">{t("Broken internal links pointing to non-existent wiki pages.")}</div>
         </div>
 
-        <div className={`rounded-xl border p-4 ${orphans.length > 0 ? "border-[#c2652a]/20 bg-[#c2652a]/5" : "border-border bg-card"}`}>
+        <div className={`rounded-xl border p-4 ${orphans.length > 0 ? "border-primary/20 bg-primary/5" : "border-border bg-card"}`}>
           <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-muted-foreground">
             <span className="material-symbols-outlined text-[16px] text-amber-600">article</span>
             <span>{t("Orphan Pages")}</span>
@@ -659,7 +659,7 @@ function DiagnosticsTab({ data, loading }: { data: LintResponse | null; loading?
         <div className="rounded-xl border border-emerald-500/20 bg-emerald-50/30 p-8 text-center text-sm text-emerald-800 flex flex-col items-center justify-center gap-2">
           <span className="material-symbols-outlined text-4xl text-emerald-600">check_circle</span>
           <div className="font-semibold text-base">{t("Knowledge Base is perfectly healthy!")}</div>
-          <p className="text-xs text-emerald-700/80 max-w-md">{t("No dead links, orphan pages, or logical contradictions were detected in your flat wiki workspace.")}</p>
+          <p className="text-xs text-emerald-700 max-w-md">{t("No dead links, orphan pages, or logical contradictions were detected in your flat wiki workspace.")}</p>
         </div>
       ) : (
         <div className="space-y-6">
@@ -713,10 +713,10 @@ function DiagnosticsTab({ data, loading }: { data: LintResponse | null; loading?
           {/* Orphan Pages Panel */}
           {orphans.length > 0 && (
             <div className="rounded-xl border bg-card overflow-hidden">
-              <div className="flex items-center gap-2 px-4 py-3 border-b bg-[#c2652a]/5">
-                <span className="material-symbols-outlined text-[18px] text-[#c2652a]">article</span>
-                <div className="text-sm font-medium text-[#c2652a]">{t("Orphan Pages")}</div>
-                <span className="ml-auto text-xs font-mono px-2 py-0.5 rounded-full bg-[#c2652a]/10 text-[#c2652a] font-semibold">{orphans.length === 1 ? t("{n} page", { n: 1 }) : t("{n} pages", { n: orphans.length })}</span>
+              <div className="flex items-center gap-2 px-4 py-3 border-b bg-primary/5">
+                <span className="material-symbols-outlined text-[18px] text-primary">article</span>
+                <div className="text-sm font-medium text-primary">{t("Orphan Pages")}</div>
+                <span className="ml-auto text-xs font-mono px-2 py-0.5 rounded-full bg-primary/10 text-primary font-semibold">{orphans.length === 1 ? t("{n} page", { n: 1 }) : t("{n} pages", { n: orphans.length })}</span>
               </div>
               <table className="w-full text-sm">
                 <thead className="text-[11px] uppercase tracking-wide text-muted-foreground bg-black/[0.02]">

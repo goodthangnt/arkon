@@ -139,7 +139,7 @@ function renderWordDiff(oldLine: string, newLine: string): React.ReactNode {
 function HiddenLines({ count }: { count: number }) {
   const { t } = useI18n();
   return (
-    <div className="text-muted-foreground/60 text-center py-1 select-none">
+    <div className="text-muted-foreground text-center py-1 select-none">
       ··· {count === 1 ? t("{n} unchanged line", { n: count }) : t("{n} unchanged lines", { n: count })} ···
     </div>
   );
@@ -182,8 +182,8 @@ export function WikiDraftDiff({
         if (c.kind === "equal") {
           if (c.hidden) return <HiddenLines key={i} count={c.hidden} />;
           return (
-            <div key={i} className="text-muted-foreground/70 px-2 whitespace-pre-wrap">
-              <span className="text-muted-foreground/40 mr-2 select-none">·</span>
+            <div key={i} className="text-muted-foreground px-2 whitespace-pre-wrap">
+              <span className="text-muted-foreground mr-2 select-none">·</span>
               {c.text || " "}
             </div>
           );
@@ -267,8 +267,8 @@ function renderHunkLine(c: LineChange, key: number) {
   if (c.kind === "equal") {
     if (c.hidden) return <HiddenLines key={key} count={c.hidden} />;
     return (
-      <div key={key} className="text-muted-foreground/70 px-2 whitespace-pre-wrap">
-        <span className="text-muted-foreground/40 mr-2 select-none">·</span>
+      <div key={key} className="text-muted-foreground px-2 whitespace-pre-wrap">
+        <span className="text-muted-foreground mr-2 select-none">·</span>
         {c.text || " "}
       </div>
     );

@@ -189,7 +189,7 @@ export function ModelCatalogCard({
                   </div>
                 )}
                 {spec.notes && (
-                  <p className="text-[11px] text-muted-foreground/80 mt-1 italic">{serverText(spec.notes)}</p>
+                  <p className="text-[11px] text-muted-foreground mt-1 italic">{serverText(spec.notes)}</p>
                 )}
               </div>
             </label>

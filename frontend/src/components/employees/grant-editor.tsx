@@ -31,7 +31,7 @@ export function grantLabel(role: string, grant: Grant) {
 type Named = { id: string; name: string };
 
 const SELECT =
-  "h-8 w-full min-w-36 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50";
+  "h-8 w-full min-w-36 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring";
 
 export function GrantEditor({ role, departments, types, value, onChange }: {
   role: Role;

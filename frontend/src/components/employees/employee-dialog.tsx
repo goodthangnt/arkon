@@ -97,7 +97,7 @@ export function EmployeeDialog({
         email,
         role,
         grants: toGrantList(grants),
-        blocked_skill_ids: role === "admin" ? [] : blockedSkillIds,
+        ...(role !== "admin" && { blocked_skill_ids: blockedSkillIds }),
         department_ids: deptIds,
       };
       if (password) body.password = password;

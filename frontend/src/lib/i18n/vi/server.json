@@ -202,7 +202,7 @@
   "Missing mandatory SKILL.md file in ZIP package.": "Tệp ZIP thiếu SKILL.md.",
   "Invalid or corrupted ZIP file.": "Tệp ZIP không hợp lệ hoặc bị hỏng.",
   "Validation error: {0}": "Lỗi kiểm tra tệp: {0}",
-  "Metadata updated, content unchanged.": "Đã cập nhật thông tin, nội dung không đổi.",
+  "The content is the same, so nothing was changed.": "Nội dung giống bản hiện có nên không thay đổi gì.",
   "Duplicate skill names detected": "Có kỹ năng trùng tên",
   "Filename mismatch. Expected '{0}.zip', got '{1}'.": "Tên tệp không khớp. Cần “{0}.zip”, nhận được “{1}”.",
   "Content unchanged. No new version created.": "Nội dung không đổi. Không tạo phiên bản mới.",
@@ -352,5 +352,7 @@
   "You cannot approve your own document. Ask another person to review it.": "Bạn không thể tự duyệt tài liệu của mình. Hãy nhờ người khác duyệt.",
   "Give a reason, so that the sender knows what to change": "Hãy ghi lý do để người gửi biết cần sửa gì",
   "Only the sender can send this document again": "Chỉ người gửi mới được gửi lại tài liệu này",
-  "Only a refused document can be sent again": "Chỉ tài liệu bị từ chối mới gửi lại được"
+  "Only a refused document can be sent again": "Chỉ tài liệu bị từ chối mới gửi lại được",
+  "The sender changed this document meanwhile. Open it again before you decide.": "Người gửi vừa sửa tài liệu này. Hãy mở lại để xem trước khi quyết định.",
+  "Enter a full web address that begins with http:// or https://": "Hãy nhập đầy đủ địa chỉ web, bắt đầu bằng http:// hoặc https://"
 }

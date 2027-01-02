@@ -140,7 +140,9 @@ export default function KnowledgePage() {
   }, [loadMeta]);
 
   useEffect(() => {
-    loadSources();
+    loadSources(false, 1, search);
+    // A new search loads the list itself
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadSources]);
 
   const handleSearch = (q: string) => {

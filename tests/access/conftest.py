@@ -31,6 +31,7 @@ async def world(monkeypatch):
     from app.ai.registry import ProviderRegistry
     from app.mcp import logging as mcp_logging
     from app.routers import sources
+    from app.services import skill_service
     from app.services.storage_service import storage_service
     from tests.access.world import VECTOR, build
 
@@ -57,6 +58,7 @@ async def world(monkeypatch):
 
     monkeypatch.setattr(worker, "get_arq_pool", pool)
     monkeypatch.setattr(sources, "get_arq_pool", pool)
+    monkeypatch.setattr(skill_service, "get_arq_pool", pool)
     monkeypatch.setattr(ProviderRegistry, "get_embedding", get_embedding)
     monkeypatch.setattr(mcp_logging, "_persist_log", nothing)
     monkeypatch.setattr("fastmcp.server.dependencies.get_http_request", lambda: w.request)

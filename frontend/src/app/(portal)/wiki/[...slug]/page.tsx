@@ -5,6 +5,7 @@ import { useParams, useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { canCreateIn } from "@/lib/access";
+import { webAddress } from "@/lib/web-address";
 import { scopeQuery, useWikiScopes } from "@/lib/hooks/use-wiki-scopes";
 import { useI18n } from "@/lib/i18n/provider";
 import { WikiPageDetail, DraftResponse } from "@/types/wiki";
@@ -490,7 +491,7 @@ export default function WikiPageViewer() {
                         </h3>
                         <p className="text-xs text-muted-foreground mt-0.5">
                           {sourceData.source_type === "url" ? (
-                            <a href={sourceData.url} target="_blank" rel="noopener noreferrer" className="hover:underline flex items-center gap-1">
+                            <a href={webAddress(sourceData.url) ?? undefined} target="_blank" rel="noopener noreferrer" className="hover:underline flex items-center gap-1">
                               {sourceData.url}
                               <span className="material-symbols-outlined text-[10px]">open_in_new</span>
                             </a>
@@ -546,7 +547,8 @@ export default function WikiPageViewer() {
                         </div>
                         <Button
                           variant="outline"
-                          onClick={() => window.open(sourceData.url, "_blank")}
+                          disabled={!webAddress(sourceData.url)}
+                          onClick={() => window.open(webAddress(sourceData.url) ?? undefined, "_blank", "noopener")}
                           className="gap-2"
                         >
                           <span className="material-symbols-outlined text-sm">open_in_new</span>

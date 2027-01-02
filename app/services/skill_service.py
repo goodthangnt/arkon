@@ -39,6 +39,15 @@ async def set_place(db: AsyncSession, skill: Skill, place: Place) -> None:
     skill.scope_id = min(departments) if departments else None
 
 
+async def next_version(db: AsyncSession, skill: Skill) -> int:
+    """A number that no version has, also when an older version is in use. Locks the skill."""
+    await db.execute(select(Skill.id).where(Skill.id == skill.id).with_for_update())
+    highest = (await db.execute(
+        select(sa.func.max(SkillVersion.version_number)).where(SkillVersion.skill_id == skill.id)
+    )).scalar_one()
+    return max(highest or 0, skill.current_version or 0) + 1
+
+
 class SkillService:
     @staticmethod
     def _calculate_zip_content_hash(file_data: bytes) -> Optional[str]:
@@ -116,7 +125,7 @@ class SkillService:
             db (AsyncSession): Database session.
             name (str): Skill name.
             file_hash (str): Content-based hash.
-            place (Place): Departments and knowledge type.
+            place (Place): Departments and knowledge type of a new skill.
             force (bool): Whether to overwrite if exists.
             
         Returns:
@@ -132,13 +141,14 @@ class SkillService:
             if not force:
                 return None, None, "duplicate"
             
-            await set_place(db, existing_skill, place)
+            # It keeps its departments and type: the form asks about new skills, and its first
+            # choice is "everybody"
 
             # Skip versioning if content hasn't changed
             if existing_skill.version_hash == file_hash:
-                return existing_skill, None, "metadata_only"
+                return existing_skill, None, "unchanged"
             
-            new_version_num = existing_skill.current_version + 1
+            new_version_num = await next_version(db, existing_skill)
             existing_skill.status = "processing"
             existing_skill.version_hash = file_hash
             return existing_skill, new_version_num, "updated"
@@ -215,8 +225,8 @@ class SkillService:
                     duplicates.append(name)
                     continue
                 
-                if status == "metadata_only":
-                    results.append({"name": name, "status": "updated_metadata", "message": "Metadata updated, content unchanged."})
+                if status == "unchanged":
+                    results.append({"name": name, "status": "updated_metadata", "message": "The content is the same, so nothing was changed."})
                     continue
 
                 # 4. Versioning & Background Job Prep
@@ -312,7 +322,7 @@ class SkillService:
             raise HTTPException(status_code=400, detail=err)
 
         # 3. Prepare New Version
-        new_version_num = skill.current_version + 1
+        new_version_num = await next_version(db, skill)
         skill.status = "processing"
         skill.version_hash = file_hash
         
@@ -790,11 +800,12 @@ class SkillService:
             await set_place(db, skill, final_place)
 
         # 5. Create New Version
-        new_v = skill.current_version + 1
+        new_v = await next_version(db, skill)
         v_path = f"skills/{skill.id}/versions/{new_v}/"
         
         # 6. Copy files from contribution to skill version
         import asyncio
+        await asyncio.to_thread(storage_service.delete_prefix, v_path)
         await asyncio.to_thread(storage_service.copy_prefix, contribution.storage_path, v_path)
         
         # 7. Finalize Skill Version record

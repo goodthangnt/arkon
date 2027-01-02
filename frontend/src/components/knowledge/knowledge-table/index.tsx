@@ -466,7 +466,7 @@ export function KnowledgeTable({
       {reviewUpload && (
         <UploadReviewDialog
           source={reviewUpload}
-          onClose={() => setReviewUpload(null)}
+          onClose={() => { setReviewUpload(null); onRefresh(); }}
           onDone={() => { setReviewUpload(null); onRefresh(); }}
         />
       )}

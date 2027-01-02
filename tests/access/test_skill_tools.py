@@ -5,6 +5,7 @@ import uuid
 import zipfile
 
 import pytest
+from sqlalchemy import select
 
 from app import worker
 from app.database import async_session_factory
@@ -108,3 +109,31 @@ async def test_after_a_failed_upload(world, tmp_path, earlier, failure):
     assert await world.get(SkillVersion, ids[1]) is None
     assert not path.exists()
     await worker.ingest_skill_task({}, str(uuid.uuid4()), str(ids[1]), str(path), "x.zip")
+
+
+async def test_a_new_package_never_takes_the_number_or_place_of_an_old_one(world, monkeypatch, tmp_path):
+    """Version 1 is in use again while version 2 exists; and the form says "for everybody"."""
+    monkeypatch.chdir(tmp_path)
+    id_, slug = world.id["skill"]["a"], marker("skill", "a").lower()
+    async with async_session_factory() as db:
+        db.add(SkillVersion(skill_id=id_, version_number=2, version_hash="second", storage_path="two"))
+        await db.commit()
+    before = (await world.api("admin", "GET", f"/skills/{slug}")).json()
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as z:
+        z.writestr("SKILL.md", "new")
+    for path, field, form in (("/skills/upload", "files", {"force": "true"}), (f"/skills/{slug}/reupload", "file", {})):
+        data.seek(0)
+        async with async_session_factory() as db:  # or the same content would be skipped
+            (await db.get(Skill, id_)).version_hash = "x"
+            await db.commit()
+        answer = await world.api("admin", "POST", path, data=form, files={field: (f"{before['name']}.zip", data.read())})
+        assert answer.status_code == 200, answer.text
+    async with async_session_factory() as db:
+        numbers = (await db.execute(
+            select(SkillVersion.version_number).where(SkillVersion.skill_id == id_).order_by(SkillVersion.version_number)
+        )).scalars().all()
+    assert len(numbers) == len(set(numbers)) and numbers[-2:] == [3, 4]
+    after = (await world.api("admin", "GET", f"/skills/{slug}")).json()
+    assert [after[k] for k in ("department_ids", "knowledge_type_id", "scope_type")] == [
+        before[k] for k in ("department_ids", "knowledge_type_id", "scope_type")]

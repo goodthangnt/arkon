@@ -427,9 +427,9 @@ async def update_employee(
     await log_audit(db, _user, "update", "employee", str(emp.id), reason=emp.email)
     if body.grants is not None:
         await _save_grants(db, _user, emp, body.grants)
-    if body.blocked_skill_ids is not None or emp.role == ADMIN:
-        # An administrator has every skill, so an earlier choice ends with the new role
-        await _save_skill_blocks(db, _user, emp, body.blocked_skill_ids or [])
+    # An administrator has every skill. Like the grants, an earlier choice waits for the next role
+    if body.blocked_skill_ids is not None and (emp.role != ADMIN or body.blocked_skill_ids):
+        await _save_skill_blocks(db, _user, emp, body.blocked_skill_ids)
     await db.flush()
     return {"id": str(emp.id), "name": emp.name}
 

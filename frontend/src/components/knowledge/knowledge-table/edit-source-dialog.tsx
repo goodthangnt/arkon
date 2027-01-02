@@ -67,7 +67,9 @@ export function EditSourceDialog({
         method: "PATCH",
         body: {
           title: title || undefined,
-          ...(!inFlight && { knowledge_type_id: typeId || null, department_ids: selectedDepts }),
+          // Only what was changed: the list can lack departments that this person may not know about
+          ...(!inFlight && typeId !== (source.knowledge_type_id || "") && { knowledge_type_id: typeId || null }),
+          ...(!inFlight && deptChanged() && { department_ids: selectedDepts }),
           accept_shared_pages: acceptSharedPages,
         },
       });
@@ -107,6 +109,13 @@ export function EditSourceDialog({
               className="bg-background"
             />
           </div>
+
+          {source.status === "rejected" && source.error_message && (
+            <div className="rounded-lg bg-destructive/10 px-3 py-2 text-sm">
+              <p className="font-medium text-destructive">{t("Reason of the refusal")}</p>
+              <p className="whitespace-pre-wrap break-words">{source.error_message}</p>
+            </div>
+          )}
 
           {inFlight && (
             <div className="rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-1.5">

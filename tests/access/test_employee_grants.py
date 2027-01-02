@@ -114,9 +114,18 @@ async def test_an_admin_has_every_skill(world):
     data = {**body(world, "lead", "admin"), "blocked_skill_ids": [str(world.id["skill"]["a"])]}
     path = f"/employees/{world.id['person']['lead']}"
     assert (await world.api("admin", "PUT", path, json=data)).status_code == 400
+    assert (await world.api("admin", "PUT", path, json={**data, "role": "knowledge_manager"})).status_code == 200
+    for more in ({}, {"blocked_skill_ids": []}):
+        del data["blocked_skill_ids"]
+        data |= more
+        assert (await world.api("admin", "PUT", path, json=data)).status_code == 200
+        data.setdefault("blocked_skill_ids", None)
+    slug = marker("skill", "a").lower()
+    assert (await world.api("lead", "GET", f"/skills/{slug}")).status_code == 200
+    # Like the grants, the choice applies again in the next role
     del data["blocked_skill_ids"]
-    assert (await world.api("admin", "PUT", path, json=data)).status_code == 200
-    assert not (await world.employee("lead")).skill_blocks
+    assert (await world.api("admin", "PUT", path, json={**data, "role": "knowledge_manager"})).status_code == 200
+    assert (await world.api("lead", "GET", f"/skills/{slug}")).status_code == 404
 
 
 async def test_two_admins_who_save_at_once_lose_nothing(world):

@@ -25,6 +25,7 @@ from sqlalchemy import select
 from app.ai import quota
 from app.ai.connection_check import is_provider_error, safe_error
 from app.config import settings
+from app.services.access import UNAPPROVED
 from app.utils.job_priority import queue_time, resume_time
 
 
@@ -163,6 +164,15 @@ async def finalize_verbatim_source(session, source, tracker) -> dict:
     return {"status": "ready", "verbatim_chunks": n_chunks}
 
 
+def _unapproved(source) -> bool:
+    """A document that was deleted and sent again keeps its id, so a job of the earlier one
+    can find it waiting for an approval. Nothing may read it then."""
+    if source.status not in UNAPPROVED:
+        return False
+    logger.info(f"Source {source.id} is {source.status}: nothing to do")
+    return True
+
+
 @waits_for_quota
 async def ingest_file_task(ctx: dict, source_id: str):
     """
@@ -189,6 +199,8 @@ async def ingest_file_task(ctx: dict, source_id: str):
         source = await session.get(Source, sid)
         if not source:
             logger.warning(f"Source {source_id} not found, it may have been deleted.")
+            return
+        if _unapproved(source):
             return
         # A document that was deleted and uploaded again keeps its id, so the job of the
         # deleted one can still be waiting. Only the job named in the row may run.
@@ -352,6 +364,8 @@ async def ingest_url_task(ctx: dict, source_id: str):
         if not source:
             logger.warning(f"Source {source_id} not found, it may have been deleted.")
             return
+        if _unapproved(source):
+            return
 
         try:
             source.status = "processing"
@@ -476,6 +490,11 @@ async def ingest_skill_task(ctx: dict, skill_id: str, version_id: str, file_path
 
             total_size = 0
             file_count = 0
+
+            # A failed upload with this number may have left files that read_skill would offer
+            await asyncio.to_thread(
+                storage_service.delete_prefix, f"skills/{skill_id}/versions/{version.version_number}/",
+            )
 
             upload_tasks = []
             semaphore = asyncio.Semaphore(10)
@@ -888,6 +907,8 @@ async def ingest_map_reduce_task(ctx: dict, source_id: str):
         source = await session.get(Source, sid)
         if not source:
             logger.warning(f"Source {source_id} not found, it may have been deleted.")
+            return
+        if _unapproved(source):
             return
         if not source.full_text:
             raise ValueError(f"Source {source_id} has no full_text — run pre-processing first")

@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import type { Source } from "./types";
+import { webAddress } from "@/lib/web-address";
 
 /** Approve or refuse the document of a contributor, after a look at the original. */
 export function UploadReviewDialog({ source, onClose, onDone }: {
@@ -16,7 +17,7 @@ export function UploadReviewDialog({ source, onClose, onDone }: {
   onDone: () => void;
 }) {
   const { t, formatDateTime } = useI18n();
-  const [originalUrl, setOriginalUrl] = useState<string | null>(source.url ?? null);
+  const [originalUrl, setOriginalUrl] = useState<string | null>(webAddress(source.url));
   const [refusing, setRefusing] = useState(false);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -37,7 +38,8 @@ export function UploadReviewDialog({ source, onClose, onDone }: {
     try {
       await api(`/api/sources/${source.id}/${action}`, {
         method: "POST",
-        ...(action === "reject-upload" && { body: { reason } }),
+        // What was shown here; the server refuses when the sender changed it meanwhile
+        body: { updated_at: source.updated_at, ...(action === "reject-upload" && { reason }) },
       });
       onDone();
     } catch (err) {

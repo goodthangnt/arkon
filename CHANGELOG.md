@@ -45,6 +45,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Web addresses of documents.** Only addresses that begin with `http://` or
+  `https://` are accepted and opened.
+- **Version numbers of skills.** A new version no longer takes the number of a
+  newer one after an older version was set as the latest. A package with the
+  name of an existing skill keeps the departments of that skill.
 - After a failed upload a skill no longer stays in the state "processing".
 - Text of one knowledge type no longer gets into wiki pages of another type.
 - Links, backlinks, the graph, the index, search results and messages no longer

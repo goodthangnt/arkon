@@ -220,16 +220,17 @@ async def test_contributors_and_skills_by_type():
             await db.execute("DELETE FROM knowledge_types WHERE id = $1", kind)
         for status, note in (("awaiting_review", None), ("rejected", "Old version"), ("ready", None)):
             await db.execute(
-                "INSERT INTO sources (id, title, scope_type, status, progress, error_message)"
-                " VALUES ($1, $2, 'global', $2, 0, $3)", uuid.uuid4(), status, note)
+                "INSERT INTO sources (id, title, scope_type, status, progress, error_message, knowledge_type_id)"
+                " VALUES ($1, $2, 'global', $2, 0, $3, $4)", uuid.uuid4(), status, note, kind)
 
         await alembic("downgrade", old)
         assert (await access(db))["sender"] == before["sender"]
-        found = {r["title"]: (r["status"], r["error_message"]) for r in await db.fetch(
-            "SELECT title, status, error_message FROM sources WHERE title IN ('awaiting_review', 'rejected', 'ready')")}
+        found = {r["title"]: (r["status"], r["error_message"], r["knowledge_type_id"]) for r in await db.fetch(
+            "SELECT title, status, error_message, knowledge_type_id FROM sources WHERE title IN ('awaiting_review', 'rejected', 'ready')")}
         assert found == {
-            "awaiting_review": ("error", "Nobody approved this document: it was waiting for approval"),
-            "rejected": ("error", "Nobody approved this document: Old version"), "ready": ("ready", None),
+            "awaiting_review": ("error", "Nobody approved this document: it was waiting for approval (type: guide)", None),
+            "rejected": ("error", "Nobody approved this document: Old version (type: guide)", None),
+            "ready": ("ready", None, kind),
         }
         await alembic("upgrade", new)
         assert await db.fetchval("SELECT count(*) FROM skill_blocks") == 0

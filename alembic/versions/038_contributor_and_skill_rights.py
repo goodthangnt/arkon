@@ -3,8 +3,10 @@
 Changes no stored right. A skill that has a department gets no type here, because
 nobody can guess it: only admins see it until one of them chooses the type.
 
-Going back: contributors become viewers, documents that nobody approved become
-failed ones with a note, and types of skills and switched off skills are dropped.
+Going back: contributors become viewers. Documents that nobody approved become
+failed ones without a knowledge type, which only admins see; the note names the type.
+Types of skills and switched off skills are dropped, so a skill opens to everybody
+with a right in its department.
 
 Revision ID: 038_contributor_skill_rights
 Revises: 037_access_grants
@@ -61,10 +63,10 @@ def downgrade() -> None:
     op.drop_table("skill_blocks")
     op.drop_column("skill_contributions", "proposed_knowledge_type_id")
     op.drop_column("skills", "knowledge_type_id")
-    # The old version shows a failed document to everybody with the right to view its place
     op.execute("""
-        UPDATE sources SET status = 'error', progress = 0, progress_message = NULL,
+        UPDATE sources SET status = 'error', progress = 0, progress_message = NULL, knowledge_type_id = NULL,
             error_message = 'Nobody approved this document: ' || coalesce(error_message, 'it was waiting for approval')
+                || coalesce(' (type: ' || (SELECT name FROM knowledge_types t WHERE t.id = sources.knowledge_type_id) || ')', '')
         WHERE status IN ('awaiting_review', 'rejected')
     """)
     op.execute("UPDATE employees SET role = 'viewer' WHERE role = 'contributor'")

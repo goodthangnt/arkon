@@ -187,5 +187,6 @@
   "Check who gets this new skill. Assistants can use it right after the approval.": "Hãy kiểm tra ai sẽ được dùng kỹ năng mới này. Trợ lý AI dùng được ngay sau khi duyệt.",
   "The change becomes the new version of the skill. Its departments and knowledge type stay the same.": "Thay đổi sẽ trở thành phiên bản mới của kỹ năng. Phòng ban và loại tri thức giữ nguyên.",
   "Departments: {names}. Knowledge type: {type}": "Phòng ban: {names}. Loại tri thức: {type}",
-  "People with access to a chosen department and this knowledge type can use the skill.": "Người có quyền với một phòng ban đã chọn và loại tri thức này sẽ dùng được kỹ năng."
+  "People with access to a chosen department and this knowledge type can use the skill.": "Người có quyền với một phòng ban đã chọn và loại tri thức này sẽ dùng được kỹ năng.",
+  "They keep their departments and knowledge type; the choice above is for new skills.": "Các kỹ năng này giữ nguyên phòng ban và loại tri thức; lựa chọn ở trên chỉ dùng cho kỹ năng mới."
 }

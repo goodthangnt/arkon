@@ -6,6 +6,7 @@ Who may see or change a document is decided in app/services/access.py.
 import asyncio
 import uuid
 from typing import Optional
+from urllib.parse import urlsplit
 
 from arq.connections import ArqRedis, create_pool
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
@@ -497,6 +498,15 @@ async def add_url_source(
     user: Employee = Depends(require_submitter),
 ):
     """Store an address and queue it. That of a contributor is opened only after an approval."""
+    # Other people open the address in the portal, where a script address would run with their rights
+    req.url = req.url.strip()
+    try:
+        parts = urlsplit(req.url)
+        valid = parts.scheme in ("http", "https") and bool(parts.hostname)
+    except ValueError:
+        valid = False
+    if not valid:
+        raise HTTPException(400, "Enter a full web address that begins with http:// or https://")
     await _require_target(db, user, req.department_ids, req.knowledge_type_id)
     approved = access_of(user).covers_document("upload", req.department_ids, req.knowledge_type_id)
 
@@ -544,38 +554,55 @@ async def add_url_source(
     return _to_response(source, access_of(user))
 
 
-async def _lock_document(db: AsyncSession, source_id: uuid.UUID) -> None:
-    """A change of place and a new run of the compiler must not both start from the same state."""
+async def _lock_document(db: AsyncSession, source_id: uuid.UUID, user: Employee) -> None:
+    """A change of place and a new run of the compiler must not both start from the same state.
+
+    Reads the rights again, because an administrator can take them away while this waits.
+    """
     await db.execute(select(Source.id).where(Source.id == source_id).with_for_update())
+    found = (await db.execute(
+        select(Employee).where(Employee.id == user.id, Employee.is_active.is_(True))
+        .execution_options(populate_existing=True)
+    )).scalar_one_or_none()
+    if found is None:
+        raise HTTPException(401, "Account not found or deactivated")
 
 
 # ---------------------------------------------------------------------------
 # Approval of documents that contributors sent
 # ---------------------------------------------------------------------------
 
-class UploadRejectRequest(BaseModel):
+class UploadDecision(BaseModel):
+    """`updated_at` of the document that the reviewer looked at."""
+    updated_at: str
+
+
+class UploadRejectRequest(UploadDecision):
     reason: str
 
 
-async def _require_review(db: AsyncSession, user: Employee, source_id: uuid.UUID) -> Source:
-    """A locked document that the user may approve or refuse now."""
-    await _lock_document(db, source_id)
+async def _require_review(db: AsyncSession, user: Employee, source_id: uuid.UUID, seen: str) -> Source:
+    """A locked document that the user may approve or refuse now, and that is still as they saw it."""
+    await _lock_document(db, source_id, user)
     source = await require_listed_document(db, user, source_id, *_source_load_options(), change=True)
     if source.status != AWAITING_REVIEW:
         raise HTTPException(409, "This document does not wait for an approval any more. Reload the list.")
     if not may_review(access_of(user), source, [d.department_id for d in source.departments]):
         raise HTTPException(403, "You cannot approve your own document. Ask another person to review it.")
+    if source.updated_at.isoformat() != seen:
+        raise HTTPException(409, "The sender changed this document meanwhile. Open it again before you decide.")
     return source
 
 
 @router.post("/sources/{source_id}/approve-upload", response_model=SourceResponse)
 async def approve_upload(
     source_id: uuid.UUID,
+    body: UploadDecision,
     db: AsyncSession = Depends(get_db),
     user: Employee = Depends(require_manager),
 ):
     """Accept the document of a contributor and queue it like an own upload."""
-    source = await _require_review(db, user, source_id)
+    source = await _require_review(db, user, source_id, body.updated_at)
     # The job id is stored before the job exists: if queueing fails, the sweep
     # finds the document in "pending" and offers a retry
     source.status = "pending"
@@ -610,7 +637,7 @@ async def reject_upload(
     reason = body.reason.strip()[:2000]
     if not reason:
         raise HTTPException(400, "Give a reason, so that the sender knows what to change")
-    source = await _require_review(db, user, source_id)
+    source = await _require_review(db, user, source_id, body.updated_at)
     source.status = REFUSED
     source.error_message = reason
     await log_audit(db, user, "reject", "source_upload", str(source.id), reason=f"{source.title} — {reason}")
@@ -629,7 +656,7 @@ async def resubmit_upload(
     user: Employee = Depends(require_submitter),
 ):
     """Send a refused document again. Only its sender may do that."""
-    await _lock_document(db, source_id)
+    await _lock_document(db, source_id, user)
     source = await require_listed_document(db, user, source_id, *_source_load_options())
     departments = [d.department_id for d in source.departments]
     if source.contributed_by_employee_id != user.id:
@@ -656,10 +683,19 @@ async def _reload_response(db: AsyncSession, user: Employee, source_id: uuid.UUI
     return _to_response(source, access, await _wiki_page_count(db, access, source_id))
 
 
+def _wanted_departments(access: Access, body: SourceUpdate, old: set[uuid.UUID]) -> set[uuid.UUID]:
+    """The departments after a change. Those that the person cannot see are never offered
+    for removal, so a list without them keeps them."""
+    if body.department_ids is None:
+        return old
+    hidden = set() if access.is_admin else old - access.departments("view")
+    return set(body.department_ids) | hidden
+
+
 async def _update_unapproved(db: AsyncSession, user: Employee, source: Source, body: SourceUpdate) -> None:
     """Nothing was read from the document yet, so only its own row and departments change."""
     old_departments = await document_departments(db, source.id)
-    departments = old_departments if body.department_ids is None else set(body.department_ids)
+    departments = _wanted_departments(access_of(user), body, old_departments)
     type_id = body.knowledge_type_id or source.knowledge_type_id
     moved = departments != old_departments or type_id != source.knowledge_type_id
     if moved:
@@ -669,6 +705,7 @@ async def _update_unapproved(db: AsyncSession, user: Employee, source: Source, b
         db.add_all(SourceDepartment(source_id=source.id, department_id=d) for d in departments)
     if body.title is not None:
         source.title = body.title
+    source.updated_at = func.now()  # also when only its departments change, for a reviewer who looks at it now
     await log_audit(db, user, "update", "source", str(source.id), reason=source.title)
     if moved and source.status == AWAITING_REVIEW:
         await _notify_reviewers(db, user, source, departments)
@@ -685,14 +722,14 @@ async def update_source(
     from app.ai.mrp.pipeline import _resolve_wiki_scopes
     from app.services import wiki_service
 
-    await _lock_document(db, source_id)
+    await _lock_document(db, source_id, user)
     source = await require_listed_document(db, user, source_id, change=True)
     if source.status in UNAPPROVED:
         await _update_unapproved(db, user, source, body)
         return await _reload_response(db, user, source_id)
     access = access_of(user)
     old_departments = await document_departments(db, source_id)
-    new_departments = old_departments if body.department_ids is None else set(body.department_ids)
+    new_departments = _wanted_departments(access, body, old_departments)
     new_type_id = body.knowledge_type_id or source.knowledge_type_id
     moved = new_departments != old_departments
     retyped = new_type_id != source.knowledge_type_id
@@ -789,7 +826,7 @@ async def retry_source(
     Only allowed when the source is in `error` status — successful sources
     cannot be re-ingested.
     """
-    await _lock_document(db, source_id)
+    await _lock_document(db, source_id, user)
     source = await require_document(db, user, source_id, "upload")
     allowed_statuses = ("error", "plan_ready")
     if source.status not in allowed_statuses:
@@ -1103,7 +1140,7 @@ async def delete_source(
     user: Employee = Depends(require_submitter),
 ):
     # An approval at the same moment must not find the document half deleted
-    await _lock_document(db, source_id)
+    await _lock_document(db, source_id, user)
     source = await require_listed_document(db, user, source_id, change=True)
     repo = Repository(db)
 

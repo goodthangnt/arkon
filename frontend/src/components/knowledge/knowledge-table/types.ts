@@ -44,5 +44,5 @@ export type Source = {
   pipeline_strategy?: string;
   pipeline_phase?: string;
   created_at: string;
-  updated_at?: string;
+  updated_at: string;
 };

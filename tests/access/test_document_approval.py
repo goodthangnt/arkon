@@ -5,11 +5,11 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 
 from app import worker
 from app.database import async_session_factory
-from app.database.models import AuditLog, Employee, Notification, Source
+from app.database.models import AccessGrant, AuditLog, Employee, Notification, Source
 from app.services.storage_service import storage_service
 from tests.access.world import marker
 
@@ -31,6 +31,9 @@ async def send(world, person="contributor", **form):
 
 
 async def act(world, person, source_id, action, **body):
+    if action in ("approve-upload", "reject-upload") and "updated_at" not in body:
+        source = await world.get(Source, uuid.UUID(str(source_id)))
+        body["updated_at"] = source.updated_at.isoformat() if source else ""
     return await world.api(person, "POST", f"/sources/{source_id}/{action}", json=body)
 
 
@@ -251,3 +254,71 @@ async def test_the_filter_finds_them_for_the_reviewer_only(world):
         answer = (await world.api(person, "GET", "/sources", params={"status": "awaiting_review"})).json()
         assert answer["total"] == len(keys)
         assert all(any(marker("submission", k) in i["title"] for k in keys) for i in answer["items"])
+
+
+@pytest.mark.parametrize("edit", [{"title": "Other"}, {"department_ids": "AB"}])
+async def test_a_decision_is_about_what_the_reviewer_saw(world, edit):
+    source = await send(world)
+    edit = {k: v if k == "title" else [str(world.id["department"][d]) for d in v] for k, v in edit.items()}
+    async with async_session_factory() as db:  # the sender may also send to B
+        await db.execute(update(AccessGrant).where(AccessGrant.employee_id == world.id["person"]["contributor"])
+                         .values(can_upload=True))
+        await db.commit()
+    assert (await world.api("contributor", "PATCH", f"/sources/{source['id']}", json=edit)).status_code == 200
+    for action, body in (("approve-upload", {}), ("reject-upload", {"reason": "No"})):
+        answer = await act(world, "admin", source["id"], action, updated_at=source["updated_at"], **body)
+        assert answer.status_code == 409
+        assert (await world.api("admin", "POST", f"/sources/{source['id']}/{action}", json=body)).status_code == 422
+    assert not world.jobs
+    assert (await act(world, "admin", source["id"], "approve-upload")).status_code == 200
+
+
+async def test_a_right_that_ends_while_the_decision_waits(world):
+    id_ = str(world.id["submission"]["as"])
+    seen = (await world.get(Source, uuid.UUID(id_))).updated_at.isoformat()
+    async with async_session_factory() as db:
+        await db.execute(select(Source.id).where(Source.id == uuid.UUID(id_)).with_for_update())
+        waiting = asyncio.create_task(act(world, "manager", id_, "approve-upload", updated_at=seen))
+        await asyncio.sleep(0.5)
+        assert not waiting.done()
+        async with async_session_factory() as other:
+            await other.execute(delete(AccessGrant).where(AccessGrant.employee_id == world.id["person"]["manager"]))
+            await other.commit()
+        await db.rollback()
+    assert (await waiting).status_code == 404
+    assert (await world.get(Source, uuid.UUID(id_))).status == "awaiting_review" and not world.jobs
+
+
+async def test_an_edit_keeps_departments_that_the_sender_cannot_see(world):
+    id_ = world.id["submission"]["abs"]
+    async with async_session_factory() as db:
+        await db.execute(delete(AccessGrant).where(
+            AccessGrant.employee_id == world.id["person"]["contributor"],
+            AccessGrant.department_id == world.id["department"]["B"]))
+        await db.commit()
+    seen = (await world.api("contributor", "GET", f"/sources/{id_}")).json()["department_ids"]
+    assert seen == [str(world.id["department"]["A"])]
+    answer = await world.api("contributor", "PATCH", f"/sources/{id_}", json={"title": "New", "department_ids": seen})
+    assert answer.status_code == 200
+    found = (await world.api("admin", "GET", f"/sources/{id_}")).json()
+    assert found["title"] == "New" and len(found["department_ids"]) == 2
+    assert (await act(world, "manager", id_, "approve-upload")).status_code == 404
+
+
+@pytest.mark.parametrize("task", [worker.ingest_file_task, worker.ingest_url_task, worker.ingest_map_reduce_task])
+async def test_no_job_reads_a_document_before_the_approval(world, monkeypatch, task):
+    monkeypatch.setattr(storage_service, "download_file", lambda *_, **__: pytest.fail("read"))
+    for key in ("as", "bs"):
+        id_ = world.id["submission"][key]
+        before = (await world.get(Source, id_)).status
+        await task({"job_id": "an earlier retry"}, str(id_))
+        assert (await world.get(Source, id_)).status == before
+
+
+@pytest.mark.parametrize("url", ["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "//example.org", "https://", "http://[x", ""])
+async def test_only_web_addresses(world, url):
+    for person in ("contributor", "admin"):
+        answer = await world.api(person, "POST", "/sources/url", json={
+            "url": url, "knowledge_type_id": str(world.id["type"]["s"]),
+            "department_ids": [str(world.id["department"]["A"])]})
+        assert answer.status_code == 400

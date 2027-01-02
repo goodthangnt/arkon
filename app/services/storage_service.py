@@ -120,6 +120,10 @@ class StorageService:
         try:
             response = self.client.get_object(bucket, object_name, length=length)
             return response.read()
+        except S3Error as e:
+            if length and e.code == "InvalidRange":
+                return b""  # the first bytes of an empty file
+            raise
         finally:
             if response:
                 response.close()

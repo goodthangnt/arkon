@@ -29,7 +29,7 @@ Limits for an upload: 100 files, 10 MB unpacked. Assistants read text files only
 
 ## Uploading a skill
 
-**AI Skills → Upload Skill**: choose the ZIP files, then departments **and** knowledge type. The name of the file becomes the name of the skill. An administrator can also leave out both, and everybody gets the skill.
+**AI Skills → Upload Skill**: choose the ZIP files, then departments **and** knowledge type. The name of the file becomes the name of the skill. An administrator can also leave out both, and everybody gets the skill. A package with the name of an existing skill becomes its next version and leaves departments and type as they are; change those with **Edit**.
 
 Uploads by an administrator are processed at once. Those of a knowledge manager are a contribution that another person approves.
 
@@ -64,7 +64,7 @@ A skill follows the same grants as a document ([ACCESS-CONTROL.md](ACCESS-CONTRO
 
 - **See and use:** View on one of its departments together with its knowledge type. A skill without both is for everybody.
 - **Upload, change, delete, review contributions:** the role knowledge manager and "View and upload" on all of its departments with its type. Only administrators change a skill for everybody.
-- **Switched off for one account:** an administrator does this in **Employees → Edit → AI skills**. The skill is then gone for this account, in the portal and in MCP.
+- **Switched off for one account:** an administrator does this in **Employees → Edit → AI skills**. The skill is then gone for this account, in the portal and in MCP. The choice stays stored while the account is an administrator, who has every skill.
 - A contribution to an existing skill never changes its departments or type.
 
 ---

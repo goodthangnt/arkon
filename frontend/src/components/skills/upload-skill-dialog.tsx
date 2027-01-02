@@ -134,7 +134,8 @@ export function UploadSkillDialog({ onUploaded }: UploadSkillDialogProps) {
                   {t("Duplicate names detected")}
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  {t("Existing skills: {names}. Overwrite them?", { names: conflictFiles.join(", ") })}
+                  {t("Existing skills: {names}. Overwrite them?", { names: conflictFiles.join(", ") })}{" "}
+                  {t("They keep their departments and knowledge type; the choice above is for new skills.")}
                 </p>
                 <div className="flex items-center gap-2 mt-2">
                   <input

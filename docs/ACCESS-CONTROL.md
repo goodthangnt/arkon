@@ -120,7 +120,7 @@ python -m app.scripts.preview_access
 
 Afterwards, documents without department or type are visible to administrators only. Before, everybody could see them.
 
-Migration `038_contributor_skill_rights` adds the contributor, the knowledge type of skills and the skills switched off per account. It changes no right of an account. `alembic downgrade 037_access_grants` makes contributors viewers and turns documents that nobody approved into failed ones with a note.
+Migration `038_contributor_skill_rights` adds the contributor, the knowledge type of skills and the skills switched off per account. It changes no right of an account. `alembic downgrade 037_access_grants` makes contributors viewers and turns documents that nobody approved into failed ones without a knowledge type, which only administrators see. The older version has no knowledge type for skills and no switch per account: a skill opens to everybody with a right in its department. Delete skills that must stay limited before the downgrade.
 
 Migration 037 can be reversed with `alembic downgrade 036_verbatim_sources`. The older version knows no grants per type, and **every knowledge manager is unrestricted there**. Keep the portal closed to users until the accounts have been reviewed.
 

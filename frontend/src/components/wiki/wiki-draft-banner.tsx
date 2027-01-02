@@ -2,6 +2,7 @@
 
 import React from "react";
 import { api } from "@/lib/api";
+import { refreshWikiPages } from "@/lib/use-wiki-pages";
 import { DraftResponse } from "@/types/wiki";
 import { WikiContent } from "./wiki-content";
 import { WikiDraftDiff } from "./wiki-draft-diff";
@@ -119,6 +120,7 @@ export function WikiDraftBanner({
         method: "POST",
         body: { allow_conflict: hasConflict ? true : undefined },
       });
+      refreshWikiPages();
       onApproved(draft.id);
       setIdx((i) => Math.max(0, i - 1));
       resetForm();

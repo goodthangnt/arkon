@@ -1,129 +1,77 @@
 "use client";
 
-import { cn } from "@/lib/utils";
+import { useId } from "react";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { useI18n } from "@/lib/i18n/provider";
 
-type KnowledgeType = {
-  id: string;
-  slug: string;
-  name: string;
-  color: string;
-};
+type Option = { id: string; name: string; color?: string };
 
-type Department = {
-  id: string;
-  name: string;
-};
-
-type Props = {
-  types: KnowledgeType[];
+/** Both filters of the document list, side by side. */
+export function KnowledgeFilters({
+  types, selectedType, onSelectType, departments, selectedDepartment, onSelectDepartment,
+}: {
+  types: Option[];
   selectedType: string | null;
-  onSelectType: (slug: string | null) => void;
-  departments: Department[];
+  onSelectType: (id: string | null) => void;
+  departments: Option[];
   selectedDepartment: string | null;
   onSelectDepartment: (id: string | null) => void;
-};
-
-export function KnowledgeFilters({
-  types,
-  selectedType,
-  onSelectType,
-  departments,
-  selectedDepartment,
-  onSelectDepartment,
-}: Props) {
+}) {
   const { t } = useI18n();
   return (
-    <div className="flex flex-col gap-4">
-      {/* Knowledge Type filter */}
-      <div className="bg-card rounded-xl p-5 border border-border shadow-sahara">
-        <h4 className="text-sm font-semibold text-foreground mb-3">
-          {t("Knowledge Type")}
-        </h4>
-        <div className="flex flex-col gap-1">
-          <FilterItem
-            label={t("All Types")}
-            active={selectedType === null}
-            onClick={() => onSelectType(null)}
-          />
-          {types.map((type) => (
-            <FilterItem
-              key={type.slug}
-              label={type.name}
-              color={type.color}
-              active={selectedType === type.slug}
-              onClick={() =>
-                onSelectType(selectedType === type.slug ? null : type.slug)
-              }
-            />
-          ))}
-        </div>
-      </div>
-
-      {/* Department filter */}
+    <div className="grid grid-cols-2 gap-3 max-w-[37rem]">
+      <Filter
+        label={t("Knowledge Type")} all={t("All Types")}
+        options={types} selected={selectedType} onSelect={onSelectType}
+      />
       {departments.length > 0 && (
-        <div className="bg-card rounded-xl p-5 border border-border shadow-sahara">
-          <h4 className="text-sm font-semibold text-foreground mb-3">
-            {t("Department")}
-          </h4>
-          <div className="flex flex-col gap-1">
-            <FilterItem
-              label={t("All Departments")}
-              active={selectedDepartment === null}
-              onClick={() => onSelectDepartment(null)}
-            />
-            {departments.map((dept) => (
-              <FilterItem
-                key={dept.id}
-                label={dept.name}
-                icon="corporate_fare"
-                active={selectedDepartment === dept.id}
-                onClick={() =>
-                  onSelectDepartment(selectedDepartment === dept.id ? null : dept.id)
-                }
-              />
-            ))}
-          </div>
-        </div>
+        <Filter
+          label={t("Department")} all={t("All Departments")}
+          options={departments} selected={selectedDepartment} onSelect={onSelectDepartment}
+        />
       )}
     </div>
   );
 }
 
-function FilterItem({
-  label,
-  color,
-  icon,
-  active,
-  onClick,
-}: {
+function Filter({ label, all, options, selected, onSelect }: {
   label: string;
-  color?: string;
-  icon?: string;
-  active: boolean;
-  onClick: () => void;
+  /** Name of the choice without a filter. */
+  all: string;
+  options: Option[];
+  selected: string | null;
+  onSelect: (id: string | null) => void;
 }) {
+  const id = useId();
+  const chosen = options.find((o) => o.id === selected);
   return (
-    <button
-      onClick={onClick}
-      className={cn(
-        "flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-left transition-colors w-full",
-        active
-          ? "bg-primary/10 text-primary font-medium"
-          : "text-muted-foreground hover:bg-secondary/50"
+    <div className="flex flex-col gap-1.5 min-w-0">
+      <Label htmlFor={id}>{label}</Label>
+      <Select value={selected ?? ""} onValueChange={(v) => onSelect(v || null)}>
+        <SelectTrigger id={id} title={chosen?.name} className="w-full min-w-0 bg-card">
+          {chosen ? <Name option={chosen} className="truncate" /> : <span className="truncate">{all}</span>}
+        </SelectTrigger>
+        <SelectContent alignItemWithTrigger={false}>
+          <SelectItem value="">{all}</SelectItem>
+          {options.map((option) => (
+            <SelectItem key={option.id} value={option.id} className="*:first:shrink *:first:whitespace-normal">
+              <Name option={option} className="break-words" />
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
+function Name({ option, className }: { option: Option; className: string }) {
+  return (
+    <span className="flex items-center gap-2 min-w-0">
+      {option.color && (
+        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: option.color }} />
       )}
-    >
-      {color ? (
-        <span
-          className="w-3 h-3 rounded-full shrink-0"
-          style={{ backgroundColor: color }}
-        />
-      ) : (
-        <span className="material-symbols-outlined text-sm">
-          {icon || "select_all"}
-        </span>
-      )}
-      {label}
-    </button>
+      <span className={`min-w-0 ${className}`}>{option.name}</span>
+    </span>
   );
 }

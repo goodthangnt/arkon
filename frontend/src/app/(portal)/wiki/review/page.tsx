@@ -4,6 +4,7 @@ import React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
+import { refreshWikiPages } from "@/lib/use-wiki-pages";
 import { useAuth } from "@/lib/auth";
 import { msg, type Message } from "@/lib/i18n/dictionary";
 import { Restricted } from "@/components/shared/restricted";
@@ -341,6 +342,7 @@ function ReviewConsole() {
         method: "POST",
         body: { reviewer_note: note || undefined },
       });
+      refreshWikiPages();
       advanceAfterAction();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("Failed to merge the branch"));

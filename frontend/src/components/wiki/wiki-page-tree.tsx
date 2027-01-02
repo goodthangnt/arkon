@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
+import { refreshWikiPages, useWikiPages } from "@/lib/use-wiki-pages";
 import { useI18n, type I18n } from "@/lib/i18n/provider";
 import { hideRestrictedLinks } from "@/lib/wiki-links";
 import { WikiPageSummary } from "@/types/wiki";
@@ -52,7 +53,6 @@ function useDebounce<T>(value: T, delay: number): T {
 export function WikiPageTree({
   activeSlug,
   onDeleted,
-  pagesUrl,
   linkQueryParams,
   onPageSelect,
   groupByScope = false,
@@ -62,8 +62,6 @@ export function WikiPageTree({
 }: {
   activeSlug?: string;
   onDeleted?: () => void;
-  /** Override the API URL to load pages from (default: /api/wiki/pages) */
-  pagesUrl?: string;
   /** Query params to append to page links (e.g. "?scopeType=project&scopeId=xxx") */
   linkQueryParams?: string;
   /** If provided, clicks call this instead of navigating via Link */
@@ -79,16 +77,15 @@ export function WikiPageTree({
 }) {
   const pathname = usePathname();
   const { t, label } = useI18n();
-  const [pages, setPages] = React.useState<WikiPageSummary[]>([]);
-  const [loading, setLoading] = React.useState(true);
+  const { pages, loading, error } = useWikiPages();
   const [search, setSearch] = React.useState("");
   const [collapsed, setCollapsed] = React.useState(false);
   const [expandedGroups, setExpandedGroups] = React.useState<Set<string>>(
     new Set(GROUP_ORDER)
   );
   // Two-stage delete
-  const [armedSlug, setArmedSlug] = React.useState<string | null>(null);
-  const [deletingSlug, setDeletingSlug] = React.useState<string | null>(null);
+  const [armedKey, setArmedKey] = React.useState<string | null>(null);
+  const [deletingKey, setDeletingKey] = React.useState<string | null>(null);
   const [deleteError, setDeleteError] = React.useState("");
 
   // Sources section
@@ -98,18 +95,6 @@ export function WikiPageTree({
 
   const debouncedSearch = useDebounce(search, 150);
 
-  const loadPages = React.useCallback(() => {
-    const url = pagesUrl || "/api/wiki/pages?limit=200";
-    api<WikiPageSummary[]>(url)
-      .then((data) => setPages(Array.isArray(data) ? data : []))
-      .catch(() => setPages([]))
-      .finally(() => setLoading(false));
-  }, [pagesUrl]);
-
-  React.useEffect(() => {
-    loadPages();
-  }, [loadPages]);
-
   React.useEffect(() => {
     api<{ items: { id: string; title: string; file_name?: string; status: string; source_type?: string }[] }>("/api/sources?status=ready&page_size=200")
       .then((data) => setSources(data.items || []))
@@ -118,15 +103,15 @@ export function WikiPageTree({
   }, []);
 
   const handleDelete = async (page: WikiPageSummary) => {
-    const slug = page.slug;
+    const { slug } = page;
     // First click: arm; second click: execute
-    if (armedSlug !== slug) {
-      setArmedSlug(slug);
+    if (armedKey !== pageKey(page)) {
+      setArmedKey(pageKey(page));
       return;
     }
-    setArmedSlug(null);
+    setArmedKey(null);
     setDeleteError("");
-    setDeletingSlug(slug);
+    setDeletingKey(pageKey(page));
     try {
       // Pass scope so the backend deletes the right copy when the same slug
       // exists in multiple scopes (e.g. global + project).
@@ -137,27 +122,27 @@ export function WikiPageTree({
       await api(`/api/wiki/pages/${encodeURIComponent(slug)}${scopeQs}`, {
         method: "DELETE",
       });
-      loadPages();
+      refreshWikiPages();
       onDeleted?.();
     } catch (err) {
       setDeleteError(err instanceof Error ? err.message : t("Failed to delete"));
     } finally {
-      setDeletingSlug(null);
+      setDeletingKey(null);
     }
   };
 
   // Click outside armed row → disarm
   React.useEffect(() => {
-    if (!armedSlug) return;
+    if (!armedKey) return;
     const handler = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
-      if (!target.closest(`[data-slug="${armedSlug}"]`)) {
-        setArmedSlug(null);
+      if (!target.closest(`[data-page="${armedKey}"]`)) {
+        setArmedKey(null);
       }
     };
     document.addEventListener("click", handler, true);
     return () => document.removeEventListener("click", handler, true);
-  }, [armedSlug]);
+  }, [armedKey]);
 
   const filtered = React.useMemo(() => {
     if (!debouncedSearch) return pages;
@@ -270,9 +255,10 @@ export function WikiPageTree({
 
   // Renders one leaf row (page link + delete button).
   const renderPageItem = (page: WikiPageSummary) => {
-    const isActive = page.slug === currentSlug;
-    const isArmed = armedSlug === page.slug;
-    const isDeleting = deletingSlug === page.slug;
+    // The same slug can exist in several departments
+    const isActive = page.slug === currentSlug && (!activeScopeKey || scopeGroupKey(page) === activeScopeKey);
+    const isArmed = armedKey === pageKey(page);
+    const isDeleting = deletingKey === pageKey(page);
     const linkSuffix = linkQueryParams
       ? linkQueryParams
       : page.scope_type && page.scope_type !== "global" && page.scope_id
@@ -290,9 +276,10 @@ export function WikiPageTree({
     return (
       <div
         key={pageKey(page)}
-        data-slug={page.slug}
+        data-page={pageKey(page)}
         className={cn(
-          "group flex items-center gap-1 rounded-lg mx-1 transition-all",
+          // Rows out of sight are not drawn: a department can have thousands
+          "group flex items-center gap-1 rounded-lg mx-1 transition-all [content-visibility:auto] [contain-intrinsic-size:auto_28px]",
           isActive ? "bg-primary/10" : "hover:bg-accent/50",
         )}
       >
@@ -314,6 +301,7 @@ export function WikiPageTree({
         ) : (
           <Link
             href={`/wiki/${page.slug}${linkSuffix}`}
+            prefetch={false}
             className={cn(
               "flex-1 flex items-center gap-2 px-2.5 py-1.5 text-xs min-w-0 transition-all",
               isActive ? "text-primary font-medium" : "text-muted-foreground hover:text-foreground",
@@ -423,6 +411,13 @@ export function WikiPageTree({
         <p role="alert" className="px-4 py-2 text-xs text-destructive bg-destructive/10">{deleteError}</p>
       )}
 
+      {error && (
+        <p role="alert" className="px-4 py-2 text-xs text-destructive bg-destructive/10">
+          {error}{" "}
+          <button onClick={refreshWikiPages} className="font-semibold underline">{t("Try again")}</button>
+        </p>
+      )}
+
       {/* Tree */}
       <div className="flex-1 overflow-y-auto py-2">
         {loading ? (
@@ -436,7 +431,7 @@ export function WikiPageTree({
             ))}
           </div>
         ) : groupByScope ? (
-          scopeGrouped.length === 0 ? (
+          scopeGrouped.length === 0 ? error ? null : (
             <p className="text-xs text-muted-foreground px-4 py-3">{t("No pages found.")}</p>
           ) : (
             scopeGrouped.map((bucket) => {

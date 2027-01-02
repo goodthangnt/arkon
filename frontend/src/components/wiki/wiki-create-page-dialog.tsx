@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MarkdownEditor } from "./markdown-editor";
 import { api } from "@/lib/api";
+import { refreshWikiPages } from "@/lib/use-wiki-pages";
 import { useI18n } from "@/lib/i18n/provider";
 import { canCreateIn, uploadTypes } from "@/lib/access";
 import { useAuth } from "@/lib/auth";
@@ -118,6 +119,7 @@ export function WikiCreatePageDialog({
           knowledge_type_slugs: typeSlug ? [typeSlug] : [],
         },
       });
+      refreshWikiPages();
       onOpenChange(false);
       router.push(`/wiki/${page.slug}${scope.scope_id ? `?scopeType=${scope.scope_type}&scopeId=${scope.scope_id}` : ""}`);
     } catch (err) {

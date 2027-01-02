@@ -4,7 +4,7 @@ import { serverMsg } from "@/lib/i18n/core";
 import { createUploadQueue, EMPTY_STATE } from "@/lib/upload-queue";
 
 /** User id from the session token, which every tab of the portal shares. */
-function currentUser(): string | null {
+export function currentUser(): string | null {
   try {
     const payload = (localStorage.getItem("arkon_token") ?? "").split(".")[1];
     return JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/"))).sub ?? null;

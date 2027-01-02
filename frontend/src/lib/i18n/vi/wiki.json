@@ -156,5 +156,6 @@
   "Link not available": "Không mở được liên kết",
   "Choose a knowledge type.": "Hãy chọn loại tri thức.",
   "None (only administrators can see the page)": "Không có (chỉ quản trị viên xem được trang)",
-  "Some links lead to pages that you cannot see. They are written as {marker}. Leave these marks in the text to keep the links.": "Một số liên kết dẫn đến trang bạn không được xem. Chúng được ghi là {marker}. Hãy giữ nguyên các dấu này để không mất liên kết."
+  "Some links lead to pages that you cannot see. They are written as {marker}. Leave these marks in the text to keep the links.": "Một số liên kết dẫn đến trang bạn không được xem. Chúng được ghi là {marker}. Hãy giữ nguyên các dấu này để không mất liên kết.",
+  "Show more": "Xem thêm"
 }

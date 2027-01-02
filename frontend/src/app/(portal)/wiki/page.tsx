@@ -4,7 +4,8 @@ import React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
-import { WikiPageSummary, WikiScope } from "@/types/wiki";
+import { useWikiPages } from "@/lib/use-wiki-pages";
+import type { WikiScope } from "@/types/wiki";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { WikiPageTree } from "@/components/wiki/wiki-page-tree";
@@ -15,12 +16,16 @@ import { WikiSearchDialog } from "@/components/wiki/wiki-search-dialog";
 import { WikiScopeSwitcher } from "@/components/wiki/wiki-scope-switcher";
 import { WikiCreatePageDialog } from "@/components/wiki/wiki-create-page-dialog";
 import { EmptyState } from "@/components/shared/empty-state";
+import { Pager } from "@/components/shared/pager";
 import { useAuth } from "@/lib/auth";
 import { canCreateIn } from "@/lib/access";
 import { scopeQuery, useWikiScopes } from "@/lib/hooks/use-wiki-scopes";
 import { hideRestrictedLinks } from "@/lib/wiki-links";
 import { NoAccessYet } from "@/components/shared/restricted";
 import { useI18n } from "@/lib/i18n/provider";
+
+/** Cards on one page of the grid. */
+const GRID_SIZE = 24;
 
 const TYPE_TABS = ["all", "entity", "concept", "topic", "source"] as const;
 
@@ -34,12 +39,14 @@ export default function WikiIndexPage() {
   const scopes = useWikiScopes();
 
   const [indexMd, setIndexMd] = React.useState<string | null>(null);
-  const [allPages, setAllPages] = React.useState<WikiPageSummary[]>([]);
+  const wiki = useWikiPages();
   const [loading, setLoading] = React.useState(true);
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [createOpen, setCreateOpen] = React.useState(false);
   const [prefillTitle, setPrefillTitle] = React.useState("");
   const [activeTab, setActiveTab] = React.useState<string>("all");
+  const [gridPage, setGridPage] = React.useState(1);
+  const grid = React.useRef<HTMLDivElement>(null);
 
   // `?new=1&title=<gap topic>` deep-link from the knowledge-gaps tab in
   // dashboard — auto-open the create dialog pre-filled with the
@@ -58,28 +65,25 @@ export default function WikiIndexPage() {
     return scopes.find((s) => s.scope_type === urlScopeType && (s.scope_id ?? null) === urlScopeId) ?? scopes[0] ?? null;
   }, [urlScopeType, urlScopeId, scopes]);
 
-  // Refetch index + pages whenever the selected scope changes
+  // Refetch the index whenever the selected scope changes
   React.useEffect(() => {
     if (!selectedScope) return;
+    let current = true;
     setLoading(true);
-    const qs = scopeQuery(selectedScope);
-    Promise.all([
-      api<{ content_md: string }>(`/api/wiki/index?${qs}`),
-      api<WikiPageSummary[]>(`/api/wiki/pages?${qs}&limit=200`),
-    ])
-      .then(([idx, pages]) => {
-        setIndexMd(idx.content_md || null);
-        const filtered = Array.isArray(pages)
-          ? pages.filter((p) => p.page_type !== "index" && p.page_type !== "log")
-          : [];
-        setAllPages(filtered);
-      })
-      .catch(() => {
-        setIndexMd(null);
-        setAllPages([]);
-      })
-      .finally(() => setLoading(false));
+    setActiveTab("all");
+    setGridPage(1);
+    api<{ content_md: string }>(`/api/wiki/index?${scopeQuery(selectedScope)}`)
+      .then((idx) => { if (current) setIndexMd(idx.content_md || null); })
+      .catch(() => { if (current) setIndexMd(null); })
+      .finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
   }, [selectedScope]);
+
+  const allPages = React.useMemo(() => wiki.pages.filter((p) =>
+    p.page_type !== "index" && p.page_type !== "log"
+    && (p.scope_type || "global") === selectedScope?.scope_type
+    && (p.scope_id ?? null) === (selectedScope.scope_id ?? null),
+  ), [wiki.pages, selectedScope]);
 
   React.useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -106,12 +110,13 @@ export default function WikiIndexPage() {
   const lastUpdated = allPages[0]?.updated_at;
 
   // Filter by tab
-  const displayPages = React.useMemo(() => {
-    const list = activeTab === "all"
-      ? allPages
-      : allPages.filter((p) => p.page_type === activeTab);
-    return list.slice(0, 24);
-  }, [allPages, activeTab]);
+  const tabPages = React.useMemo(
+    () => activeTab === "all" ? allPages : allPages.filter((p) => p.page_type === activeTab),
+    [allPages, activeTab],
+  );
+  const gridPages = Math.max(1, Math.ceil(tabPages.length / GRID_SIZE));
+  const shownGridPage = Math.min(gridPage, gridPages); // after a deletion there can be fewer
+  const displayPages = tabPages.slice((shownGridPage - 1) * GRID_SIZE, shownGridPage * GRID_SIZE);
 
   if (scopes && !selectedScope) {
     return (
@@ -245,7 +250,7 @@ export default function WikiIndexPage() {
 
               {/* Pages grid */}
               {allPages.length > 0 && (
-                <div className="mt-12">
+                <div ref={grid} className="mt-12 scroll-mt-4">
                   {/* Type tabs */}
                   <div className="flex items-center gap-1 mb-5 border-b border-border">
                     {TYPE_TABS.map((tab) => {
@@ -256,7 +261,7 @@ export default function WikiIndexPage() {
                       return (
                         <button
                           key={tab}
-                          onClick={() => setActiveTab(tab)}
+                          onClick={() => { setActiveTab(tab); setGridPage(1); }}
                           className={`px-3 py-2 text-xs font-medium border-b-2 transition-colors ${
                             activeTab === tab
                               ? "border-primary text-primary"
@@ -311,6 +316,11 @@ export default function WikiIndexPage() {
                       );
                     })}
                   </div>
+                  <Pager
+                    page={shownGridPage}
+                    totalPages={gridPages}
+                    onPageChange={(p) => { setGridPage(p); grid.current?.scrollIntoView(); }}
+                  />
                 </div>
               )}
             </>

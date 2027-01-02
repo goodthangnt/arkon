@@ -9,6 +9,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Delete or retry many documents at once.** Tick documents on one page, or all
+  documents of the filter that the account may change. The portal shows the
+  progress, can stop after the current document, and names each one that failed.
+- **All wiki pages in the lists.** The page tree, the start page, the search and
+  the link suggestions show every page that the reader may see, not only 200.
 - **Contributors.** The new role sends documents for approval. A knowledge
   manager of the area approves or refuses them with a reason. Until then no AI
   reads them, and only the sender and the reviewers see them.
@@ -45,6 +50,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A deleted document is saved as deleted before the server confirms it, and its
+  files are removed only after that.
+- The wiki search opens the page of the right department when two departments
+  have a page with the same address.
 - **Web addresses of documents.** Only addresses that begin with `http://` or
   `https://` are accepted and opened.
 - **Version numbers of skills.** A new version no longer takes the number of a
@@ -107,6 +116,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The filters for knowledge type and department are two lists in one line above
+  the documents.
 - **Before upgrading, look at the output of `preview_access`.** Migration
   `037_access_grants` creates grants from department membership, for the knowledge
   types that each department uses. Knowledge managers are limited to their grants.

@@ -18,8 +18,10 @@ type RequestOptions = {
 };
 
 class ApiError extends Error {
+  /** 0 without an answer: the server was not reached, or `timedOut`. */
   status: number;
   data: unknown;
+  timedOut = false;
 
   constructor(status: number, message: string, data?: unknown) {
     super(message);
@@ -55,9 +57,12 @@ async function refusal(res: Response): Promise<ApiError> {
 
 /** The error of a request that got no answer at all. */
 function connectionError(err: unknown, timedOut: string): ApiError {
-  return err instanceof DOMException && err.name === "AbortError"
-    ? new ApiError(0, timedOut)
-    : new ApiError(0, currentText("Cannot reach the server. Check your connection and try again."));
+  if (!(err instanceof DOMException && err.name === "AbortError")) {
+    return new ApiError(0, currentText("Cannot reach the server. Check your connection and try again."));
+  }
+  const error = new ApiError(0, timedOut);
+  error.timedOut = true;
+  return error;
 }
 
 function getToken(): string | null {

@@ -11,6 +11,7 @@ import {
 import { api, setToken, clearToken, ApiError } from "@/lib/api";
 import { canAddDocuments, canUploadAnywhere, type AccessUser } from "@/lib/access";
 import { documentUploads } from "@/lib/document-uploads";
+import { clearWikiPages } from "@/lib/use-wiki-pages";
 
 export type User = AccessUser & {
   id: string;
@@ -47,6 +48,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         setUser(null);
         clearToken();
+        clearWikiPages();
       }
     } finally {
       setLoading(false);
@@ -73,12 +75,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Files picked by the previous person must not be uploaded under this account
     documentUploads.reset();
     setToken(data.access_token);
+    clearWikiPages();
     setUser(data.user);
   };
 
   const logout = () => {
     documentUploads.reset();
     clearToken();
+    clearWikiPages();
     setUser(null);
   };
 

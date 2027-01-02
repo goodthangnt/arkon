@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import { useDocumentUploads } from "@/lib/document-uploads";
@@ -26,6 +26,8 @@ type PaginatedSources = {
   total_pages: number;
 };
 
+const PAGE_SIZE = 20;
+
 /** States in which a document waits for a person: a reviewer, or the sender. */
 const WAITING_STATES = ["awaiting_review", "rejected"];
 
@@ -49,7 +51,6 @@ export default function KnowledgePage() {
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [search, setSearch] = useState("");
-  const pageSize = 20;
   
   const { items: uploads, running: uploading } = useDocumentUploads();
   const failedUploads = uploads.filter((i) => i.status === "failed").length;
@@ -61,33 +62,40 @@ export default function KnowledgePage() {
   const [typeDialogOpen, setTypeDialogOpen] = useState(false);
   const [editType, setEditType] = useState<KnowledgeType | null>(null);
 
-  const loadSources = useCallback(async (silent = false, p = 1, s = "") => {
+  // A filter that is not offered any more, for example a deleted type, is no filter.
+  // What the fields show and what the server gets is always the same.
+  const typeId = types.find((type) => type.id === selectedType)?.id ?? null;
+  const departmentId = departments.find((d) => d.id === selectedDepartment)?.id ?? null;
+  const filterQuery = useMemo(() => {
+    const params = new URLSearchParams();
+    if (typeId) params.set("knowledge_type_id", typeId);
+    if (departmentId) params.set("department_id", departmentId);
+    if (status) params.set("status", status);
+    if (search) params.set("search", search);
+    return params.toString();
+  }, [typeId, departmentId, status, search]);
+
+  const newestRequest = useRef(0);
+  const loadSources = useCallback(async (silent: boolean, p: number): Promise<void> => {
+    const request = ++newestRequest.current;
+    const get = (n: number) =>
+      api<PaginatedSources>(`/api/sources?${filterQuery}&page=${n}&page_size=${PAGE_SIZE}`);
     if (!silent) setLoading(true);
     try {
-      const params = new URLSearchParams({
-        page: String(p),
-        page_size: String(pageSize),
-      });
-      if (selectedType) {
-        const matchedType = types.find((t) => t.slug === selectedType);
-        if (matchedType) params.set("knowledge_type_id", matchedType.id);
-      }
-      if (selectedDepartment) params.set("department_id", selectedDepartment);
-      if (status) params.set("status", status);
-      if (s) params.set("search", s);
-
-      const data = await api<PaginatedSources>(`/api/sources?${params}`);
+      let data = await get(p);
+      // Everything on the last page was deleted
+      if (data.items.length === 0 && p > data.total_pages) data = await get(data.total_pages);
+      // An older answer can belong to another filter or page
+      if (request !== newestRequest.current) return;
       setSources(data.items);
       setTotal(data.total);
       setTotalPages(data.total_pages);
       setPage(data.page);
     } catch {
-      if (!silent) setSources([]);
-    } finally {
-      if (!silent) setLoading(false);
+      if (!silent && request === newestRequest.current) setSources([]);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedType, selectedDepartment, types, status]);
+    if (request === newestRequest.current) setLoading(false);
+  }, [filterQuery]);
 
   const loadWaiting = useCallback(async () => {
     try {
@@ -104,22 +112,21 @@ export default function KnowledgePage() {
   }, [loadWaiting]);
 
   const reload = (silent: boolean) => {
-    loadSources(silent, page, search);
+    loadSources(silent, page);
     loadWaiting();
   };
 
-  // Polling cho trạng thái tài liệu
+  // Follow documents in progress. The next question waits for the last answer.
+  const inProgress = sources.some((s) => ["pending", "processing", "plan_ready"].includes(s.status));
+  const [polls, setPolls] = useState(0);
   useEffect(() => {
-    const hasPending = sources.some((s) => s.status === "pending" || s.status === "processing" || s.status === "plan_ready");
-    if (!hasPending) return;
-
-    const interval = setInterval(() => {
-      loadSources(true, page, search);
+    if (!inProgress || loading) return;
+    const timer = setTimeout(async () => {
+      await loadSources(true, page);
+      setPolls((n) => n + 1);
     }, 3000);
-
-    return () => clearInterval(interval);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sources, loadSources]);
+    return () => clearTimeout(timer);
+  }, [inProgress, loading, loadSources, page, polls]);
 
   const loadMeta = useCallback(async () => {
     try {
@@ -139,21 +146,19 @@ export default function KnowledgePage() {
     loadMeta();
   }, [loadMeta]);
 
+  // Every change of the filter, also of the search, starts again at the first page
   useEffect(() => {
-    loadSources(false, 1, search);
-    // A new search loads the list itself
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    loadSources(false, 1);
   }, [loadSources]);
 
   const handleSearch = (q: string) => {
-    setSearch(q);
-    setPage(1);
-    loadSources(false, 1, q);
+    if (q === search) loadSources(false, 1);
+    else setSearch(q);
   };
 
   const handlePageChange = (p: number) => {
     setPage(p);
-    loadSources(false, p, search);
+    loadSources(false, p);
   };
 
   if (user && !hasAnyAccess(user)) {
@@ -206,35 +211,32 @@ export default function KnowledgePage() {
         </TabsList>}
 
         <TabsContent value="documents" className="mt-0 outline-none">
-          <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-            <div className="lg:col-span-1">
-              <KnowledgeFilters
-                types={types}
-                selectedType={selectedType}
-                onSelectType={setSelectedType}
-                departments={departments}
-                selectedDepartment={selectedDepartment}
-                onSelectDepartment={setSelectedDepartment}
-              />
-            </div>
-            <div className="lg:col-span-3">
-              <KnowledgeTable
-                sources={sources}
-                types={types}
-                departments={departments}
-                loading={loading}
-                onRefresh={() => reload(false)}
-                page={page}
-                totalPages={totalPages}
-                total={total}
-                onPageChange={handlePageChange}
-                search={search}
-                onSearch={handleSearch}
-                status={status}
-                waiting={waiting}
-                onStatusChange={(next) => router.replace(next ? `/knowledge?status=${next}` : "/knowledge")}
-              />
-            </div>
+          <div className="flex flex-col gap-5">
+            <KnowledgeFilters
+              types={types}
+              selectedType={typeId}
+              onSelectType={setSelectedType}
+              departments={departments}
+              selectedDepartment={departmentId}
+              onSelectDepartment={setSelectedDepartment}
+            />
+            <KnowledgeTable
+              sources={sources}
+              types={types}
+              departments={departments}
+              loading={loading}
+              onRefresh={() => reload(false)}
+              page={page}
+              totalPages={totalPages}
+              total={total}
+              onPageChange={handlePageChange}
+              search={search}
+              onSearch={handleSearch}
+              status={status}
+              waiting={waiting}
+              onStatusChange={(next) => router.replace(next ? `/knowledge?status=${next}` : "/knowledge")}
+              filterQuery={filterQuery}
+            />
           </div>
         </TabsContent>
 

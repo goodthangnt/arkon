@@ -4,8 +4,8 @@ import React from "react";
 import { WikiContent } from "./wiki-content";
 import { WikilinkAutocomplete } from "./wikilink-autocomplete";
 import { getTextareaCaretCoords, type CaretCoords } from "@/lib/textarea-caret";
-import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
+import { useWikiPages } from "@/lib/use-wiki-pages";
 import { WikiPageSummary } from "@/types/wiki";
 
 // ---------------------------------------------------------------------------
@@ -145,24 +145,7 @@ export function MarkdownEditor({
   // Wikilink autocomplete state ----------------------------------------------
   const [link, setLink] = React.useState<LinkContext | null>(null);
   const [coords, setCoords] = React.useState<CaretCoords | null>(null);
-  const [pages, setPages] = React.useState<WikiPageSummary[]>([]);
-
-  // Load page pool once when the editor first mounts. The endpoint already
-  // filters by user scope via RBAC, so we never see pages the user can't link
-  // to. 300 is more than enough for typical KBs; bump if you need to.
-  React.useEffect(() => {
-    let cancelled = false;
-    api<WikiPageSummary[]>("/api/wiki/pages?limit=300")
-      .then((rows) => {
-        if (!cancelled) setPages(Array.isArray(rows) ? rows : []);
-      })
-      .catch(() => {
-        if (!cancelled) setPages([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const { pages } = useWikiPages();
 
   const updateLinkCtx = React.useCallback(() => {
     const ta = taRef.current;

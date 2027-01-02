@@ -3,6 +3,7 @@
 import React from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
+import { refreshWikiPages } from "@/lib/use-wiki-pages";
 import { useAuth } from "@/lib/auth";
 import { canCreateIn } from "@/lib/access";
 import { webAddress } from "@/lib/web-address";
@@ -213,6 +214,7 @@ export default function WikiPageViewer() {
     );
     setPage(updated);
     setMode("view");
+    refreshWikiPages();
   };
 
   const handleDraftApproved = (draftId: string) => {
@@ -306,7 +308,7 @@ export default function WikiPageViewer() {
 
       <div className="flex-1 flex gap-0 -mx-6 md:-mx-8 lg:-mx-10 -mb-6 md:-mb-8 lg:-mb-10 min-h-0 border-t border-border overflow-hidden">
         {/* Left: Page Tree — same scope-grouped layout as /wiki. We do NOT
-            filter pagesUrl by scope so the sidebar is identical across all
+            filter the pages by scope, so the sidebar is identical across all
             wiki pages; the active page's scope bucket auto-expands. */}
         <WikiPageTree
           activeSlug={fullSlug}
@@ -403,6 +405,7 @@ export default function WikiPageViewer() {
                                       body: { status: s },
                                     });
                                     setPage((prev) => prev ? { ...prev, status: s } : prev);
+                                    refreshWikiPages();
                                   } catch (err) {
                                     alert(err instanceof Error ? err.message : t("Action failed"));
                                   }

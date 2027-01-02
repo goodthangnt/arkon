@@ -2,14 +2,17 @@
 
 import React from "react";
 import { useRouter } from "next/navigation";
-import { api } from "@/lib/api";
+import { useWikiPages } from "@/lib/use-wiki-pages";
 import { hideRestrictedLinks } from "@/lib/wiki-links";
 import { useI18n } from "@/lib/i18n/provider";
 import { WikiPageSummary } from "@/types/wiki";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { wikiTypeIcon, wikiTypeColor, wikiTypeGroupLabel } from "./wiki-type-badge";
 
 const GROUP_ORDER = ["entity", "concept", "topic", "source"];
+/** Results shown at first, and added by each "Show more". */
+const STEP = 60;
 
 function useDebounce<T>(value: T, delay: number): T {
   const [debounced, setDebounced] = React.useState(value);
@@ -29,17 +32,12 @@ export function WikiSearchDialog({
 }) {
   const router = useRouter();
   const { t } = useI18n();
-  const [pages, setPages] = React.useState<WikiPageSummary[]>([]);
+  const { pages, loading, error } = useWikiPages();
   const [query, setQuery] = React.useState("");
   const inputRef = React.useRef<HTMLInputElement>(null);
   const debouncedQuery = useDebounce(query, 120);
-
-  React.useEffect(() => {
-    if (!open) return;
-    api<WikiPageSummary[]>("/api/wiki/pages?limit=300")
-      .then((d) => setPages(Array.isArray(d) ? d : []))
-      .catch(() => setPages([]));
-  }, [open]);
+  const [shown, setShown] = React.useState({ query: "", count: STEP });
+  const count = shown.query === debouncedQuery ? shown.count : STEP;
 
   React.useEffect(() => {
     if (open) {
@@ -64,15 +62,16 @@ export function WikiSearchDialog({
 
   const grouped = React.useMemo(() => {
     const map = new Map<string, WikiPageSummary[]>();
-    for (const p of filtered.slice(0, 60)) {
+    for (const p of filtered.slice(0, count)) {
       if (!map.has(p.page_type)) map.set(p.page_type, []);
       map.get(p.page_type)!.push(p);
     }
     return map;
-  }, [filtered]);
+  }, [filtered, count]);
 
-  const navigate = (slug: string) => {
-    router.push(`/wiki/${slug}`);
+  const navigate = (page: WikiPageSummary) => {
+    // The same slug can exist in several departments
+    router.push(`/wiki/${page.slug}${page.scope_id ? `?scopeType=${page.scope_type}&scopeId=${page.scope_id}` : ""}`);
     onOpenChange(false);
   };
 
@@ -106,7 +105,7 @@ export function WikiSearchDialog({
         <div className="max-h-96 overflow-y-auto py-2">
           {filtered.length === 0 ? (
             <p className="text-sm text-muted-foreground px-4 py-6 text-center">
-              {query ? t("No pages match your search.") : t("No pages yet.")}
+              {loading ? t("Loading...") : error ?? (query ? t("No pages match your search.") : t("No pages yet."))}
             </p>
           ) : (
             GROUP_ORDER.filter((type) => grouped.has(type)).map((type) => (
@@ -124,8 +123,8 @@ export function WikiSearchDialog({
                 </div>
                 {grouped.get(type)!.map((page) => (
                   <button
-                    key={page.slug}
-                    onClick={() => navigate(page.slug)}
+                    key={`${page.slug}:${page.scope_id ?? ""}`}
+                    onClick={() => navigate(page)}
                     className="w-full flex items-start gap-3 px-4 py-2 hover:bg-accent/50 transition-colors text-left"
                   >
                     <div className="flex-1 min-w-0">
@@ -138,13 +137,21 @@ export function WikiSearchDialog({
                         </p>
                       )}
                     </div>
-                    <span className="text-xs text-muted-foreground mt-0.5 shrink-0">
+                    <span className="text-xs text-muted-foreground mt-0.5 max-w-[45%] text-right break-words">
                       {page.slug}
+                      {page.scope_name && <span className="block">{page.scope_name}</span>}
                     </span>
                   </button>
                 ))}
               </div>
             ))
+          )}
+          {filtered.length > count && (
+            <div className="flex justify-center py-2">
+              <Button variant="outline" size="sm" onClick={() => setShown({ query: debouncedQuery, count: count + STEP })}>
+                {t("Show more")}
+              </Button>
+            </div>
           )}
         </div>
 

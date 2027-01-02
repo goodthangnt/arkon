@@ -4,6 +4,7 @@ import React from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { api } from "@/lib/api";
+import { refreshWikiPages } from "@/lib/use-wiki-pages";
 import { useI18n } from "@/lib/i18n/provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,11 +23,18 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/shared/empty-state";
+import { Pager } from "@/components/shared/pager";
 import { useAuth } from "@/lib/auth";
+import {
+  NOTHING_SELECTED, pageState, refreshed, selectionOf, without, withRows,
+  type SelectedDocument, type Selection,
+} from "@/lib/document-selection";
 
 import { KnowledgeType, Department, Source } from "./types";
 import { fileIcons, getFileExt } from "./utils";
+import { BulkActions } from "./bulk-actions";
 import { StatusDot } from "./status-dot";
 import { EditSourceDialog } from "./edit-source-dialog";
 import { PlanReviewDialog } from "./plan-review-dialog";
@@ -50,6 +58,8 @@ type Props = {
   /** How many documents the person sees in each state that somebody must act on. */
   waiting: Record<string, number>;
   onStatusChange: (status: string | null) => void;
+  /** All filters as a query string. */
+  filterQuery: string;
 };
 
 export function KnowledgeTable({
@@ -67,6 +77,7 @@ export function KnowledgeTable({
   status,
   waiting,
   onStatusChange,
+  filterQuery,
 }: Props) {
   const { t, label, formatDate } = useI18n();
   const { canAddDocument } = useAuth();
@@ -79,11 +90,41 @@ export function KnowledgeTable({
   const [searchInput, setSearchInput] = React.useState(search);
   const router = useRouter();
 
+  const [selection, setSelection] = React.useState<Selection>(NOTHING_SELECTED);
+  // Another filter shows other documents, so nothing stays ticked out of sight
+  const [selectionQuery, setSelectionQuery] = React.useState(filterQuery);
+  if (selectionQuery !== filterQuery) {
+    setSelectionQuery(filterQuery);
+    setSelection(NOTHING_SELECTED);
+  }
+  const [shownSources, setShownSources] = React.useState(sources);
+  if (shownSources !== sources) {
+    setShownSources(sources);
+    setSelection((now) => refreshed(now, sources));
+  }
+
+  // With the whole page ticked, all other documents of the filter are offered as well
+  const ticked = pageState(selection, sources);
+  const askForAll = !loading && ticked === "all" && total > sources.length;
+  const [found, setFound] = React.useState<{ query: string; documents: SelectedDocument[] } | null>(null);
+  React.useEffect(() => {
+    if (!askForAll) return;
+    let current = true;
+    api<{ items: SelectedDocument[] }>(`/api/sources/selectable?${filterQuery}`)
+      .then(({ items }) => { if (current) setFound({ query: filterQuery, documents: items }); })
+      .catch(() => { if (current) setFound(null); });
+    return () => { current = false; };
+  }, [askForAll, filterQuery, total]);
+  const allOfFilter = askForAll && found?.query === filterQuery ? found.documents : [];
+  const editableRows = sources.filter((s) => s.can_edit).length;
+
   const handleDelete = async (id: string) => {
     if (!confirm(t("Delete this document? This cannot be undone."))) return;
     setActionError(null);
     try {
       await api(`/api/sources/${id}`, { method: "DELETE" });
+      setSelection((now) => without(now, [id]));
+      refreshWikiPages();
       onRefresh();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : t("Failed to delete"));
@@ -128,7 +169,7 @@ export function KnowledgeTable({
       )}
 
       {/* Search bar + stats */}
-      <div className="flex items-center justify-between mb-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
           <div className="relative">
             <span className="material-symbols-outlined text-sm text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2">
@@ -175,6 +216,31 @@ export function KnowledgeTable({
         ))}
       </div>
 
+      <BulkActions
+        selection={selection}
+        onClear={() => setSelection(NOTHING_SELECTED)}
+        onFinished={(results) => {
+          // 404: somebody else deleted it
+          setSelection((now) => without(
+            now, results.filter((r) => r.outcome === "done" || r.status === 404).map((r) => r.item.id),
+          ));
+          refreshWikiPages();
+          onRefresh();
+        }}
+      />
+      {allOfFilter.some((d) => !selection.has(d.id)) && (
+        <div role="status" className="flex flex-wrap items-center justify-center gap-x-2 rounded-lg bg-secondary/50 px-3 py-1 text-sm">
+          {editableRows === 1
+            ? t("{n} document on this page is selected.", { n: editableRows })
+            : t("{n} documents on this page are selected.", { n: editableRows })}
+          <Button variant="link" size="sm" onClick={() => setSelection(selectionOf(allOfFilter))}>
+            {allOfFilter.length < total
+              ? t("Select all {n} documents of this filter that you can change", { n: allOfFilter.length })
+              : t("Select all {n} documents of this filter", { n: allOfFilter.length })}
+          </Button>
+        </div>
+      )}
+
       {/* Table */}
       <div className="bg-card rounded-xl border border-border shadow-sahara overflow-hidden">
         {loading ? (
@@ -193,6 +259,18 @@ export function KnowledgeTable({
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
+                {editableRows > 0 && (
+                  <TableHead className="w-10 p-0">
+                    <label className="flex size-10 cursor-pointer items-center justify-center">
+                      <Checkbox
+                        aria-label={t("Select all documents on this page")}
+                        checked={ticked === "all"}
+                        indeterminate={ticked === "some"}
+                        onCheckedChange={() => setSelection(withRows(selection, sources, ticked !== "all"))}
+                      />
+                    </label>
+                  </TableHead>
+                )}
                 <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Document")}</TableHead>
                 <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Category||column")}</TableHead>
                 <TableHead className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">{t("Department")}</TableHead>
@@ -207,6 +285,22 @@ export function KnowledgeTable({
             <TableBody>
               {sources.map((source) => (
                 <TableRow key={source.id} className="group hover:bg-secondary/30 transition-colors">
+                  {editableRows > 0 && (
+                    <TableCell className="w-10 p-0">
+                      <label
+                        className={`flex size-10 items-center justify-center ${source.can_edit ? "cursor-pointer" : "cursor-not-allowed"}`}
+                        title={source.can_edit ? undefined : t("You do not have the right to change this document")}
+                      >
+                        <Checkbox
+                          aria-label={t("Select {name}", { name: source.title })}
+                          disabled={!source.can_edit}
+                          checked={selection.has(source.id)}
+                          onCheckedChange={(on) => setSelection(withRows(selection, [source], on))}
+                        />
+                      </label>
+                    </TableCell>
+                  )}
+
                   {/* Document name + icon */}
                   <TableCell>
                     <div className="flex items-center gap-2.5">
@@ -393,57 +487,7 @@ export function KnowledgeTable({
         )}
       </div>
 
-      {/* Pagination */}
-      {totalPages > 1 && (
-        <div className="flex items-center justify-between mt-3">
-          <span className="text-xs text-muted-foreground">
-            {t("Page {page} of {total}", { page, total: totalPages })}
-          </span>
-          <div className="flex items-center gap-1">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={page <= 1}
-              onClick={() => onPageChange(page - 1)}
-              className="h-8 px-2.5"
-            >
-              <span className="material-symbols-outlined text-sm">chevron_left</span>
-            </Button>
-            {Array.from({ length: Math.min(totalPages, 7) }, (_, i) => {
-              let p: number;
-              if (totalPages <= 7) {
-                p = i + 1;
-              } else if (page <= 4) {
-                p = i + 1;
-              } else if (page >= totalPages - 3) {
-                p = totalPages - 6 + i;
-              } else {
-                p = page - 3 + i;
-              }
-              return (
-                <Button
-                  key={p}
-                  variant={p === page ? "default" : "outline"}
-                  size="sm"
-                  onClick={() => onPageChange(p)}
-                  className={`h-8 w-8 p-0 text-xs ${p === page ? "bg-primary text-primary-foreground" : ""}`}
-                >
-                  {p}
-                </Button>
-              );
-            })}
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={page >= totalPages}
-              onClick={() => onPageChange(page + 1)}
-              className="h-8 px-2.5"
-            >
-              <span className="material-symbols-outlined text-sm">chevron_right</span>
-            </Button>
-          </div>
-        </div>
-      )}
+      <Pager page={page} totalPages={totalPages} onPageChange={onPageChange} />
 
       {editSource && (
         <EditSourceDialog

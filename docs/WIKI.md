@@ -332,6 +332,14 @@ The existing `WikiDraftBanner` on `/wiki/[slug]` is intentionally kept for casua
 
 ---
 
+## Lists of pages in the portal
+
+The page tree, the start page, the search and the link suggestions of the editor work on one list of all pages that the person may see. The portal loads it once with `GET /api/wiki/pages`, again in the background when it is older than 30 seconds, and after each change that the person makes. It is dropped when another person signs in.
+
+Without `limit` the endpoint returns all visible pages, the latest change first; with `limit` and `offset` it returns a part of them. The index and log pages are never in it.
+
+---
+
 ## Scope and knowledge types
 
 A page belongs to one department (`scope_type = "department"`) and to one or more knowledge types. A reader needs a grant for **every** type of the page in this department, so no page shows text of a type that the reader may not see.
@@ -344,7 +352,7 @@ Global pages, and pages without a type, are visible to administrators only.
 
 ## Orphaned pages
 
-When all source documents contributing to a wiki page are deleted, the page is marked `orphaned = true`. It is NOT automatically deleted — an administrator can review orphaned pages and decide whether to keep, update, or remove them.
+When the last source document of a wiki page is deleted, the page is deleted too. It stays, marked `orphaned = true`, if a person edited it or if it also has another knowledge type. An administrator can then decide whether to keep, update, or remove it.
 
 - **API:** `GET /api/wiki/orphaned` (admin only)
 

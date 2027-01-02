@@ -126,5 +126,7 @@
   "Your account does not have the right to use this page. Ask an administrator if you need it.": "Tài khoản của bạn không có quyền dùng trang này. Hãy liên hệ quản trị viên nếu bạn cần.",
   "You have no access yet": "Bạn chưa được cấp quyền",
   "An administrator decides which departments and knowledge types you can see. Ask them to give you access.": "Quản trị viên quyết định bạn được xem phòng ban và loại tri thức nào. Hãy liên hệ quản trị viên để được cấp quyền.",
-  "Select type": "Chọn loại"
+  "Select type": "Chọn loại",
+  "Previous page": "Trang trước",
+  "Next page": "Trang sau"
 }

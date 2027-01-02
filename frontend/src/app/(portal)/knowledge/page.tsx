@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import { useDocumentUploads } from "@/lib/document-uploads";
 import { useI18n } from "@/lib/i18n/provider";
@@ -25,9 +26,12 @@ type PaginatedSources = {
   total_pages: number;
 };
 
+/** States in which a document waits for a person: a reviewer, or the sender. */
+const WAITING_STATES = ["awaiting_review", "rejected"];
+
 export default function KnowledgePage() {
   const { t } = useI18n();
-  const { user, isAdmin, canManage } = useAuth();
+  const { user, isAdmin, canManage, canAddDocument } = useAuth();
   const [activeTab, setActiveTab] = useState("documents");
   
   const [sources, setSources] = useState<Source[]>([]);
@@ -35,6 +39,10 @@ export default function KnowledgePage() {
   const [departments, setDepartments] = useState<Department[]>([]);
   const [selectedType, setSelectedType] = useState<string | null>(null);
   const [selectedDepartment, setSelectedDepartment] = useState<string | null>(null);
+  // In the address, so that a notification can open the list of waiting documents
+  const router = useRouter();
+  const status = useSearchParams().get("status");
+  const [waiting, setWaiting] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [page, setPage] = useState(1);
@@ -65,6 +73,7 @@ export default function KnowledgePage() {
         if (matchedType) params.set("knowledge_type_id", matchedType.id);
       }
       if (selectedDepartment) params.set("department_id", selectedDepartment);
+      if (status) params.set("status", status);
       if (s) params.set("search", s);
 
       const data = await api<PaginatedSources>(`/api/sources?${params}`);
@@ -78,7 +87,26 @@ export default function KnowledgePage() {
       if (!silent) setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedType, selectedDepartment, types]);
+  }, [selectedType, selectedDepartment, types, status]);
+
+  const loadWaiting = useCallback(async () => {
+    try {
+      const totals = await Promise.all(WAITING_STATES.map((state) =>
+        api<PaginatedSources>(`/api/sources?status=${state}&page_size=1`).then((res) => [state, res.total])));
+      setWaiting(Object.fromEntries(totals));
+    } catch {
+      // The list itself reports problems; the counters come back with the next load
+    }
+  }, []);
+
+  useEffect(() => {
+    loadWaiting();
+  }, [loadWaiting]);
+
+  const reload = (silent: boolean) => {
+    loadSources(silent, page, search);
+    loadWaiting();
+  };
 
   // Polling cho trạng thái tài liệu
   useEffect(() => {
@@ -143,7 +171,7 @@ export default function KnowledgePage() {
           ? t("Manage and organize your organization's documents and categories.")
           : t("The documents that you have access to.")}
         action={
-          activeTab === "documents" ? canManage && (
+          activeTab === "documents" ? canAddDocument && (
             <Button
               onClick={() => setUploadOpen(true)}
               className="bg-primary text-primary-foreground hover:bg-primary/90"
@@ -193,13 +221,16 @@ export default function KnowledgePage() {
                 types={types}
                 departments={departments}
                 loading={loading}
-                onRefresh={() => loadSources(false, page, search)}
+                onRefresh={() => reload(false)}
                 page={page}
                 totalPages={totalPages}
                 total={total}
                 onPageChange={handlePageChange}
                 search={search}
                 onSearch={handleSearch}
+                status={status}
+                waiting={waiting}
+                onStatusChange={(next) => router.replace(next ? `/knowledge?status=${next}` : "/knowledge")}
               />
             </div>
           </div>
@@ -215,12 +246,12 @@ export default function KnowledgePage() {
         </TabsContent>}
       </Tabs>
 
-      {canManage && <UploadDialog
+      {canAddDocument && <UploadDialog
         open={uploadOpen}
         onOpenChange={setUploadOpen}
         types={types}
         departments={departments}
-        onUploaded={() => loadSources(true, page, search)}
+        onUploaded={() => reload(true)}
       />}
 
       <KnowledgeTypeDialog

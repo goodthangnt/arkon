@@ -6,21 +6,13 @@ import { Restricted } from "@/components/shared/restricted";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ApproveContributionDialog } from "@/components/skills/approve-contribution-dialog";
+import type { PendingContribution } from "@/components/skills/pending-contributions-sidebar";
 import { SkillEditor } from "@/components/skills/skill-editor";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n/provider";
 
-type Contribution = {
-  id: string;
-  skill_id: string | null;
-  contributor_id: string;
-  contributor_name: string;
-  title: string;
-  description: string;
-  status: string;
-  created_at: string;
-  updated_at: string;
-};
+type Contribution = PendingContribution & { description?: string };
 
 export default function AdminContributionsPage() {
   return <Restricted to="managers"><PendingContributions /></Restricted>;
@@ -30,6 +22,7 @@ function PendingContributions() {
   const { t, rich, formatDate } = useI18n();
   const [contributions, setContributions] = useState<Contribution[]>([]);
   const [loading, setLoading] = useState(true);
+  const [approving, setApproving] = useState<Contribution | null>(null);
   const [activeContributionId, setActiveContributionId] = useState<string | null>(null);
 
   const loadContributions = useCallback(async () => {
@@ -48,18 +41,6 @@ function PendingContributions() {
   useEffect(() => {
     loadContributions();
   }, [loadContributions]);
-
-  const handleApprove = async (id: string) => {
-    if (!confirm(t("Are you sure you want to APPROVE and MERGE this contribution?"))) return;
-    try {
-      await api(`/api/skill-contributions/${id}/approve`, { method: "POST" });
-      alert(t("Contribution approved and merged successfully!"));
-      setActiveContributionId(null);
-      loadContributions();
-    } catch (err) {
-      alert(t("Approval failed: {error}", { error: err instanceof Error ? err.message : t("Unknown error") }));
-    }
-  };
 
   const handleReject = async (id: string) => {
     if (!confirm(t("Are you sure you want to REJECT this contribution?"))) return;
@@ -133,6 +114,19 @@ function PendingContributions() {
         )}
       </div>
 
+      {approving && (
+        <ApproveContributionDialog
+          contribution={approving}
+          onClose={() => setApproving(null)}
+          onApproved={() => {
+            alert(t("Contribution approved and merged successfully!"));
+            setApproving(null);
+            setActiveContributionId(null);
+            loadContributions();
+          }}
+        />
+      )}
+
       {activeContributionId && (
         <Dialog open onOpenChange={() => setActiveContributionId(null)}>
           <DialogContent showCloseButton={false} className="!max-w-[98vw] w-[1800px] h-[96vh] p-0 gap-0 overflow-hidden rounded-xl border border-border shadow-2xl flex flex-col fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
@@ -164,7 +158,7 @@ function PendingContributions() {
                   <Button 
                     variant="default" 
                     size="sm" 
-                    onClick={() => handleApprove(activeContributionId)}
+                    onClick={() => setApproving(contributions.find((c) => c.id === activeContributionId) ?? null)}
                     className="h-8 gap-2 bg-[#c2652a] text-white hover:opacity-90 shadow-lg transition-all font-bold"
                   >
                     <span className="material-symbols-outlined text-sm">check_circle</span>

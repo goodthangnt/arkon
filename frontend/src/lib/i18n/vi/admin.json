@@ -209,10 +209,16 @@
   "Access to {type} in {department}": "Quyền với {type} ở {department}",
   "Set all types of {department}": "Đặt quyền cho mọi loại của {department}",
   "Set all…": "Đặt tất cả…",
-  "This person also has stored upload rights. A viewer cannot use them; they apply again when the role changes to knowledge manager.": "Người này còn quyền tải lên đã lưu. Người xem không dùng được các quyền đó; chúng có hiệu lực lại khi vai trò đổi thành quản lý tri thức.",
   "Delete this knowledge type? The rights that people have for it are removed too.": "Xóa loại tri thức này? Quyền đã cấp cho loại này cũng bị xóa.",
   "Fixed after creation, because documents and wiki pages refer to it.": "Không đổi được sau khi tạo, vì tài liệu và trang wiki đang tham chiếu đến mã này.",
   "Manage departments and see who has access to them.": "Quản lý phòng ban và xem ai có quyền với từng phòng ban.",
   "Manage accounts, their rights and MCP access tokens.": "Quản lý tài khoản, quyền và mã truy cập MCP.",
-  "No access yet. Ask an administrator.": "Chưa có quyền. Hãy liên hệ quản trị viên."
+  "No access yet. Ask an administrator.": "Chưa có quyền. Hãy liên hệ quản trị viên.",
+  "View and submit": "Xem và gửi",
+  "A contributor also sends documents where you choose “View and submit”. A document is used only after a knowledge manager of that department and knowledge type approves it. The MCP key only reads.": "Người đóng góp còn được gửi tài liệu ở những ô bạn chọn “Xem và gửi”. Tài liệu chỉ được đưa vào sử dụng sau khi quản lý tri thức của phòng ban và loại tri thức đó duyệt. Khóa MCP chỉ đọc được.",
+  "This person also has stored upload rights. A viewer cannot use them; they apply again when the role changes to contributor or knowledge manager.": "Người này còn quyền tải lên đã lưu. Người xem không dùng được các quyền đó; chúng có hiệu lực lại khi vai trò đổi thành người đóng góp hoặc quản lý tri thức.",
+  "The skills that the rights above allow. Switch off those that this person and their MCP key must not use.": "Các kỹ năng mà quyền ở trên cho phép. Hãy tắt những kỹ năng mà người này và khóa MCP của họ không được dùng.",
+  "The skills could not be loaded. The saved choice stays as it is.": "Không tải được danh sách kỹ năng. Lựa chọn đã lưu vẫn giữ nguyên.",
+  "The rights above do not allow any skill.": "Quyền ở trên chưa cho phép kỹ năng nào.",
+  "May use {name}": "Được dùng {name}"
 }

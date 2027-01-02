@@ -32,16 +32,11 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
+import { isCompletePlace, placeOfSkill } from "./skill-place";
 import { SkillScopeFields } from "./skill-scope-fields";
-
-type Department = {
-  id: string;
-  name: string;
-};
 
 type SkillTableProps = {
   skills: Skill[];
-  departments: Department[];
   loading: boolean;
   onDelete: (id: string, name: string) => void;
   onRefresh: () => void;
@@ -53,7 +48,6 @@ type SkillTableProps = {
 
 export function SkillTable({
   skills,
-  departments,
   loading,
   onDelete,
   onRefresh,
@@ -123,6 +117,7 @@ export function SkillTable({
                 <TableHead className="text-[11px] uppercase tracking-wider font-bold text-muted-foreground">{t("Version")}</TableHead>
                 <TableHead className="text-[11px] uppercase tracking-wider font-bold text-muted-foreground">{t("Visibility")}</TableHead>
                 <TableHead className="text-[11px] uppercase tracking-wider font-bold text-muted-foreground">{t("Department")}</TableHead>
+                <TableHead className="text-[11px] uppercase tracking-wider font-bold text-muted-foreground">{t("Knowledge Type")}</TableHead>
                 <TableHead className="text-[11px] uppercase tracking-wider font-bold text-muted-foreground">{t("Status")}</TableHead>
                 <TableHead className="text-[11px] uppercase tracking-wider font-bold text-muted-foreground">{t("Updated")}</TableHead>
                 <TableHead className="text-[11px] uppercase tracking-wider font-bold text-muted-foreground text-right w-[80px]"></TableHead>
@@ -167,7 +162,7 @@ export function SkillTable({
 
                   {/* Visibility */}
                   <TableCell>
-                    <ScopeBadge scopeType={skill.scope_type} scopeId={skill.scope_id || undefined} />
+                    <ScopeBadge scopeType={placeOfSkill(skill).scopeType} />
                   </TableCell>
 
 
@@ -188,6 +183,13 @@ export function SkillTable({
                         </div>
                       )}
                     </div>
+                  </TableCell>
+
+                  {/* Knowledge type */}
+                  <TableCell>
+                    <span className="text-xs text-muted-foreground">
+                      {skill.knowledge_type_name ?? (skill.department_ids?.length ? t("Missing, only administrators see it") : "—")}
+                    </span>
                   </TableCell>
 
                   {/* Status */}
@@ -242,7 +244,6 @@ export function SkillTable({
       {editSkill && (
         <EditSkillDialog
           skill={editSkill}
-          departments={departments}
           onClose={() => setEditSkill(null)}
           onSaved={() => { setEditSkill(null); onRefresh(); }}
         />
@@ -260,19 +261,16 @@ export function SkillTable({
 
 function EditSkillDialog({
   skill,
-  departments,
   onClose,
   onSaved,
 }: {
   skill: Skill;
-  departments: Department[];
   onClose: () => void;
   onSaved: () => void;
 }) {
   const { t } = useI18n();
   const [name, setName] = React.useState(skill.name);
-  const [scopeType, setScopeType] = React.useState(skill.scope_type || "global");
-  const [deptIds, setDeptIds] = React.useState<string[]>(skill.department_ids || []);
+  const [place, setPlace] = React.useState(() => placeOfSkill(skill));
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState("");
 
@@ -287,9 +285,9 @@ function EditSkillDialog({
         method: "PATCH",
         body: {
           name: name || undefined,
-          department_ids: scopeType === "department" ? deptIds : [],
-          scope_type: scopeType,
-          scope_id: scopeType === "department" && deptIds.length > 0 ? deptIds[0] : null,
+          scope_type: place.scopeType,
+          department_ids: place.scopeType === "department" ? place.departmentIds : [],
+          knowledge_type_id: place.scopeType === "department" ? place.typeId : null,
         },
       });
       onSaved();
@@ -323,13 +321,7 @@ function EditSkillDialog({
             )}
           </div>
 
-          <SkillScopeFields
-            idPrefix="edit"
-            departments={departments}
-            scopeType={scopeType}
-            departmentIds={deptIds}
-            onChange={(scope, ids) => { setScopeType(scope); setDeptIds(ids); }}
-          />
+          <SkillScopeFields idPrefix="edit" place={place} onChange={setPlace} />
 
           {error && (
             <div className="text-destructive text-[11px] font-bold bg-destructive/5 px-3 py-2 rounded-xl flex items-center gap-2 border border-destructive/10">
@@ -341,7 +333,7 @@ function EditSkillDialog({
           <div className="flex justify-end gap-2 mt-4">
             <Button variant="ghost" onClick={onClose} className="rounded-xl h-11 px-6">{t("Cancel")}</Button>
             <Button
-              disabled={saving || !isNameValid || (scopeType === "department" && deptIds.length === 0)}
+              disabled={saving || !isNameValid || !isCompletePlace(place)}
               onClick={handleSave}
               className="bg-primary text-primary-foreground hover:bg-primary/90 rounded-xl h-11 px-8 font-bold shadow-lg shadow-primary/20"
             >

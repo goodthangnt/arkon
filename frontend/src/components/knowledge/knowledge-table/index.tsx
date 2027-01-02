@@ -31,6 +31,7 @@ import { StatusDot } from "./status-dot";
 import { EditSourceDialog } from "./edit-source-dialog";
 import { PlanReviewDialog } from "./plan-review-dialog";
 import { ExtractionReviewDialog } from "./extraction-review-dialog";
+import { UploadReviewDialog } from "./upload-review-dialog";
 
 type Props = {
   sources: Source[];
@@ -44,6 +45,11 @@ type Props = {
   onPageChange: (page: number) => void;
   search: string;
   onSearch: (q: string) => void;
+  /** Shows only documents in this state. */
+  status: string | null;
+  /** How many documents the person sees in each state that somebody must act on. */
+  waiting: Record<string, number>;
+  onStatusChange: (status: string | null) => void;
 };
 
 export function KnowledgeTable({
@@ -58,13 +64,17 @@ export function KnowledgeTable({
   onPageChange,
   search,
   onSearch,
+  status,
+  waiting,
+  onStatusChange,
 }: Props) {
-  const { t, formatDate } = useI18n();
-  const { canManage } = useAuth();
+  const { t, label, formatDate } = useI18n();
+  const { canAddDocument } = useAuth();
   const [actionError, setActionError] = React.useState<string | null>(null);
   const [editSource, setEditSource] = React.useState<Source | null>(null);
   const [reviewPlanSource, setReviewPlanSource] = React.useState<Source | null>(null);
   const [reviewExtractionSource, setReviewExtractionSource] = React.useState<Source | null>(null);
+  const [reviewUpload, setReviewUpload] = React.useState<Source | null>(null);
   const [retryingIds, setRetryingIds] = React.useState<Set<string>>(new Set());
   const [searchInput, setSearchInput] = React.useState(search);
   const router = useRouter();
@@ -90,6 +100,16 @@ export function KnowledgeTable({
       setActionError(err instanceof Error ? err.message : t("Failed to retry"));
     } finally {
       setRetryingIds((prev) => { const s = new Set(prev); s.delete(id); return s; });
+    }
+  };
+
+  const handleResubmit = async (id: string) => {
+    setActionError(null);
+    try {
+      await api(`/api/sources/${id}/resubmit`, { method: "POST" });
+      onRefresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : t("Action failed"));
     }
   };
 
@@ -137,6 +157,24 @@ export function KnowledgeTable({
         </span>
       </div>
 
+      <div className="flex flex-wrap gap-2 empty:hidden">
+        {Object.entries(waiting).filter(([state, n]) => n > 0 || state === status).map(([state, n]) => (
+          <button
+            key={state}
+            type="button"
+            aria-pressed={state === status}
+            onClick={() => onStatusChange(state === status ? null : state)}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+              state === status ? "border-primary bg-primary/10 text-primary" : "border-border hover:bg-secondary/50"
+            }`}
+          >
+            {label("sourceStatus", state)}
+            <span className="tabular-nums">({n})</span>
+            {state === status && <span aria-hidden="true" className="material-symbols-outlined" style={{ fontSize: 14 }}>close</span>}
+          </button>
+        ))}
+      </div>
+
       {/* Table */}
       <div className="bg-card rounded-xl border border-border shadow-sahara overflow-hidden">
         {loading ? (
@@ -149,7 +187,7 @@ export function KnowledgeTable({
           <EmptyState
             icon="cloud_upload"
             title={search ? t("No results found") : t("No documents found")}
-            description={search ? t("No documents matching \"{query}\"", { query: search }) : canManage ? t("Upload documents to start building your knowledge base.") : t("There are no documents that you have access to.")}
+            description={status && !search ? t("No documents are in this state.") : search ? t("No documents matching \"{query}\"", { query: search }) : canAddDocument ? t("Upload documents to start building your knowledge base.") : t("There are no documents that you have access to.")}
           />
         ) : (
           <Table>
@@ -258,6 +296,16 @@ export function KnowledgeTable({
                   {/* Status */}
                   <TableCell>
                     <StatusDot source={source} />
+                    {source.can_review && (
+                      <Button size="sm" variant="outline" className="mt-1 h-7 text-xs" onClick={() => setReviewUpload(source)}>
+                        {t("Review")}
+                      </Button>
+                    )}
+                    {source.can_resubmit && (
+                      <Button size="sm" variant="outline" className="mt-1 h-7 text-xs" onClick={() => handleResubmit(source.id)}>
+                        {t("Send again")}
+                      </Button>
+                    )}
                   </TableCell>
 
                   {/* Created date */}
@@ -270,7 +318,7 @@ export function KnowledgeTable({
                   {/* Actions */}
                   <TableCell className="text-right">
                     <DropdownMenu>
-                      <DropdownMenuTrigger className="inline-flex items-center justify-center h-7 w-7 rounded-md hover:bg-accent text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity">
+                      <DropdownMenuTrigger className="inline-flex items-center justify-center h-7 w-7 rounded-md hover:bg-accent text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 transition-opacity" aria-label={t("Actions for {name}", { name: source.title })}>
                         <span className="material-symbols-outlined text-base">more_vert</span>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
@@ -412,6 +460,14 @@ export function KnowledgeTable({
           source={reviewPlanSource}
           onClose={() => setReviewPlanSource(null)}
           onDone={() => { setReviewPlanSource(null); onRefresh(); }}
+        />
+      )}
+
+      {reviewUpload && (
+        <UploadReviewDialog
+          source={reviewUpload}
+          onClose={() => setReviewUpload(null)}
+          onDone={() => { setReviewUpload(null); onRefresh(); }}
         />
       )}
 

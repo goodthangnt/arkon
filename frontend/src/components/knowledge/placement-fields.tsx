@@ -9,7 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { uploadDepartments, uploadTypes } from "@/lib/access";
+import { documentDepartments, documentTypes } from "@/lib/access";
 import { useAuth } from "@/lib/auth";
 import { useI18n } from "@/lib/i18n/provider";
 
@@ -41,8 +41,8 @@ export function PlacementFields({
   const { t } = useI18n();
   if (!user) return null;
 
-  const offeredTypes = uploadTypes(user, types, departmentIds);
-  const offeredDepartments = uploadDepartments(user, departments, typeId || undefined);
+  const offeredTypes = documentTypes(user, types, departmentIds);
+  const offeredDepartments = documentDepartments(user, departments, typeId || undefined);
   const chosenType = types.find((type) => type.id === typeId);
   const toggle = (id: string) =>
     onDepartmentsChange(departmentIds.includes(id) ? departmentIds.filter((d) => d !== id) : [...departmentIds, id]);

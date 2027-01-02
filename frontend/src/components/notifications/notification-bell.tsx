@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import { NotificationItem } from "@/types/notification";
 import { NotificationDrawer } from "./notification-drawer";
@@ -10,6 +11,7 @@ const POLL_INTERVAL_MS = 30_000;
 
 export function NotificationBell() {
   const { t } = useI18n();
+  const router = useRouter();
   const [unread, setUnread] = React.useState(0);
   const [open, setOpen] = React.useState(false);
   const [items, setItems] = React.useState<NotificationItem[]>([]);
@@ -59,6 +61,10 @@ export function NotificationBell() {
       } catch {
         /* ignore */
       }
+    }
+    if (n.target_type === "source") {
+      const waiting = { "document.submitted": "awaiting_review", "document.rejected": "rejected" }[n.type];
+      router.push(waiting ? `/knowledge?status=${waiting}` : "/knowledge");
     }
     // Deep-link routes for drafts/contributions land in the existing wiki /
     // skill UI in a follow-up; for now just dismiss the drawer.

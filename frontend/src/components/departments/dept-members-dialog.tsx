@@ -17,6 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { grantLabel } from "@/components/employees/grant-editor";
 import { EmptyState } from "@/components/shared/empty-state";
 import type { Grant } from "@/lib/access";
 import { useI18n } from "@/lib/i18n/provider";
@@ -137,7 +138,7 @@ export function DeptMembersDialog({ open, onOpenChange, deptId, deptName }: Prop
                     <ul className="mt-1 text-xs text-muted-foreground">
                       {e.grants.map((g) => (
                         <li key={g.knowledge_type_id}>
-                          {g.knowledge_type_name}: {g.can_upload && e.role === "knowledge_manager" ? t("View and upload") : t("View||right")}
+                          {g.knowledge_type_name}: {t(grantLabel(e.role, g))}
                         </li>
                       ))}
                     </ul>

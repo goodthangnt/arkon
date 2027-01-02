@@ -1,63 +1,78 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
-import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n/provider";
 
-type Department = {
-  id: string;
-  name: string;
-};
+type Named = { id: string; name: string };
 
 type SkillSidebarFiltersProps = {
-  departments: Department[];
+  departments: Named[];
   selectedDepartment: string | null;
   onSelectDepartment: (id: string | null) => void;
+  types: Named[];
+  selectedType: string | null;
+  onSelectType: (id: string | null) => void;
 };
 
 export function SkillSidebarFilters({
-  departments,
-  selectedDepartment,
-  onSelectDepartment,
+  departments, selectedDepartment, onSelectDepartment, types, selectedType, onSelectType,
 }: SkillSidebarFiltersProps) {
   const { t } = useI18n();
 
   return (
     <div className="w-full flex flex-col gap-4 animate-in fade-in slide-in-from-left-4 duration-700">
-      
-      {/* 1. Department Filter Card */}
-      <div className="bg-card rounded-2xl p-5 border border-border shadow-sahara flex flex-col">
-        <div className="flex items-center justify-between mb-4">
-          <h4 className="text-sm font-semibold text-foreground tracking-tight flex items-center gap-2">
-            <span className="material-symbols-outlined text-primary/70 text-sm">corporate_fare</span>
-            {t("Department")}
-          </h4>
-        </div>
-
-        <div className="flex flex-col gap-1 max-h-[250px] overflow-y-auto custom-scrollbar -mx-1 px-1">
-          <FilterItem
-            label={t("All Departments")}
-            icon="grid_view"
-            active={selectedDepartment === null}
-            onClick={() => onSelectDepartment(null)}
-          />
-          {departments.map((dept) => (
-            <FilterItem
-              key={dept.id}
-              label={dept.name}
-              icon="corporate_fare"
-              active={selectedDepartment === dept.id}
-              onClick={() => onSelectDepartment(selectedDepartment === dept.id ? null : dept.id)}
-            />
-          ))}
-        </div>
-      </div>
+      <FilterCard
+        title={t("Department")}
+        allLabel={t("All Departments")}
+        icon="corporate_fare"
+        items={departments}
+        selected={selectedDepartment}
+        onSelect={onSelectDepartment}
+      />
+      <FilterCard
+        title={t("Knowledge Type")}
+        allLabel={t("All Types")}
+        icon="category"
+        items={types}
+        selected={selectedType}
+        onSelect={onSelectType}
+      />
     </div>
   );
 }
 
 // --- Internal Helper Components ---
+
+function FilterCard({ title, allLabel, icon, items, selected, onSelect }: {
+  title: string;
+  allLabel: string;
+  icon: string;
+  items: Named[];
+  selected: string | null;
+  onSelect: (id: string | null) => void;
+}) {
+  return (
+    <div className="bg-card rounded-2xl p-5 border border-border shadow-sahara flex flex-col">
+      <h4 className="mb-4 text-sm font-semibold text-foreground tracking-tight flex items-center gap-2">
+        <span className="material-symbols-outlined text-primary/70 text-sm">{icon}</span>
+        {title}
+      </h4>
+      <div className="flex flex-col gap-1 max-h-[250px] overflow-y-auto custom-scrollbar -mx-1 px-1">
+        <FilterItem label={allLabel} icon="grid_view" active={selected === null} onClick={() => onSelect(null)} />
+        {items.map((item) => (
+          <FilterItem
+            key={item.id}
+            label={item.name}
+            icon={icon}
+            active={selected === item.id}
+            onClick={() => onSelect(selected === item.id ? null : item.id)}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 
 interface FilterItemProps {
   label: string;

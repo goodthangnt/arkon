@@ -95,5 +95,19 @@
   "Text of this document is also in wiki pages that it shares with other documents. These pages stay in the old department, and people there can still read the text:": "Nội dung tài liệu này cũng nằm trong các trang wiki dùng chung với tài liệu khác. Các trang đó vẫn ở phòng ban cũ, nên người ở đó vẫn đọc được nội dung:",
   "Move anyway": "Vẫn chuyển",
   "There are no documents that you have access to.": "Không có tài liệu nào bạn được quyền xem.",
-  "Administrators only": "Chỉ quản trị viên"
+  "Administrators only": "Chỉ quản trị viên",
+  "A knowledge manager of the department checks your document first. Until the approval only you and the people who can approve it see it.": "Quản lý tri thức của phòng ban sẽ kiểm tra tài liệu của bạn trước. Khi chưa được duyệt, chỉ bạn và người có quyền duyệt thấy tài liệu.",
+  "No documents are in this state.": "Không có tài liệu nào ở trạng thái này.",
+  "Send again": "Gửi lại",
+  "Actions for {name}": "Thao tác với {name}",
+  "Sent by": "Người gửi",
+  "Sent on": "Ngày gửi",
+  "File": "Tệp",
+  "This document waits for your approval. After it, the document is processed, and people with access to these departments and this type can use it.": "Tài liệu này đang chờ bạn duyệt. Sau khi duyệt, tài liệu được xử lý và người có quyền với các phòng ban và loại tri thức này sẽ dùng được.",
+  "Open the original document": "Mở tài liệu gốc",
+  "Reason (the sender reads it)": "Lý do (người gửi sẽ đọc)",
+  "What must be changed before the document is sent again?": "Cần sửa gì trước khi gửi lại tài liệu?",
+  "Back": "Quay lại",
+  "Refuse the document": "Từ chối tài liệu",
+  "Refuse…": "Từ chối…"
 }

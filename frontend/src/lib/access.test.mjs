@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canCreateIn, canUploadAnywhere, hasAnyAccess, uploadDepartments, uploadTypes } from "./access.ts";
+import {
+  canAddDocuments, canCreateIn, canUploadAnywhere, documentDepartments, documentTypes,
+  grantsAllowSkill, hasAnyAccess, uploadDepartments, uploadTypes,
+} from "./access.ts";
 
 const departments = [{ id: "A" }, { id: "B" }, { id: "C" }];
 const types = [{ id: "s" }, { id: "t" }];
@@ -39,6 +42,39 @@ test("a viewer uploads nowhere, even with a stored upload right", () => {
   assert.equal(canUploadAnywhere(viewer), false);
   assert.equal(hasAnyAccess(viewer), true);
   assert.equal(hasAnyAccess(user("viewer")), false);
+});
+
+test("a contributor adds documents, but no wiki pages and skills", () => {
+  const sends = (pair, can_submit = true) => ({ ...grant(pair, false), can_submit });
+  const contributor = user("contributor", sends("As"), sends("Bs"), sends("Bt"), sends("Ct", false));
+  assert.equal(canAddDocuments(contributor), true);
+  assert.equal(ids(documentDepartments(contributor, departments)), "AB");
+  assert.equal(ids(documentDepartments(contributor, departments, "t")), "B");
+  assert.equal(ids(documentTypes(contributor, types, ["A", "B"])), "s");
+  assert.equal(canUploadAnywhere(contributor), false);
+  assert.equal(ids(uploadDepartments(contributor, departments)), "");
+  assert.equal(ids(uploadTypes(contributor, types)), "");
+  assert.equal(canCreateIn(contributor, { scope_type: "department", scope_id: "A" }), false);
+  assert.equal(canAddDocuments(user("contributor", sends("As", false))), false);
+});
+
+test("managers and admins add documents where they upload, viewers nowhere", () => {
+  const manager = user("knowledge_manager", grant("As"), grant("Bs", false));
+  assert.equal(ids(documentDepartments(manager, departments)), "A");
+  assert.equal(canAddDocuments(manager), true);
+  assert.equal(canAddDocuments(user("viewer", { ...grant("As"), can_submit: true })), false);
+  assert.equal(ids(documentTypes(user("admin"), types, ["A"])), "st");
+});
+
+test("a skill needs one matching pair, and one without a place is for everybody", () => {
+  const has = (d, type) => `${d}${type}` === "As";
+  const skill = (department_ids, knowledge_type_id) => ({ department_ids, knowledge_type_id });
+  assert.equal(grantsAllowSkill(has, skill(["A", "B"], "s")), true);
+  assert.equal(grantsAllowSkill(has, skill(["B"], "s")), false);
+  assert.equal(grantsAllowSkill(has, skill(["A"], "t")), false);
+  assert.equal(grantsAllowSkill(has, skill(["A"], null)), false);
+  assert.equal(grantsAllowSkill(has, skill([], "s")), false);
+  assert.equal(grantsAllowSkill(() => false, skill([], null)), true);
 });
 
 test("an admin may choose everything without grants", () => {

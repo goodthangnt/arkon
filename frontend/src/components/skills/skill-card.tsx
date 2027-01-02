@@ -12,6 +12,8 @@ export type Skill = {
   description: string | null;
   department_ids?: string[];
   department_names?: string[];
+  knowledge_type_id?: string | null;
+  knowledge_type_name?: string | null;
   current_version: number;
   version_hash?: string | null;
   status: string;

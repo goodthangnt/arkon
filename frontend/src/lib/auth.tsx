@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { api, setToken, clearToken, ApiError } from "@/lib/api";
-import { canUploadAnywhere, type AccessUser } from "@/lib/access";
+import { canAddDocuments, canUploadAnywhere, type AccessUser } from "@/lib/access";
 import { documentUploads } from "@/lib/document-uploads";
 
 export type User = AccessUser & {
@@ -29,6 +29,8 @@ type AuthState = {
   isAdmin: boolean;
   /** An admin, or a knowledge manager who may upload somewhere. */
   canManage: boolean;
+  /** Like `canManage`, and also a contributor, whose documents wait for an approval. */
+  canAddDocument: boolean;
 };
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -82,10 +84,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const isAdmin = user?.role === "admin";
   const canManage = !!user && canUploadAnywhere(user);
+  const canAddDocument = !!user && canAddDocuments(user);
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, login, logout, refresh, isAdmin, canManage }}
+      value={{ user, loading, login, logout, refresh, isAdmin, canManage, canAddDocument }}
     >
       {children}
     </AuthContext.Provider>

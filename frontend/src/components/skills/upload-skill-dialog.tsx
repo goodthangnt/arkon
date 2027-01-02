@@ -19,23 +19,21 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n/provider";
 import { canUploadAnywhere } from "@/lib/access";
+import { emptyPlace, isCompletePlace } from "./skill-place";
 import { SkillScopeFields } from "./skill-scope-fields";
 
 type UploadSkillDialogProps = {
-  allDepartments: { id: string; name: string }[];
   onUploaded: () => void;
 };
 
-export function UploadSkillDialog({ allDepartments, onUploaded }: UploadSkillDialogProps) {
+export function UploadSkillDialog({ onUploaded }: UploadSkillDialogProps) {
   const { user, isAdmin } = useAuth();
-  const initialScope = isAdmin ? "global" : "department";
   const { t } = useI18n();
   const [isOpen, setIsOpen] = useState(false);
   const [uploadLoading, setUploadLoading] = useState(false);
 
   const [selectedFiles, setSelectedFiles] = useState<FileList | null>(null);
-  const [scopeType, setScopeType] = useState(initialScope);
-  const [deptIds, setDeptIds] = useState<string[]>([]);
+  const [place, setPlace] = useState(() => emptyPlace(isAdmin));
   const [force, setForce] = useState(false);
   const [conflictFiles, setConflictFiles] = useState<string[]>([]);
 
@@ -43,8 +41,7 @@ export function UploadSkillDialog({ allDepartments, onUploaded }: UploadSkillDia
 
   const resetForm = () => {
     setSelectedFiles(null);
-    setScopeType(initialScope);
-    setDeptIds([]);
+    setPlace(emptyPlace(isAdmin));
     setForce(false);
     setConflictFiles([]);
   };
@@ -59,13 +56,9 @@ export function UploadSkillDialog({ allDepartments, onUploaded }: UploadSkillDia
       for (let i = 0; i < selectedFiles.length; i++) {
         formData.append("files", selectedFiles[i]);
       }
-      formData.append("scope_type", scopeType);
-      
-      if (scopeType === "department" && deptIds.length > 0) {
-        deptIds.forEach(id => {
-          formData.append("department_ids", id);
-        });
-        formData.append("scope_id", deptIds[0]); // Legacy support
+      if (place.scopeType === "department") {
+        place.departmentIds.forEach((id) => formData.append("department_ids", id));
+        formData.append("knowledge_type_id", place.typeId);
       }
 
       if (force) {
@@ -132,13 +125,7 @@ export function UploadSkillDialog({ allDepartments, onUploaded }: UploadSkillDia
               )}
             </div>
 
-            <SkillScopeFields
-              idPrefix="upload"
-              departments={allDepartments}
-              scopeType={scopeType}
-              departmentIds={deptIds}
-              onChange={(scope, ids) => { setScopeType(scope); setDeptIds(ids); }}
-            />
+            <SkillScopeFields idPrefix="upload" place={place} onChange={setPlace} />
 
             {conflictFiles.length > 0 && (
               <div className="bg-destructive/5 border border-destructive/20 p-4 rounded-lg flex flex-col gap-2">
@@ -164,7 +151,7 @@ export function UploadSkillDialog({ allDepartments, onUploaded }: UploadSkillDia
           </div>
 
           <DialogFooter>
-            <Button type="submit" disabled={uploadLoading || !selectedFiles || (scopeType === "department" && deptIds.length === 0) || (conflictFiles.length > 0 && !force)}>
+            <Button type="submit" disabled={uploadLoading || !selectedFiles || !isCompletePlace(place) || (conflictFiles.length > 0 && !force)}>
               {uploadLoading ? t("Processing...") : t("Start Upload")}
             </Button>
           </DialogFooter>

@@ -13,6 +13,9 @@ export type PendingContribution = {
   contributor_name: string;
   status: string;
   created_at: string;
+  scope_type: string;
+  scope_ids: string[] | null;
+  proposed_knowledge_type_id: string | null;
 };
 
 type PendingContributionsSidebarProps = {

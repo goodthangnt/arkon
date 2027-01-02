@@ -11,7 +11,7 @@ import {
 import { msg } from "@/lib/i18n/dictionary";
 import { useI18n, type I18n } from "@/lib/i18n/provider";
 import { PlacementFields } from "@/components/knowledge/placement-fields";
-import { uploadDepartments, uploadTypes } from "@/lib/access";
+import { documentDepartments, documentTypes } from "@/lib/access";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -97,7 +97,7 @@ const UploadRow = memo(function UploadRow({ item, removable }: { item: UploadIte
 
 export function UploadDialog({ open, onOpenChange, types, departments, onUploaded }: Props) {
   const { t, serverText } = useI18n();
-  const { user, isAdmin, refresh } = useAuth();
+  const { user, isAdmin, canManage, refresh } = useAuth();
   const { items, running, stopping, settings: saved, uploadedCount } = useDocumentUploads();
   // A batch survives leaving this page, so start from the settings it was sent with
   const [pickedType, setTypeId] = useState(saved?.typeId ?? "");
@@ -111,9 +111,9 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
   const failed = items.filter((i) => i.status === "failed").length;
   // Rights can change while a batch waits, so drop what is no longer allowed.
   // An empty list has not been loaded yet.
-  const typeId = !user || types.length === 0 || uploadTypes(user, types).some((x) => x.id === pickedType)
+  const typeId = !user || types.length === 0 || documentTypes(user, types).some((x) => x.id === pickedType)
     ? pickedType : "";
-  const allowedDepts = user ? uploadDepartments(user, departments, typeId || undefined) : [];
+  const allowedDepts = user ? documentDepartments(user, departments, typeId || undefined) : [];
   const selectedDepts = departments.length === 0
     ? pickedDepts : pickedDepts.filter((id) => allowedDepts.some((d) => d.id === id));
   const placeMissing = !isAdmin && (!typeId || selectedDepts.length === 0);
@@ -317,6 +317,12 @@ export function UploadDialog({ open, onOpenChange, types, departments, onUploade
               </p>
             </div>
           </PlacementFields>
+
+          {!canManage && (
+            <p className="rounded-lg bg-secondary/50 px-3 py-2 text-xs">
+              {t("A knowledge manager of the department checks your document first. Until the approval only you and the people who can approve it see it.")}
+            </p>
+          )}
 
           {running && (
             <p className="text-xs text-muted-foreground">

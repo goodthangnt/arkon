@@ -14,7 +14,8 @@ import { UploadSkillDialog } from "@/components/skills/upload-skill-dialog";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n/provider";
 import { SkillSidebarFilters } from "@/components/skills/skill-sidebar-filters";
-import { PendingContributionsSidebar } from "@/components/skills/pending-contributions-sidebar";
+import { ApproveContributionDialog } from "@/components/skills/approve-contribution-dialog";
+import { PendingContributionsSidebar, type PendingContribution } from "@/components/skills/pending-contributions-sidebar";
 import { SkillContributeDialog as ContributeDialog } from "@/components/skills/skill-contribute-dialog";
 import { SkillEditor } from "@/components/skills/skill-editor";
 import { MySkillContributions as MyContributions } from "@/components/skills/my-skill-contributions";
@@ -29,14 +30,6 @@ type SkillListResponse = {
 type Department = {
   id: string;
   name: string;
-};
-
-type PendingContribution = {
-  id: string;
-  title: string;
-  contributor_name: string;
-  status: string;
-  created_at: string;
 };
 
 const LIMIT = 2000;
@@ -56,8 +49,11 @@ export default function SkillsPage() {
   // Filters state
   const [search, setSearch] = useState("");
   const [selectedDepartment, setSelectedDepartment] = useState<string | null>(null);
+  const [types, setTypes] = useState<Department[]>([]);
+  const [selectedType, setSelectedType] = useState<string | null>(null);
   const [activeContributionId, setActiveContributionId] = useState<string | null>(null);
   const [reviewContributionId, setReviewContributionId] = useState<string | null>(null);
+  const [approving, setApproving] = useState<PendingContribution | null>(null);
   const [pendingContributions, setPendingContributions] = useState<PendingContribution[]>([]);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
@@ -67,6 +63,7 @@ export default function SkillsPage() {
       const params = new URLSearchParams();
       if (search) params.set("q", search);
       if (selectedDepartment) params.set("department_id", selectedDepartment);
+      if (selectedType) params.set("knowledge_type_id", selectedType);
       params.set("limit", String(LIMIT));
 
       const data = await api<SkillListResponse>(`/api/skills?${params.toString()}`);
@@ -78,7 +75,7 @@ export default function SkillsPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, selectedDepartment]);
+  }, [search, selectedDepartment, selectedType]);
 
 
   const loadAllDepartments = useCallback(async () => {
@@ -93,6 +90,7 @@ export default function SkillsPage() {
   // Initial load
   useEffect(() => {
     loadAllDepartments();
+    api<Department[]>("/api/knowledge-types").then(setTypes).catch(() => {});
   }, [loadAllDepartments]);
 
   // Load skills when filters change (debounced search)
@@ -102,7 +100,7 @@ export default function SkillsPage() {
     }, 200);
 
     return () => clearTimeout(timer);
-  }, [search, selectedDepartment, loadSkills]);
+  }, [loadSkills]);
 
   useEffect(() => {
     const processingIds = skills
@@ -189,20 +187,12 @@ export default function SkillsPage() {
 
 
 
-  const handleApprove = async (id: string) => {
-    if (!confirm(t("Are you sure you want to APPROVE and MERGE this contribution?"))) return;
-    try {
-      await api(`/api/skill-contributions/${id}/approve`, { method: "POST" });
-      alert(t("Contribution approved and merged successfully!"));
-      setReviewContributionId(null);
-      // Remove from local state immediately for instant feedback
-      setPendingContributions(prev => prev.filter(c => c.id !== id));
-      loadSkills();
-    } catch (err) {
-      alert(t("Approval failed: {error}", { error: err instanceof Error ? err.message : t("Unknown error") }));
-      setReviewContributionId(null);
-      setPendingContributions(prev => prev.filter(c => c.id !== id));
-    }
+  const handleApproved = () => {
+    alert(t("Contribution approved and merged successfully!"));
+    setPendingContributions(prev => prev.filter(c => c.id !== approving?.id));
+    setApproving(null);
+    setReviewContributionId(null);
+    loadSkills();
   };
 
   const handleReject = async (id: string) => {
@@ -231,7 +221,6 @@ export default function SkillsPage() {
             {canCreate && (
               <ContributeDialog
                 onContributionCreated={(id) => setActiveContributionId(id)}
-                allDepartments={allDepartments}
                 trigger={
                   <Button variant="outline" className="gap-2 border-primary/20 hover:bg-primary/5 text-primary">
                     <span className="material-symbols-outlined text-sm">edit_square</span>
@@ -242,7 +231,6 @@ export default function SkillsPage() {
             )}
             {canCreate && (
               <UploadSkillDialog
-                allDepartments={allDepartments}
                 onUploaded={() => loadSkills()}
               />
             )}
@@ -256,6 +244,9 @@ export default function SkillsPage() {
             departments={allDepartments}
             selectedDepartment={selectedDepartment}
             onSelectDepartment={setSelectedDepartment}
+            types={types}
+            selectedType={selectedType}
+            onSelectType={setSelectedType}
           />
 
           <PendingContributionsSidebar
@@ -288,7 +279,6 @@ export default function SkillsPage() {
               ) : (
                 <SkillTable
                   skills={skills}
-                  departments={allDepartments}
                   loading={loading}
                   onDelete={handleDelete}
                   onRefresh={loadSkills}
@@ -367,6 +357,14 @@ export default function SkillsPage() {
         </Dialog>
       )}
 
+      {approving && (
+        <ApproveContributionDialog
+          contribution={approving}
+          onClose={() => setApproving(null)}
+          onApproved={handleApproved}
+        />
+      )}
+
       {reviewContributionId && (
         <Dialog open onOpenChange={() => setReviewContributionId(null)}>
           <DialogContent showCloseButton={false} className="!max-w-[98vw] w-[1800px] h-[96vh] p-0 gap-0 overflow-hidden rounded-xl border border-border shadow-2xl flex flex-col fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
@@ -398,7 +396,7 @@ export default function SkillsPage() {
                   <Button
                     variant="default"
                     size="sm"
-                    onClick={() => handleApprove(reviewContributionId)}
+                    onClick={() => setApproving(pendingContributions.find((c) => c.id === reviewContributionId) ?? null)}
                     className="h-8 gap-2 bg-[#c2652a] text-white hover:opacity-90 shadow-lg transition-all font-bold"
                   >
                     <span className="material-symbols-outlined text-sm">check_circle</span>

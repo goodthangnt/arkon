@@ -9,6 +9,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Contributors.** The new role sends documents for approval. A knowledge
+  manager of the area approves or refuses them with a reason. Until then no AI
+  reads them, and only the sender and the reviewers see them.
+- **Skills by knowledge type and per account.** A skill follows the same rights
+  as a document, and an administrator can switch single skills off for an
+  account. Skills with a department need a knowledge type; until an
+  administrator chooses it, only administrators see such a skill.
+- **Skills through MCP.** Assistants find skills with `list_skills` and read them
+  with `read_skill`.
 - **Access rights per person.** An administrator gives each account View, or View
   and upload, for pairs of department and knowledge type. The portal, the MCP
   tools, notifications and reviews show and allow only that. The MCP key has the
@@ -36,6 +45,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- After a failed upload a skill no longer stays in the state "processing".
 - Text of one knowledge type no longer gets into wiki pages of another type.
 - Links, backlinks, the graph, the index, search results and messages no longer
   name pages that the reader may not open.

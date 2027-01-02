@@ -25,20 +25,21 @@ import {
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n/provider";
 import { canUploadAnywhere } from "@/lib/access";
+import { emptyPlace, isCompletePlace } from "./skill-place";
 import { SkillScopeFields } from "./skill-scope-fields";
 
 type SkillContributeDialogProps = {
   skillId?: string;
   skillName?: string;
   versions?: { version_number: number }[];
-  /** Departments of an existing skill. They stay the same when the change is approved. */
+  /** Departments and type of an existing skill. They stay the same when the change is approved. */
   departmentNames?: string[];
+  typeName?: string | null;
   onContributionCreated: (contributionId: string) => void;
   trigger?: React.ReactElement;
-  allDepartments?: { id: string, name: string }[];
 };
 
-export function SkillContributeDialog({ skillId, skillName, versions, departmentNames, onContributionCreated, trigger, allDepartments: externalDepartments }: SkillContributeDialogProps) {
+export function SkillContributeDialog({ skillId, skillName, versions, departmentNames, onContributionCreated, typeName, trigger }: SkillContributeDialogProps) {
   const { user, isAdmin } = useAuth();
   const { t, rich } = useI18n();
   const [isOpen, setIsOpen] = useState(false);
@@ -58,22 +59,7 @@ export function SkillContributeDialog({ skillId, skillName, versions, department
   const [duplicateSkill, setDuplicateSkill] = useState<{ id: string, name: string } | null>(null);
   const [showDuplicateWarning, setShowDuplicateWarning] = useState(false);
 
-  // New Visibility State (Matching Upload Form)
-  const [scopeType, setScopeType] = useState<string>(isAdmin ? "global" : "department");
-  const [deptIds, setDeptIds] = useState<string[]>([]);
-  const [internalDepartments, setInternalDepartments] = useState<{ id: string, name: string }[]>([]);
-  const allDepartments = externalDepartments || internalDepartments;
-
-  useEffect(() => {
-    if (!skillId && !externalDepartments) {
-      api<any[]>("/api/departments")
-        .then(res => setInternalDepartments(Array.isArray(res) ? res : []))
-        .catch(err => {
-          console.error("Failed to load departments:", err);
-          setInternalDepartments([]);
-        });
-    }
-  }, [skillId, externalDepartments]);
+  const [place, setPlace] = useState(() => emptyPlace(isAdmin));
 
   const isTitleValid = mode === "fork" || /^[a-zA-Z0-9\s\-_À-ỹ]+$/.test(title);
 
@@ -85,8 +71,9 @@ export function SkillContributeDialog({ skillId, skillName, versions, department
           skill_id: finalSkillId,
           base_version: finalBaseVersion,
           title,
-          scope_type: finalSkillId ? "global" : scopeType,
-          scope_ids: finalSkillId ? null : (scopeType === "department" ? deptIds : []),
+          scope_type: finalSkillId ? "global" : place.scopeType,
+          scope_ids: finalSkillId ? null : place.departmentIds,
+          knowledge_type_id: (!finalSkillId && place.typeId) || null,
         },
       });
       onContributionCreated(data.id);
@@ -183,17 +170,11 @@ export function SkillContributeDialog({ skillId, skillName, versions, department
             {skillId ? (
               <p className="text-sm text-muted-foreground">
                 {departmentNames?.length
-                  ? t("Departments: {names}", { names: departmentNames.join(", ") })
+                  ? t("Departments: {names}. Knowledge type: {type}", { names: departmentNames.join(", "), type: typeName ?? "—" })
                   : t("Global (All Departments)")}
               </p>
             ) : (
-              <SkillScopeFields
-                idPrefix="contribute"
-                departments={allDepartments}
-                scopeType={scopeType}
-                departmentIds={deptIds}
-                onChange={(scope, ids) => { setScopeType(scope); setDeptIds(ids); }}
-              />
+              <SkillScopeFields idPrefix="contribute" place={place} onChange={setPlace} />
             )}
 
             {mode === "fork" && skillId && versions && versions.length > 0 && (
@@ -216,7 +197,7 @@ export function SkillContributeDialog({ skillId, skillName, versions, department
           </div>
 
           <DialogFooter>
-            <Button type="submit" disabled={loading || !isTitleValid || (!skillId && scopeType === "department" && deptIds.length === 0)} className="w-full sm:w-auto px-8">
+            <Button type="submit" disabled={loading || !isTitleValid || (!skillId && !isCompletePlace(place))} className="w-full sm:w-auto px-8">
               {loading ? t("Initializing...") : (skillId ? t("Start Improving") : t("Start Creating"))}
             </Button>
           </DialogFooter>

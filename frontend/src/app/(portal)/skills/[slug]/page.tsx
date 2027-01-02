@@ -23,6 +23,7 @@ import {
 import { SkillFileExplorer } from "@/components/skills/skill-file-explorer";
 import { SkillContributeDialog as ContributeDialog } from "@/components/skills/skill-contribute-dialog";
 import { SkillEditor } from "@/components/skills/skill-editor";
+import { ApproveContributionDialog } from "@/components/skills/approve-contribution-dialog";
 import { PendingContributionsSidebar, PendingContribution } from "@/components/skills/pending-contributions-sidebar";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
@@ -41,6 +42,7 @@ export default function SkillDetailPage() {
   const [notFound, setNotFound] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [versions, setVersions] = useState<SkillVersion[]>([]);
+  const [approving, setApproving] = useState<PendingContribution | null>(null);
   const [viewingVersion, setViewingVersion] = useState<number | null>(null);
   const [isSettingLatest, setIsSettingLatest] = useState(false);
   const [activeContributionId, setActiveContributionId] = useState<string | null>(null);
@@ -158,20 +160,6 @@ export default function SkillDetailPage() {
     }
   };
   
-  const handleApprove = async (id: string) => {
-    if (!confirm(t("Are you sure you want to APPROVE and MERGE this contribution?"))) return;
-    try {
-      await api(`/api/skill-contributions/${id}/approve`, { method: "POST" });
-      alert(t("Contribution approved and merged successfully!"));
-      setReviewContributionId(null);
-      window.location.reload(); // Reload to see changes
-    } catch (err) {
-      alert(t("Approval failed: {error}", { error: err instanceof Error ? err.message : t("Unknown error") }));
-      setReviewContributionId(null);
-      setPendingContributions(prev => prev.filter(c => c.id !== id));
-    }
-  };
-
   const handleReject = async (id: string) => {
     if (!confirm(t("Are you sure you want to REJECT this contribution?"))) return;
     try {
@@ -255,6 +243,7 @@ export default function SkillDetailPage() {
                     skillName={skill.name}
                     versions={versions}
                     departmentNames={skill.department_names}
+                    typeName={skill.knowledge_type_name}
                     onContributionCreated={(id) => setActiveContributionId(id)}
                   />
                 </div>
@@ -312,6 +301,15 @@ export default function SkillDetailPage() {
               </div>
             </section>
             
+            <section>
+              <h4 className="text-xs font-bold text-muted-foreground uppercase mb-4 tracking-wider">{t("Who can use it")}</h4>
+              <p className="text-sm break-words">
+                {skill.department_names?.length
+                  ? `${skill.department_names.join(", ")} · ${skill.knowledge_type_name ?? t("Missing, only administrators see it")}`
+                  : t("For everybody")}
+              </p>
+            </section>
+
             <section>
               <div className="flex items-center justify-between mb-4">
                 <h4 className="text-xs font-bold text-muted-foreground uppercase tracking-wider">{t("Version History")}</h4>
@@ -458,6 +456,17 @@ export default function SkillDetailPage() {
         </Dialog>
       )}
 
+      {approving && (
+        <ApproveContributionDialog
+          contribution={approving}
+          onClose={() => setApproving(null)}
+          onApproved={() => {
+            alert(t("Contribution approved and merged successfully!"));
+            window.location.reload(); // Reload to see changes
+          }}
+        />
+      )}
+
       {reviewContributionId && (
         <Dialog open onOpenChange={() => setReviewContributionId(null)}>
           <DialogContent showCloseButton={false} className="!max-w-[98vw] w-[1800px] h-[96vh] p-0 gap-0 overflow-hidden rounded-xl border border-border shadow-2xl flex flex-col fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
@@ -489,7 +498,7 @@ export default function SkillDetailPage() {
                   <Button 
                     variant="default" 
                     size="sm" 
-                    onClick={() => handleApprove(reviewContributionId)}
+                    onClick={() => setApproving(pendingContributions.find((c) => c.id === reviewContributionId) ?? null)}
                     className="h-8 gap-2 bg-[#c2652a] text-white hover:opacity-90 shadow-lg transition-all font-bold"
                   >
                     <span className="material-symbols-outlined text-sm">check_circle</span>

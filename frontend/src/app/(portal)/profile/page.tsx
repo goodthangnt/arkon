@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { grantLabel } from "@/components/employees/grant-editor";
 import { useAuth } from "@/lib/auth";
 import { api } from "@/lib/api";
 import { PageHeader } from "@/components/shared/page-header";
@@ -107,7 +108,7 @@ export default function ProfilePage() {
                   {user.grants.map((g) => (
                     <li key={`${g.department_id}:${g.knowledge_type_id}`}>
                       <span className="font-medium">{g.department_name}</span> · {g.knowledge_type_name}:{" "}
-                      {g.can_upload ? t("View and upload") : t("View||right")}
+                      {t(grantLabel(user.role, g))}
                     </li>
                   ))}
                 </ul>

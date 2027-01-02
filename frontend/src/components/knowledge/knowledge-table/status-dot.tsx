@@ -16,6 +16,8 @@ export function StatusDot({ source }: { source: Source }) {
     pending: "bg-muted-foreground",
     plan_ready: "bg-blue-500",
     awaiting_approval: "bg-orange-500",
+    awaiting_review: "bg-amber-500",
+    rejected: "bg-destructive",
   };
 
   const status = source.status;
@@ -24,7 +26,9 @@ export function StatusDot({ source }: { source: Source }) {
     ? source.error_message ?? source.progress_message
     : status === "processing" || status === "pending" ? source.progress_message : null;
   // Translate first: the templates of the server messages expect the time as it was sent
-  const message = withLocalTimes(serverText(rawMessage), formatDateTime);
+  const message = status === "rejected"
+    ? source.error_message // the reason, written by the person who refused the document
+    : withLocalTimes(serverText(rawMessage), formatDateTime);
 
   return (
     <div className="flex flex-col gap-1">
@@ -39,7 +43,7 @@ export function StatusDot({ source }: { source: Source }) {
       </div>
       {message && (
         <span
-          className={`text-[10px] truncate max-w-[150px] ${status === "error" ? "text-destructive" : "text-muted-foreground"}`}
+          className={`text-[10px] ${status === "rejected" ? "line-clamp-3 whitespace-normal break-words" : "truncate"} max-w-[150px] ${status === "error" || status === "rejected" ? "text-destructive" : "text-muted-foreground"}`}
           title={message}
         >
           {message}

@@ -1,9 +1,10 @@
 "use client";
 
 import type { Grant, Role } from "@/lib/access";
+import { msg } from "@/lib/i18n/dictionary";
 import { useI18n } from "@/lib/i18n/provider";
 
-/** Rights by pair: true = view and upload, false = view, missing = no access. */
+/** Rights by pair: true = more than view, which depends on the role, false = view, missing = no access. */
 export type GrantMap = Record<string, boolean>;
 
 export const pairKey = (departmentId: string, typeId: string) => `${departmentId}:${typeId}`;
@@ -17,6 +18,14 @@ export function toGrantList(map: GrantMap) {
     const [department_id, knowledge_type_id] = key.split(":");
     return { department_id, knowledge_type_id, can_upload };
   });
+}
+
+const ADD_LEVELS = { contributor: msg("View and submit"), knowledge_manager: msg("View and upload") };
+
+/** What a grant allows for a role. A viewer only views, even with a stored upload right. */
+export function grantLabel(role: string, grant: Grant) {
+  const more = grant.can_upload || grant.can_submit;
+  return more && (role === "contributor" || role === "knowledge_manager") ? ADD_LEVELS[role] : msg("View||right");
 }
 
 type Named = { id: string; name: string };
@@ -64,7 +73,7 @@ export function GrantEditor({ role, departments, types, value, onChange }: {
     <>
       <option value="none">{t("No access")}</option>
       <option value="view">{t("View||right")}</option>
-      {!isViewer && <option value="upload">{t("View and upload")}</option>}
+      {role !== "viewer" && <option value="upload">{t(ADD_LEVELS[role])}</option>}
     </>
   );
 
@@ -118,7 +127,7 @@ export function GrantEditor({ role, departments, types, value, onChange }: {
       </div>
       {keepsUpload && (
         <p className="text-xs text-muted-foreground">
-          {t("This person also has stored upload rights. A viewer cannot use them; they apply again when the role changes to knowledge manager.")}
+          {t("This person also has stored upload rights. A viewer cannot use them; they apply again when the role changes to contributor or knowledge manager.")}
         </p>
       )}
     </div>

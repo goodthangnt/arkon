@@ -35,6 +35,7 @@ type Employee = {
   email: string;
   role: Role;
   grants: Grant[];
+  blocked_skill_ids: string[];
   department_ids: string[];
   department_names: string[];
   is_active: boolean;

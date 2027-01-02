@@ -19,10 +19,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { GrantEditor, toGrantList, toGrantMap, type GrantMap } from "@/components/employees/grant-editor";
+import { SkillSwitches } from "@/components/employees/skill-switches";
 import type { Grant, Role } from "@/lib/access";
 import { useI18n } from "@/lib/i18n/provider";
 
-const ROLES: Role[] = ["viewer", "knowledge_manager", "admin"];
+const ROLES: Role[] = ["viewer", "contributor", "knowledge_manager", "admin"];
 
 type Named = { id: string; name: string };
 type Employee = {
@@ -31,6 +32,7 @@ type Employee = {
   email: string;
   role: Role;
   grants: Grant[];
+  blocked_skill_ids: string[];
   department_ids: string[];
 };
 
@@ -58,6 +60,7 @@ export function EmployeeDialog({
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<Role>("viewer");
   const [grants, setGrants] = useState<GrantMap>({});
+  const [blockedSkillIds, setBlockedSkillIds] = useState<string[]>([]);
   const [deptIds, setDeptIds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -68,6 +71,7 @@ export function EmployeeDialog({
       setEmail(employee.email);
       setRole(employee.role);
       setGrants(toGrantMap(employee.grants));
+      setBlockedSkillIds(employee.blocked_skill_ids);
       setDeptIds(employee.department_ids ?? []);
       setPassword("");
     } else {
@@ -76,6 +80,7 @@ export function EmployeeDialog({
       setPassword("");
       setRole("viewer");
       setGrants({});
+      setBlockedSkillIds([]);
       setDeptIds([]);
     }
     setError("");
@@ -92,6 +97,7 @@ export function EmployeeDialog({
         email,
         role,
         grants: toGrantList(grants),
+        blocked_skill_ids: role === "admin" ? [] : blockedSkillIds,
         department_ids: deptIds,
       };
       if (password) body.password = password;
@@ -184,12 +190,18 @@ export function EmployeeDialog({
             <p className="text-xs text-muted-foreground">
               {role === "viewer"
                 ? t("A viewer reads documents, wiki pages and skills of the chosen departments and knowledge types. The MCP key has the same rights.")
-                : role === "knowledge_manager"
-                  ? t("A knowledge manager also uploads, edits and reviews where you choose “View and upload”. The MCP key has the same rights.")
-                  : t("An administrator also manages accounts, departments, knowledge types and settings. The MCP key has the same rights.")}
+                : role === "contributor"
+                  ? t("A contributor also sends documents where you choose “View and submit”. A document is used only after a knowledge manager of that department and knowledge type approves it. The MCP key only reads.")
+                  : role === "knowledge_manager"
+                    ? t("A knowledge manager also uploads, edits and reviews where you choose “View and upload”. The MCP key has the same rights.")
+                    : t("An administrator also manages accounts, departments, knowledge types and settings. The MCP key has the same rights.")}
             </p>
             <GrantEditor role={role} departments={departments} types={types} value={grants} onChange={setGrants} />
           </div>
+
+          {role !== "admin" && (
+            <SkillSwitches grants={grants} blockedIds={blockedSkillIds} onChange={setBlockedSkillIds} />
+          )}
 
           <div className="flex flex-col gap-2">
             <Label htmlFor="emp-departments">{t("Department (information only, gives no access)")}</Label>

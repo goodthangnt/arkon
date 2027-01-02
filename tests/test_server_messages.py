@@ -38,7 +38,7 @@ EMAIL_ONLY = {"Arkon — {0} new notifications"}
 RESULTS = {"CheckResult", "Usability", "_fail_embedding_job"}
 
 # Functions that return a message
-MESSAGE_FUNCTIONS = {"validate_zip_content", "describe_failure"}
+MESSAGE_FUNCTIONS = {"validate_zip_content", "describe_failure", "describe_stop"}
 
 # Not shown to people, by the reason
 NOT_SHOWN = {

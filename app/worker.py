@@ -1525,8 +1525,9 @@ class WorkerSettings:
         arq_func(caption_images_task, timeout=3600),
         # Long documents: several rounds of extraction, then up to two planning calls
         arq_func(ingest_map_reduce_task, timeout=7200),
-        # A long document has over 100 wiki pages to write and merge
-        arq_func(ingest_refine_task, timeout=7200),
+        # A plan has up to 200 pages to write and merge, and a page that another document
+        # changes in the meantime is merged again. Each AI call has its own, short limit.
+        arq_func(ingest_refine_task, timeout=6 * 3600),
         regenerate_plan_task,
         reembed_all_pages_task,
         ai_pre_review_draft_task,

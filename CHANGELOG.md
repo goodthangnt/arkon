@@ -16,6 +16,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and better contrast. See `docs/SETUP.md`.
 - **Menu on phones.** A button at the top opens all sections, the notifications
   and the user menu. Before, small screens showed no navigation.
+- **More time for large documents.** Writing the wiki pages of a document may take
+  six hours instead of two, and a job that is stopped says so and offers a retry.
 - **Delete or retry many documents at once.** Tick documents on one page, or all
   documents of the filter that the account may change. The portal shows the
   progress, can stop after the current document, and names each one that failed.

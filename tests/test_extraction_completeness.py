@@ -96,8 +96,38 @@ def test_the_job_outlasts_extraction_and_planning_of_a_long_document():
 
 
 def test_writing_has_time_for_the_largest_plan():
-    # Measured: 35 pages in 480 seconds; a plan has up to 200 pages
-    assert _job_timeout("ingest_refine_task") > 200 * 480 / 35
+    # A plan has up to 200 pages. Measured while five documents shared pages: 99 pages were
+    # written in 16 minutes, and merged, partly several times, in over 104 minutes.
+    assert _job_timeout("ingest_refine_task") > 1.25 * 200 / 99 * (16 + 104) * 60
+
+
+@pytest.mark.asyncio
+async def test_a_job_stopped_by_its_time_limit_says_so(monkeypatch):
+    source = SimpleNamespace(full_text="text", knowledge_type_id=None)
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return False
+
+        async def get(self, *_, **__):
+            return source
+
+        async def commit(self):
+            pass
+
+    async def never_ends(**_):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("app.database.async_session_factory", Session)
+    monkeypatch.setattr("app.ai.mrp.pipeline.run_refine_pipeline", never_ends)
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(worker.ingest_refine_task({}, str(uuid.uuid4())), 0.05)
+    assert source.status == "error"
+    assert source.error_message.startswith("The job was stopped before it finished")
+    assert source.progress_message == f"Error: {source.error_message}"
 
 
 @pytest.mark.asyncio

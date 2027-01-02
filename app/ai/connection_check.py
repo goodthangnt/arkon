@@ -138,12 +138,22 @@ def is_provider_error(exc: BaseException) -> bool:
     return isinstance(exc, Exception) and type(exc).__module__.split(".")[0] in _PROVIDER_PACKAGES
 
 
+def describe_stop() -> str:
+    """arq cancels a job in the same way at its time limit and when the worker shuts down."""
+    return (
+        "The job was stopped before it finished, because it reached its time limit or the server "
+        "restarted. Press Retry."
+    )
+
+
 def safe_error(exc: BaseException, *known_keys: str) -> str:
     """The text of an exception for the database, the log or an answer.
 
     Errors of the provider SDKs become one sentence. Arkon's own messages stay as they
     are, except that anything that looks like a key is hidden.
     """
+    if isinstance(exc, asyncio.CancelledError):  # has no text of its own
+        return describe_stop()
     if is_provider_error(exc):
         return describe_failure(exc, *known_keys)  # type: ignore[arg-type]
     return _hide_keys(str(exc), {*known_keys, *_request_keys(exc)})

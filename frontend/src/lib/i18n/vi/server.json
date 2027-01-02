@@ -72,6 +72,7 @@
   "Source {0} has no full_text — run pre-processing first": "Tài liệu {0} chưa có văn bản, cần xử lý lại từ đầu",
   "Source {0} has no full_text": "Tài liệu {0} chưa có văn bản",
   "The file was not stored. Delete this document and upload it again.": "Tệp chưa được lưu. Hãy xóa tài liệu này rồi tải lên lại.",
+  "The job was stopped before it finished, because it reached its time limit or the server restarted. Press Retry.": "Tác vụ bị dừng trước khi hoàn tất vì quá thời gian cho phép hoặc máy chủ khởi động lại. Bấm Thử lại.",
   "The processing job was lost. Press Retry to queue it again.": "Tác vụ xử lý đã bị mất. Bấm Thử lại để xếp hàng lại.",
   "Worker died with no progress for >{0} min on {1} consecutive attempts (cap={2}). Retry is blocked — check LLM provider config and source file, then ask an admin to reset auto_recover_count.": "Tiến trình xử lý dừng quá {0} phút trong {1} lần liên tiếp (tối đa {2}). Đã khóa Thử lại. Hãy kiểm tra cấu hình AI và tệp gốc, rồi nhờ quản trị viên đặt lại bộ đếm.",
   "Worker died with no progress for >{0} min. Press Retry to try again ({1}/{2} auto-recoveries used).": "Tiến trình xử lý dừng quá {0} phút. Bấm Thử lại (đã tự khôi phục {1}/{2} lần).",

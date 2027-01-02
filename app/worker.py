@@ -464,10 +464,7 @@ async def ingest_skill_task(ctx: dict, skill_id: str, version_id: str, file_path
             await session.commit()
 
             if not os.path.exists(file_path):
-                logger.error(f"Disk buffer file not found: {file_path}")
-                skill.status = "error"
-                await session.commit()
-                return
+                raise FileNotFoundError(f"Disk buffer file not found: {file_path}")
 
             import asyncio
 
@@ -552,8 +549,8 @@ async def ingest_skill_task(ctx: dict, skill_id: str, version_id: str, file_path
 
         except Exception as e:
             logger.exception(f"Failed to process skill {skill_name}: {e}")
-            skill.status = "error"
-            await session.commit()
+            await session.rollback()
+            await _drop_failed_skill_version(session, sid, vid)
         finally:
             # Clean up disk buffer
             if os.path.exists(file_path):
@@ -562,6 +559,30 @@ async def ingest_skill_task(ctx: dict, skill_id: str, version_id: str, file_path
                     logger.debug(f"Cleaned up disk buffer: {file_path}")
                 except Exception as e:
                     logger.warning(f"Failed to delete temp file {file_path}: {e}")
+
+
+async def _drop_failed_skill_version(session, skill_id: uuid.UUID, version_id: uuid.UUID) -> None:
+    """Go on with the version in use before. A skill without one is archived, out of use but still listed.
+
+    The hash goes back as well, or the same package could not be uploaded again.
+    """
+    from app.database.models import Skill, SkillVersion
+
+    skill = await session.get(Skill, skill_id, populate_existing=True)
+    version = await session.get(SkillVersion, version_id)
+    if skill is None or skill.status == "deleting":
+        return
+    if version is not None:
+        await session.delete(version)
+    usable = skill.storage_path is not None
+    skill.status = "active" if usable else "archived"
+    skill.version_hash = (await session.execute(
+        select(SkillVersion.version_hash)
+        .where(SkillVersion.skill_id == skill_id, SkillVersion.version_number == skill.current_version)
+        .where(SkillVersion.id != version_id)
+        .limit(1)
+    )).scalar_one_or_none()
+    await session.commit()
 
 
 async def delete_skill_task(ctx: dict, skill_id: str):

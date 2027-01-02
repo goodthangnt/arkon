@@ -23,7 +23,7 @@ from app.database.models import (
     SkillContributionStatus,
     SkillVersion,
 )
-from app.routers.skills import _find_skill, is_text_file, require_skill_place
+from app.routers.skills import _find_skill, require_skill_place
 from app.services import contribution_service
 from app.services.access import access_of, contribution_place, covers_contribution
 from app.services.auth_service import get_current_user, require_manager
@@ -31,6 +31,7 @@ from app.services.contribution_service import (
     InvalidTransition,
     skill_contribution_adapter,
 )
+from app.services.skill_content import is_text_file
 from app.services.skill_service import SkillService
 
 router = APIRouter()

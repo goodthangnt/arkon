@@ -61,7 +61,7 @@ async def world(monkeypatch):
     monkeypatch.setattr(mcp_logging, "_persist_log", nothing)
     monkeypatch.setattr("fastmcp.server.dependencies.get_http_request", lambda: w.request)
     monkeypatch.setattr(storage_service, "get_presigned_url", lambda key, **_: f"https://files.example/{key}")
-    monkeypatch.setattr(storage_service, "download_file", lambda key: f"File {key}".encode())
+    monkeypatch.setattr(storage_service, "download_file", lambda key, **_: f"File {key}".encode())
     monkeypatch.setattr(storage_service, "upload_file", lambda *_, **__: None)
     monkeypatch.setattr(storage_service, "upload_stream_async", nothing)
     monkeypatch.setattr(storage_service, "delete_prefix", lambda *_: None)

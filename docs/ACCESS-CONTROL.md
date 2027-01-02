@@ -16,12 +16,13 @@ An MCP key has exactly the rights of the person it belongs to. A change applies 
 | Role | What it can do |
 |---|---|
 | **Viewer** (`viewer`) | Reads what its grants cover. Changes nothing in the knowledge base, whatever its grants say |
-| **Knowledge manager** (`knowledge_manager`) | Reads what its grants cover. Uploads, edits, deletes and reviews where a grant says "View and upload" |
+| **Contributor** (`contributor`) | Reads what its grants cover. Sends documents where a grant says "View and upload"; each one waits until somebody else approves it. Changes nothing else |
+| **Knowledge manager** (`knowledge_manager`) | Reads what its grants cover. Uploads, edits, deletes and reviews where a grant says "View and upload", including the documents of contributors |
 | **Administrator** (`admin`) | Everything, without grants |
 
 Only administrators manage accounts and grants, departments, knowledge types, other people's MCP keys, the audit log and the settings.
 
-An upload grant of a viewer is stored but counts as View. It applies as soon as the role becomes knowledge manager.
+An upload grant of a viewer is stored but counts as View. It applies as soon as the role becomes contributor or knowledge manager.
 
 ---
 
@@ -30,7 +31,8 @@ An upload grant of a viewer is stored but counts as View. It applies as soon as 
 1. Create the departments and knowledge types if they are missing.
 2. Open **Employees**, then **Edit** on the person. Choose the role.
 3. In the table under **Access rights**, choose **View** or **View and upload** for each department and type. The last column sets all types of a department.
-4. Save. The change is in the audit log.
+4. Under **AI skills**, switch off single skills that this person should not use. All others that the rights cover are on.
+5. Save. The change is in the audit log.
 
 **Departments → People** shows everybody with access to a department.
 
@@ -47,8 +49,11 @@ Example: a sales manager who maintains the sales policies and only reads the pri
 | **Wiki page** | View on **every** type of the page, in its department | Upload on every type of the page, in its department |
 | **Wiki page without department or type** | Administrators only | Administrators only |
 | **Draft of a page** | Like the page: right to upload there, or being the author and still seeing the page | Right to upload there. Only administrators can approve their own draft |
-| **Skill** | Any grant in one of its departments | Upload grant in every department of the skill |
-| **Skill without department** | Everybody who can sign in | Administrators only |
+| **Document that waits for approval or was refused** | Its sender, and everybody with upload on all of its departments with its type | The sender, before the approval; and those with upload there |
+| **Skill** | View on **one** of its departments together with its type | Upload on **all** of its departments, with its type |
+| **Skill without department and type** | Everybody who can sign in | Administrators only |
+| **Skill with a department but no type** | Administrators only, until one of them chooses the type | Administrators only |
+| **Skill switched off for an account** | Not this account | Not this account |
 
 Details that follow from this:
 
@@ -59,6 +64,18 @@ Details that follow from this:
 - **The wiki index** is made for each reader from the pages this person can see. The wiki log and the lint report are for administrators only.
 - **Deleting** a department or knowledge type that is still in use is refused. Deleting an unused one removes its grants. The slug of a type cannot change, because pages and documents refer to it.
 - **Deleting a wiki page** does not change the text of other pages. Restoring an old version is for administrators only.
+
+---
+
+## Documents of contributors
+
+1. A contributor uploads a file or an address. It gets the state **Awaiting approval**. The knowledge managers who may upload to all of its departments, and the administrators, get a notification.
+2. A reviewer opens the original file in the document list and then approves or refuses it. A refusal needs a reason, which the sender reads.
+3. After the approval the document is processed like any other upload. After a refusal the sender can change title, department and type, and send it again, or delete it. To replace the file, delete the document and upload the new one.
+
+Before the approval no AI reads the document, no address is opened, and nobody else finds it: not in the list, in search, in numbers or through MCP. A document for two departments needs a reviewer with the right in both; if there is none, an administrator decides. Nobody except an administrator approves the own document, also not after a change of role.
+
+The approval of very long documents (**Review size**) stays a second step for knowledge managers and administrators.
 
 ---
 
@@ -103,15 +120,19 @@ python -m app.scripts.preview_access
 
 Afterwards, documents without department or type are visible to administrators only. Before, everybody could see them.
 
-The migration can be reversed with `alembic downgrade 036_verbatim_sources`. The older version knows no grants per type, and **every knowledge manager is unrestricted there**. Keep the portal closed to users until the accounts have been reviewed.
+Migration `038_contributor_skill_rights` adds the contributor, the knowledge type of skills and the skills switched off per account. It changes no right of an account. `alembic downgrade 037_access_grants` makes contributors viewers and turns documents that nobody approved into failed ones with a note.
+
+Migration 037 can be reversed with `alembic downgrade 036_verbatim_sources`. The older version knows no grants per type, and **every knowledge manager is unrestricted there**. Keep the portal closed to users until the accounts have been reviewed.
 
 ---
 
 ## For developers
 
-All decisions are in [`app/services/access.py`](../app/services/access.py): `access_of(employee)` for one object, and SQL conditions such as `source_clause` and `page_clause` for lists. Routers, MCP tools, notifications and background jobs use these functions and never test roles or grants themselves. `tests/access` checks every role, department, type and way in, and searches all answers for text of hidden objects.
+All decisions are in [`app/services/access.py`](../app/services/access.py): `access_of(employee)` for one object, and SQL conditions such as `document_clause` and `page_clause` for lists. Routers, MCP tools, notifications and background jobs use these functions and never test roles or grants themselves. `tests/access` checks every role, department, type and way in, and searches all answers for text of hidden objects.
 
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/api/auth/me` | Role and effective grants of the signed-in person |
-| `POST` / `PUT` | `/api/employees`, `/api/employees/{id}` | Account with `role` and `grants` (`department_id`, `knowledge_type_id`, `can_upload`). The list replaces the stored one; leave it out to keep that |
+| `POST` / `PUT` | `/api/employees`, `/api/employees/{id}` | Account with `role`, `grants` (`department_id`, `knowledge_type_id`, `can_upload`) and `blocked_skill_ids`. A list replaces the stored one; leave it out to keep that |
+| `POST` | `/api/sources/{id}/approve-upload`, `/api/sources/{id}/reject-upload` | Decide about a document of a contributor; a refusal needs `reason` |
+| `POST` | `/api/sources/{id}/resubmit` | Send a refused document again |

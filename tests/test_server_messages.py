@@ -45,6 +45,8 @@ NOT_SHOWN = {
     # OAuth protocol codes, read by the client program
     "redirect_uris required", "invalid_redirect_uri", "unsupported_response_type",
     "unsupported_code_challenge_method", "invalid_client", "unsupported_grant_type", "invalid_grant",
+    # Only in the log of the worker
+    "Disk buffer file not found: {0}",
     # The missing key of an incomplete setting, not a sentence
     "model_id",
 }

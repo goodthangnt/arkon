@@ -1,38 +1,46 @@
 # AI Skills
 
-AI Skills are versioned agent packages that employees can access through Claude via MCP. Upload a skill package, assign it to departments, and it becomes available to employees with access to one of them.
+A skill tells an AI assistant how your organization does a kind of task. Upload it, choose its departments and knowledge type, and connected assistants can read it through MCP.
 
 ---
 
-## What is a Skill?
+## What is a skill?
 
-A Skill is a packaged capability — a custom agent, a specialized prompt, or a tool bundle — that your organization develops and distributes through Arkon. Think of it as an internal app store for AI capabilities.
+A skill is a ZIP package with a file `SKILL.md` and, if needed, more text files. Facts such as prices belong in documents and the wiki; the skill says how to use them.
 
-Examples:
-- A **document generator** that fills in report templates from structured input
-- A **contract reviewer** trained on your organization's legal standards
-- A **customer profile builder** that pulls from your CRM data format
-- A **translation agent** calibrated to your industry's terminology
+Examples: advising customers on prices, drafting a standard letter, checking a contract against a list, comparing two regulations.
 
-Skills are uploaded as packages, versioned, and assigned to departments. When a scoped employee connects via MCP, their permitted skills are available to Claude automatically.
+```markdown
+---
+name: price-advice
+description: "How to advise customers on prices and packages. Use for questions about prices, new installations, prepayment and offers."
+---
+
+# Price advice
+
+1. Always search the knowledge base first …
+```
+
+The assistant chooses a skill by its **description** alone. Say what it is for and name the words that people use in such questions. Only the first 600 characters are shown.
+
+Limits for an upload: 100 files, 10 MB unpacked. Assistants read text files only, up to 50,000 characters of each. Nothing in a package is executed.
 
 ---
 
-## Uploading a Skill
+## Uploading a skill
 
-**Admin Portal → Skills → Upload Skill**
+**AI Skills → Upload Skill**: choose the ZIP files, then departments **and** knowledge type. The name of the file becomes the name of the skill. An administrator can also leave out both, and everybody gets the skill.
 
-Required:
-- **Name** — human-readable skill name
-- **Slug** — URL-safe identifier (e.g. `document-generator`)
-- **Package file** — the skill package (format depends on your implementation)
-- **Description** — what this skill does
+Uploads by an administrator are processed at once. Those of a knowledge manager are a contribution that another person approves.
 
-Optional:
-- **Department scope** — restrict to specific departments (no departments = visible to everybody, administrators only)
-- **Knowledge type** — associate the skill with a knowledge category
+| State | Meaning |
+|---|---|
+| `processing` | A new version is being read. An earlier version stays in use meanwhile |
+| `active` | In use |
+| `archived` | Not in use, for example because the first upload failed. Upload the package again |
+| `deprecated`, `deleting` | Not in use |
 
-The background skill worker processes the uploaded package. Status progresses: `pending` → `processing` → `active`.
+If the upload of a new version fails, the version before stays in use. The log of the skill worker has the reason.
 
 ---
 
@@ -52,45 +60,20 @@ Old versions are preserved. Rolling back to a previous version is available from
 
 ## Access control
 
-Skills have no knowledge type. The grants of a person decide ([ACCESS-CONTROL.md](ACCESS-CONTROL.md)):
+A skill follows the same grants as a document ([ACCESS-CONTROL.md](ACCESS-CONTROL.md)):
 
-- **See and use:** any grant in one of the departments of the skill. A skill without department is visible to everybody.
-- **Upload, change, delete, review contributions:** "View and upload" for at least one type in **every** department of the skill, and the role knowledge manager. Only administrators change a skill without department.
-- A contribution to an existing skill never changes its departments.
-
----
-
-## Skill visibility in MCP
-
-When an employee connects Claude via MCP:
-1. Arkon reads their role and grants
-2. Skills accessible to this employee are included in the MCP context
-3. Claude can reference and use these skills in conversation
-
-Skills that are `processing`, `deprecated`, or `archived` are not surfaced in MCP.
+- **See and use:** View on one of its departments together with its knowledge type. A skill without both is for everybody.
+- **Upload, change, delete, review contributions:** the role knowledge manager and "View and upload" on all of its departments with its type. Only administrators change a skill for everybody.
+- **Switched off for one account:** an administrator does this in **Employees → Edit → AI skills**. The skill is then gone for this account, in the portal and in MCP.
+- A contribution to an existing skill never changes its departments or type.
 
 ---
 
-## Skill lifecycle
+## Skills in MCP
 
-```
-Upload package
-    │
-    ▼
-status: pending
-    │
-    ▼ (skill worker processes)
-status: processing
-    │
-    ▼
-status: active  ──→  available in MCP for scoped employees
-    │
-    ├── Update version  ──→  new SkillVersion, current_version bumped
-    │
-    ├── Deprecate  ──→  status: deprecated (no longer surfaced in MCP)
-    │
-    └── Archive  ──→  status: archived (hidden from lists)
-```
+Two tools give skills to an assistant, see [MCP.md](MCP.md#list_skills): `list_skills` with names and descriptions, and `read_skill` with the text. Rights are read with every call.
+
+An assistant does not have to call them by itself. If it overlooks a skill, name it in the system prompt of your client, for example: *Before advising on prices, read the skill `price-advice` with `read_skill`, then search with `search_wiki`.* Some clients ignore the instructions that an MCP server sends, so this line is the safe way.
 
 ---
 
@@ -102,5 +85,5 @@ status: active  ──→  available in MCP for scoped employees
 | `POST` | `/api/skills/upload` | Upload a new skill package |
 | `GET` | `/api/skills/{id}` | Get skill details |
 | `PATCH` | `/api/skills/{id}` | Update skill metadata |
-| `DELETE` | `/api/skills` | Delete skills (bulk) |
+| `DELETE` | `/api/skills/{slug}` | Delete a skill |
 | `GET` | `/api/skills/{id}/versions` | List version history |

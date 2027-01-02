@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from typing import Optional
 
 from fastmcp import FastMCP
+from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.mcp.logging import current_identity, logged_tool
@@ -79,6 +80,15 @@ async def _find_source(session: AsyncSession, identity, source_id: str, *options
         return None, f"Invalid source ID: {source_id}"
     source = await find_document(session, identity.access, sid, *options)
     return source, None if source else f"Source not found: {source_id}"
+
+
+def _readable_skill():
+    """Condition on Skill: in use, with a finished version. While a new one is read, the last one counts."""
+    from sqlalchemy import and_
+
+    from app.database.models import Skill
+
+    return and_(Skill.status.in_(("active", "processing")), Skill.storage_path.is_not(None))
 
 
 async def _find_draft_to_change(session: AsyncSession, identity, draft_id: str):
@@ -870,6 +880,114 @@ def register_tools(mcp: FastMCP):
             title = s.title or s.file_name or s.url or "Untitled"
             lines.append(f"- **{title}** (ID: `{s.id}`)")
         return "\n".join(lines)
+
+    # =========================================================================
+    # Skills — instructions of the organization for a kind of task
+    # =========================================================================
+
+    @kb_tool(mcp, requires=ANY_AUTHENTICATED)
+    @logged_tool("list_skills")
+    async def list_skills() -> str:
+        """
+        List the skills that the user may use: written instructions of the
+        organization on how to do a kind of task, such as advising a customer on
+        prices, drafting a document, checking or comparing something.
+
+        Call this at the start of such a task, and when the user names a skill. If
+        a description fits the task, read the skill with `read_skill(slug)` and
+        follow it. For a plain question about a fact, use `search_wiki` directly.
+
+        Returns:
+            Name, slug, version and description of each skill.
+        """
+        import asyncio
+
+        from sqlalchemy import select
+
+        from app.database import async_session_factory
+        from app.database.models import Skill
+        from app.services.access import skill_clause
+        from app.services.skill_content import description
+
+        identity, err = await _get_identity()
+        if err:
+            return err
+        assert identity is not None
+
+        async with async_session_factory() as session:
+            skills = (await session.execute(
+                select(Skill).where(skill_clause(identity.access), _readable_skill())
+                # Those of a department first, they fit the work of the user better
+                .order_by(Skill.knowledge_type_id.is_(None), Skill.name)
+            )).scalars().all()
+        if not skills:
+            return "No skills available for this account."
+
+        at_once = asyncio.Semaphore(8)
+
+        async def line(skill):
+            async with at_once:
+                text = await description(skill.id, skill.current_version, skill.storage_path)
+            return f"- **{skill.name}** (slug: `{skill.slug}`, v{skill.current_version})" + (f" — {text}" if text else "")
+
+        return "\n".join([
+            f"{len(skills)} skill(s) for this account. Read one with `read_skill(slug)`.", "",
+            *await asyncio.gather(*(line(s) for s in skills)),
+        ])
+
+    @kb_tool(mcp, requires=ANY_AUTHENTICATED)
+    @logged_tool("read_skill", query_arg="slug")
+    async def read_skill(slug: str, path: str = "SKILL.md") -> str:
+        """
+        Read a skill, then follow its instructions for the current task.
+
+        A skill says how to work, not what is true: take facts such as prices,
+        dates and conditions from `search_wiki`, also when the skill names some.
+
+        Args:
+            slug: Slug of the skill from `list_skills`.
+            path: Another file of the skill, exactly as named at the end of
+                the answer. Without it, the main instructions.
+        """
+        from sqlalchemy import select
+
+        from app.database import async_session_factory
+        from app.database.models import Skill
+        from app.services.access import skill_clause
+        from app.services.skill_content import is_text_file, read_text
+
+        identity, err = await _get_identity()
+        if err:
+            return err
+        assert identity is not None
+
+        async with async_session_factory() as session:
+            skill = (await session.execute(
+                select(Skill).where(Skill.slug == slug, skill_clause(identity.access), _readable_skill())
+            )).scalar_one_or_none()
+        if skill is None:
+            return f"Skill `{slug}` not found. Use list_skills() to see the available ones."
+
+        try:
+            found, names = await read_text(skill.storage_path, path)
+        except Exception as e:
+            logger.warning(f"read_skill: storage failed for {skill.id}: {e}")
+            return f"Error: skill `{slug}` could not be read. Try again later."
+        readable = [f"`{n}`" for n in names if is_text_file(n)]
+        if found is None:
+            return f"Skill `{slug}` has no text file `{path}`. Its text files: {', '.join(readable) or 'none'}."
+
+        others = [f"`{n}`" for n in found.other_files if is_text_file(n)]
+        parts = [
+            f"# Skill {skill.name} (v{skill.current_version}), file `{path}`",
+            "Instructions for this kind of task. Take facts such as prices, dates and conditions from `search_wiki`.",
+            "---", found.text,
+        ]
+        if found.shortened:
+            parts.append("… (shortened, the file is longer than one answer)")
+        if others:
+            parts += ["---", f"Other files, read with `read_skill(slug, path)`: {', '.join(others)}"]
+        return "\n\n".join(parts)
 
     # =========================================================================
     # Tier 2 — Contribute (member-level, requires review)

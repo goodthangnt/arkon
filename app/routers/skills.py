@@ -12,6 +12,7 @@ from app.database import get_db
 from app.database.models import Department, Employee, KnowledgeType, Skill
 from app.services.access import Access, access_of, skill_place
 from app.services.auth_service import get_current_user, require_manager
+from app.services.skill_content import is_text_file
 from app.services.skill_service import Place, SkillService
 
 router = APIRouter()
@@ -210,16 +211,6 @@ async def list_skills(
 
 
 # --- Skill File Exploration ---
-
-TEXT_EXTENSIONS = {
-    ".py", ".md", ".txt", ".json", ".yaml", ".yml", ".sh", ".js", ".ts", ".tsx", 
-    ".html", ".css", ".sql", ".env", ".cfg", ".ini", ".xml", ".csv", ".bat", ".ps1"
-}
-
-def is_text_file(filename: str) -> bool:
-    import os
-    _, ext = os.path.splitext(filename.lower())
-    return ext in TEXT_EXTENSIONS
 
 @router.get("/skills/{skill_id}/files")
 async def list_skill_files(

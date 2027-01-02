@@ -31,6 +31,8 @@ PUBLIC_TOOLS = {
     "read_wiki_page",
     "list_wiki_pages",
     "get_source",
+    "list_skills",
+    "read_skill",
     "get_source_outline",
     "get_source_pages",
     "list_sources",

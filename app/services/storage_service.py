@@ -113,12 +113,12 @@ class StorageService:
         logger.debug(f"Uploaded {object_name} to MinIO ({len(data)} bytes)")
         return object_name
 
-    def download_file(self, object_name: str) -> bytes:
-        """Download a file from MinIO and return its bytes."""
+    def download_file(self, object_name: str, length: int = 0) -> bytes:
+        """Download a file from MinIO and return its bytes, or only the first `length` of them."""
         bucket = settings.minio_bucket
         response = None
         try:
-            response = self.client.get_object(bucket, object_name)
+            response = self.client.get_object(bucket, object_name, length=length)
             return response.read()
         finally:
             if response:

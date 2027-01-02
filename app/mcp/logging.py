@@ -59,6 +59,7 @@ _COUNT_PATTERNS = (
     re.compile(r"(\d+)\s+sources?\s+found"),
     re.compile(r"(\d+)\s+drafts?\s+pending"),
     re.compile(r"\b(\d+)\s+matches?\b"),
+    re.compile(r"(\d+)\s+skill\(s\)"),
 )
 
 _ZERO_RESULT_HINTS = (
@@ -67,6 +68,7 @@ _ZERO_RESULT_HINTS = (
     "no results",
     "no pages found",
     "no drafts pending",
+    "no skills available",
 )
 
 
@@ -104,7 +106,7 @@ def _estimate_result_count(result_text: str, tool_name: str) -> Optional[int]:
             except ValueError:
                 continue
     # Read-style tools that return one page/source — count = 1 on success
-    if tool_name in {"read_wiki_page", "get_source", "review_draft"} and _classify_status(result_text) == "ok":
+    if tool_name in {"read_wiki_page", "get_source", "review_draft", "read_skill"} and _classify_status(result_text) == "ok":
         return 1
     return None
 

@@ -247,7 +247,7 @@ async def test_reading_a_notification_says_nothing_about_a_hidden_one(world, per
 READ_TOOLS = {
     "search_wiki", "read_wiki_index", "read_wiki_page", "list_wiki_pages", "get_source", "get_source_outline",
     "get_source_pages", "search_source_content", "list_sources", "list_knowledge_types", "get_knowledge_type_docs",
-    "list_pending_drafts", "review_draft",
+    "list_pending_drafts", "review_draft", "list_skills", "read_skill",
 }
 WRITE_TOOLS = {
     "propose_wiki_edit", "edit_wiki_page", "approve_draft", "reject_draft", "request_changes_on_draft",
@@ -311,6 +311,15 @@ async def test_every_read_tool(world, person):
         text = await ask("get_knowledge_type_docs", asked=slug, knowledge_type_slug=slug, limit=50)
         if key not in sees["type"]:
             assert text == f"Knowledge type '{slug}' not found."
+
+    assert found("skill", await ask("list_skills")) == sees["skill"]
+    for key in EVERYTHING["skill"]:
+        slug = marker("skill", key).lower()
+        text = await ask("read_skill", asked=slug, slug=slug)
+        if key in sees["skill"]:
+            assert f"File skills/{marker('skill', key)}/v1/SKILL.md" in text
+        else:
+            assert text == f"Skill `{slug}` not found. Use list_skills() to see the available ones."
 
     text = await ask("list_pending_drafts")
     edits = {k for k in CHANGES[person]["draft"] if not DRAFTS[k][1].startswith("+")}

@@ -131,7 +131,7 @@ if the caller's `ResolvedIdentity` could actually use it. This is enforced by
 |---|---|
 | Administrator | All |
 | Knowledge manager with at least one "View and upload" grant | All |
-| Viewer, or knowledge manager without such a grant | Read |
+| Viewer, contributor, or knowledge manager without such a grant | Read |
 | Unauthenticated / invalid token | Read, with an "Authenticate to use" hint prepended to every description |
 
 **Visibility is a UX gate, not a security boundary.** A client may still invoke
@@ -169,6 +169,20 @@ Browse wiki pages by type or knowledge category.
 
 ```
 list_wiki_pages(page_type?: str, knowledge_type_slug?: str, limit: int = 20)
+```
+
+#### `list_skills`
+The skills that the employee may use, those of departments first. See [SKILLS.md](SKILLS.md).
+
+```
+list_skills() → name, slug, version and description of each skill
+```
+
+#### `read_skill`
+The instructions of one skill, and the names of its other text files. Only exact names from that list can be read, up to 50,000 characters per answer.
+
+```
+read_skill(slug: str, path: str = "SKILL.md") → text
 ```
 
 #### `read_wiki_index`
@@ -351,7 +365,8 @@ A key has the role and the grants of its employee, see [ACCESS-CONTROL.md](ACCES
 
 The tools give the same answers as the portal:
 
-- A page, document or draft outside the grants is reported as not found, in the same words as something that does not exist. No answer names a hidden department, title or number of hidden results.
+- A page, document, skill or draft outside the grants is reported as not found, in the same words as something that does not exist. No answer names a hidden department, title or number of hidden results.
+- A document of a contributor that nobody approved yet is unknown to every tool, also for administrators.
 - Links to pages that the employee cannot see are written as `[[restricted/…]]`. A client that edits a page must keep these marks; saving puts the original links back.
 - A visible object that the employee may not change answers with "you do not have the right".
 

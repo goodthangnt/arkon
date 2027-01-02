@@ -48,6 +48,7 @@ class ReadingRouter(Router):
         super().__init__()
         self.models.append(entry(LOCAL, context_length=20_000, capabilities={"tool_calling": False}))
         self.limit = None
+        self.most = None  # characters; a longer request is refused
         self.wrap = "{}"
 
     def __call__(self, request):
@@ -58,6 +59,8 @@ class ReadingRouter(Router):
         content = body.get("messages", [{}])[-1].get("content")
         if not isinstance(content, str) or "Mã đầu văn bản" not in content:
             return answer
+        if self.most and len(content) > self.most:
+            return httpx.Response(400, json={"error": {"message": "exceeds the available context size"}})
         question = content[-300:]
         seen = content[:self.limit] + question
         codes = re.findall(r"Mã (?:đầu|cuối) văn bản: (\d+)", seen)
@@ -98,6 +101,16 @@ async def listed(db):
 
 def stored(db):
     return json.loads(db.values["chat_models"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("most, expected", [(130_000, 48_000), (60_000, 16_000), (30_000, 16_000), (None, 64_000)])
+async def test_a_model_of_unknown_size_is_tried_step_by_step(router, most, expected):
+    router.models.append(entry("local/unknown", context_length=None))
+    router.most = most
+    db = Db(TODAY)
+    assert (await save(db, "local/unknown", in_house=True)).saved
+    assert stored(db)["models"]["local/unknown"]["context_window_tokens"] == expected
 
 
 @pytest.mark.asyncio

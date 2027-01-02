@@ -44,6 +44,9 @@ from app.services.omniroute_service import (
     saved_connection,
 )
 
+# Tried one after the other for a model of unknown size
+MORE_CONTEXT_TOKENS = (32_000, 48_000, 64_000, 128_000)
+
 
 def chat_connection(values: dict) -> Optional[Connection]:
     """The stored one, or that of the OmniRoute section while the chat has no model."""
@@ -106,6 +109,16 @@ async def _test(model: RouterModel, connection: Connection) -> tuple[dict, check
 
     result = await check.check_long_text(
         config(router_llm_spec(entry)), entry["context_window_tokens"], entry["tools"])
+    if result.ok and model.context_length is None:
+        # OmniRoute often does not know the limit of a local model, so try how far it goes.
+        # Prices and tables need more tokens than the test text, so the last step is not used
+        worked = [entry["context_window_tokens"]]
+        for tokens in MORE_CONTEXT_TOKENS:
+            larger = {**entry, "context_window_tokens": tokens}
+            if not (await check.check_long_text(config(router_llm_spec(larger)), tokens, entry["tools"])).ok:
+                break
+            worked.append(tokens)
+        entry["context_window_tokens"] = worked[-2] if len(worked) > 1 else worked[0]
     if result.ok and usable_for_images(model.entry).usable:
         entry["images"] = (await check.check_vision(config(router_vision_spec(entry)))).ok
     return entry, result

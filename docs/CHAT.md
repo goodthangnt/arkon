@@ -23,6 +23,8 @@ Limits for each person: one answer at a time, 30 questions in 10 minutes, 4,000 
 ## For administrators
 
 - The label *Internal* is your statement. Arkon cannot see where OmniRoute sends a request, so give it only to a fixed local model without a public fallback. It counts for one model at one address; after a change of the address, test the model again.
+- When OmniRoute does not say how much text a model reads, saving the model tries growing sizes up to 128,000 tokens and uses one step less than the largest that worked. To use the full size, enter the context length in OmniRoute.
+- A question without attached files is always searched first, with the words of the model and those of the person. An answer that a model gives without a search is thrown away, because small models invent prices and deadlines. They can still be wrong: check important answers in the sources.
 - When a model fails, the person gets an error. Arkon never switches to another model.
 - In a conversation with files, a search can contain text of the files. It goes to the search model only when that one is marked as in-house, whichever chat model was chosen. Otherwise Arkon searches by words.
 - Files are kept in the bucket `MINIO_CHAT_BUCKET` (default `arkon-chat`). It must be another bucket than `MINIO_BUCKET`, or Arkon does not start. The gateway does not serve it. The database holds the questions and answers, so **a database backup contains them**; a backup of the normal bucket does not contain the files. After a restore without that bucket, the conversations stay and their files cannot be opened.

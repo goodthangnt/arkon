@@ -135,6 +135,8 @@ class Toolbox:
         self.marks: dict[str, Mark] = {}
         self.used: set[str] = set()
         self.words_only = False
+        # Joins the first search: the words that the model chooses often miss what was asked
+        self.question = ""
         self._names: dict[Mark, str] = {}
 
     @property
@@ -196,6 +198,8 @@ class Toolbox:
 
     async def search(self, query: str, limit: int) -> tuple[str, Step]:
         query = str(query)[:1_000]
+        asked, self.question = self.question, ""
+        wanted = f"{query}\n{asked}" if asked and asked != query else query
         async with async_session_factory() as db:
             access = await rights_of(db, self.employee_id)
             provider, by_meaning = None, True
@@ -203,7 +207,7 @@ class Toolbox:
                 provider = await ProviderRegistry(db).get_in_house_embedding()
                 by_meaning = provider is not None
             result = await knowledge_query.search(
-                db, access, query, limit=SEARCH_HITS, provider=provider, by_meaning=by_meaning)
+                db, access, wanted, limit=SEARCH_HITS, provider=provider, by_meaning=by_meaning)
             documents = [h.owner_id for h in result.hits if h.kind == "source"]
             offsets = (await db.execute(
                 select(Source.id, Source.page_offsets).where(Source.id.in_(documents))

@@ -534,7 +534,8 @@ async def test_narration_and_unknown_marks_are_not_part_of_the_answer(chat_world
     await offer()
 
     async def stream(messages, *_):
-        if len(messages) == 1:
+        rounds = sum("tool_results" in m for m in messages)
+        if rounds < 2:
             yield "I will search"
             yield AssistantTurn("I will search", [call("search", query=marker("document", "as"))], "tool_use")
         else:
@@ -549,6 +550,39 @@ async def test_narration_and_unknown_marks_are_not_part_of_the_answer(chat_world
     message = found[-1][1]["message"]
     assert message["text"] == "Yes[^1], no."
     assert [s["n"] for s in message["sources"]] == [1]
+
+
+async def test_the_first_search_also_uses_the_words_of_the_person(chat_world, model):
+    world = chat_world
+    await offer()
+    word = marker("document", "as")
+    model.turns = [[call("search", query="other things")], [call("search", query="other things")]]
+    message = (await ask(world, "lead", await open_conversation(world, "lead"), f"What about {word}?"))[-1][1]["message"]
+    results = json.loads(model.requests[-1])
+    first, second = (m["tool_results"][0]["content"] for m in results if "tool_results" in m)
+    assert word in first and word not in second and message["steps"][0]["text"] == "other things"
+
+
+async def test_an_answer_without_a_search_is_not_shown(chat_world, model):
+    world = chat_world
+    await offer()
+    word = marker("document", "as")
+    conversation = await open_conversation(world, "lead")
+    model.turns = ["It costs 165.000", f"Right about {word} [S1]", "Invented again", "Fine [S1]"]
+    found = await ask(world, "lead", conversation, f"What about {word}?")
+    message = found[-1][1]["message"]
+    assert "165" not in json.dumps(found) and message["text"] == f"Right about {word}[^1]"
+    assert [s["kind"] for s in message["steps"]] == ["search"]
+    message = (await ask(world, "lead", conversation, "And then?"))[-1][1]["message"]
+    assert word in message["steps"][0]["text"] and message["sources"]  # searched with the question before
+
+
+@pytest.mark.parametrize("text, told", [("Giá gói VIP1 ở tỉnh?", "tiếng Việt"), ("What does it cost?", "language of this question")])
+async def test_the_model_is_told_the_language(chat_world, model, text, told):
+    world = chat_world
+    await offer()
+    await ask(world, "lead", await open_conversation(world, "lead"), text)
+    assert told in model.requests[0]
 
 
 async def test_the_rounds_end_and_an_empty_answer_is_an_error(chat_world, model):
@@ -584,7 +618,10 @@ async def test_stop_keeps_the_text_and_frees_the_person(chat_world, model, monke
     await offer()
     closed = []
 
-    async def stream(*_):
+    async def stream(messages, *_):
+        if "tool_results" not in messages[-1]:
+            yield AssistantTurn(None, [call("search", query="x")], "tool_use")
+            return
         try:
             yield "Half"
             await asyncio.sleep(60)
@@ -609,7 +646,10 @@ async def test_another_server_process_and_a_lost_browser_stop_the_model(chat_wor
     await offer()
     monkeypatch.setattr(answers, "ALIVE_SECONDS", 0.05)
 
-    async def stream(*_):
+    async def stream(messages, *_):
+        if "tool_results" not in messages[-1]:
+            yield AssistantTurn(None, [call("search", query="x")], "tool_use")
+            return
         yield "Half"
         await asyncio.sleep(60)
 
@@ -629,7 +669,8 @@ async def test_another_server_process_and_a_lost_browser_stop_the_model(chat_wor
     answer = answers.Answer(question)
     answer.start()
     found = answer.events()
-    assert (await anext(found))[0] == "text"
+    while (await anext(found))[0] != "text":
+        pass
     await found.aclose()
     await asyncio.wait_for(asyncio.shield(answer._task), 5)
     async with async_session_factory() as db:
@@ -673,7 +714,10 @@ async def test_many_slow_answers_hold_no_database_connection(chat_world, model):
         await db.commit()
     release = asyncio.Event()
 
-    async def stream(*_):
+    async def stream(messages, *_):
+        if "tool_results" not in messages[-1]:
+            yield AssistantTurn(None, [call("search", query="x")], "tool_use")
+            return
         yield "Slow"
         await release.wait()
         yield AssistantTurn("Slow")

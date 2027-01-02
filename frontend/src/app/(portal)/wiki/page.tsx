@@ -4,7 +4,7 @@ import React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
-import { useWikiPages } from "@/lib/use-wiki-pages";
+import { ensureWikiPages, useWikiPages } from "@/lib/use-wiki-pages";
 import type { WikiScope } from "@/types/wiki";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
@@ -72,6 +72,7 @@ export default function WikiIndexPage() {
     setLoading(true);
     setActiveTab("all");
     setGridPage(1);
+    ensureWikiPages();
     api<{ content_md: string }>(`/api/wiki/index?${scopeQuery(selectedScope)}`)
       .then((idx) => { if (current) setIndexMd(idx.content_md || null); })
       .catch(() => { if (current) setIndexMd(null); })

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { runBulk, type BulkResult } from "@/lib/bulk-run";
 import type { SelectedDocument, Selection } from "@/lib/document-selection";
 import { currentUser } from "@/lib/document-uploads";
@@ -16,9 +17,9 @@ type Results = BulkResult<SelectedDocument>[];
 const TIMEOUT_MS = 120_000;
 const NAMED = 5;
 
-const send = (action: Action, { id }: SelectedDocument) =>
+const send = (action: Action, { id, status }: SelectedDocument) =>
   action === "delete"
-    ? api(`/api/sources/${id}`, { method: "DELETE", timeoutMs: TIMEOUT_MS })
+    ? api(`/api/sources/${id}?seen_status=${status}`, { method: "DELETE", timeoutMs: TIMEOUT_MS })
     : api(`/api/sources/${id}/retry?failed_only=true`, { method: "POST", timeoutMs: TIMEOUT_MS });
 
 /** What can be done with the ticked documents. */
@@ -69,6 +70,7 @@ function BulkDialog({ action, documents, onFinished, onClose }: {
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const { user } = useAuth();
   const [finished, setFinished] = useState<number | null>(null);
   const [stopping, setStopping] = useState(false);
   const [results, setResults] = useState<Results | null>(null);
@@ -90,6 +92,7 @@ function BulkDialog({ action, documents, onFinished, onClose }: {
     stop.current = false;
     setFinished(0);
     const all = await runBulk(documents, (d) => send(action, d), {
+      owner: user?.id ?? null,
       onProgress: setFinished, shouldStop: () => stop.current, currentUser,
     });
     setResults(all);

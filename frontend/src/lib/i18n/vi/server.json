@@ -349,6 +349,7 @@
   "Your role can only view and submit documents": "Vai trò của bạn chỉ được xem và gửi tài liệu chờ duyệt",
   "Skills cannot be switched off for an administrator": "Không thể tắt kỹ năng đối với quản trị viên",
   "One or more skills not found": "Không tìm thấy một hoặc nhiều kỹ năng",
+  "This document changed after you selected it. Look at it again before you delete it.": "Tài liệu này đã thay đổi sau khi bạn chọn. Hãy xem lại trước khi xóa.",
   "This document is not in the failed state any more.": "Tài liệu này không còn ở trạng thái lỗi.",
   "This document does not wait for an approval any more. Reload the list.": "Tài liệu này không còn chờ duyệt. Hãy tải lại danh sách.",
   "You cannot approve your own document. Ask another person to review it.": "Bạn không thể tự duyệt tài liệu của mình. Hãy nhờ người khác duyệt.",

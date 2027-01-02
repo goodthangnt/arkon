@@ -1171,12 +1171,16 @@ async def reject_compilation_plan(
 @router.delete("/sources/{source_id}")
 async def delete_source(
     source_id: uuid.UUID,
+    seen_status: str | None = Query(None, description="State in which the person saw the document"),
     db: AsyncSession = Depends(get_db),
     user: Employee = Depends(require_submitter),
 ):
     # An approval at the same moment must not find the document half deleted
     await _lock_document(db, source_id, user)
     source = await require_listed_document(db, user, source_id, change=True)
+    # A document leaves these states only when a person approves, sends or retries it
+    if seen_status in (*UNAPPROVED, "error") and source.status != seen_status:
+        raise HTTPException(409, "This document changed after you selected it. Look at it again before you delete it.")
 
     # Detach from wiki — pages made only from this document are deleted. The index names
     # nothing but pages, so it changes only where that happened.

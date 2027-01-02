@@ -208,6 +208,7 @@ Use the `access_token` as `Authorization: Bearer <token>` for all admin API call
 | POST | `/api/sources/upload` | Upload a file; an optional `upload_id` (UUID) makes a repeated request safe |
 | POST | `/api/sources/url` | Add a URL source |
 | GET | `/api/sources/selectable` | Id, title and state of all documents of a filter that the account may change |
+| DELETE | `/api/sources/:id` | Delete a document; `seen_status` refuses one that a person approved, sent or retried since |
 | POST | `/api/sources/:id/retry` | Retry ingestion for a failed source; `failed_only=true` refuses one that waits for the review of its plan |
 | CRUD | `/api/contacts` | Manage contacts |
 

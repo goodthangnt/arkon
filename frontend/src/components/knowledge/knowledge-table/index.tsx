@@ -118,11 +118,11 @@ export function KnowledgeTable({
   const allOfFilter = askForAll && found?.query === filterQuery ? found.documents : [];
   const editableRows = sources.filter((s) => s.can_edit).length;
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = async ({ id, status: seen }: Source) => {
     if (!confirm(t("Delete this document? This cannot be undone."))) return;
     setActionError(null);
     try {
-      await api(`/api/sources/${id}`, { method: "DELETE" });
+      await api(`/api/sources/${id}?seen_status=${seen}`, { method: "DELETE" });
       setSelection((now) => without(now, [id]));
       refreshWikiPages();
       onRefresh();
@@ -220,9 +220,9 @@ export function KnowledgeTable({
         selection={selection}
         onClear={() => setSelection(NOTHING_SELECTED)}
         onFinished={(results) => {
-          // 404: somebody else deleted it
+          // 404 and 409: somebody else deleted or changed it, so the person has to look again
           setSelection((now) => without(
-            now, results.filter((r) => r.outcome === "done" || r.status === 404).map((r) => r.item.id),
+            now, results.filter((r) => r.outcome === "done" || r.status === 404 || r.status === 409).map((r) => r.item.id),
           ));
           refreshWikiPages();
           onRefresh();
@@ -469,7 +469,7 @@ export function KnowledgeTable({
                             )}
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
-                              onClick={() => handleDelete(source.id)}
+                              onClick={() => handleDelete(source)}
                               className="text-destructive"
                             >
                               <span className="material-symbols-outlined mr-2" style={{ fontSize: 16 }}>delete</span>
@@ -495,7 +495,7 @@ export function KnowledgeTable({
           types={types}
           departments={departments}
           onClose={() => setEditSource(null)}
-          onSaved={() => { setEditSource(null); onRefresh(); }}
+          onSaved={() => { setEditSource(null); refreshWikiPages(); onRefresh(); }}
         />
       )}
 

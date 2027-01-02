@@ -76,8 +76,10 @@ export default function KnowledgePage() {
   }, [typeId, departmentId, status, search]);
 
   const newestRequest = useRef(0);
+  const wantedPage = useRef(1);
   const loadSources = useCallback(async (silent: boolean, p: number): Promise<void> => {
     const request = ++newestRequest.current;
+    wantedPage.current = p;
     const get = (n: number) =>
       api<PaginatedSources>(`/api/sources?${filterQuery}&page=${n}&page_size=${PAGE_SIZE}`);
     if (!silent) setLoading(true);
@@ -91,6 +93,7 @@ export default function KnowledgePage() {
       setTotal(data.total);
       setTotalPages(data.total_pages);
       setPage(data.page);
+      wantedPage.current = data.page;
     } catch {
       if (!silent && request === newestRequest.current) setSources([]);
     }
@@ -111,8 +114,11 @@ export default function KnowledgePage() {
     loadWaiting();
   }, [loadWaiting]);
 
+  // An action can take long. Its reload must ask for the filter and page of now, not of its start.
+  const newestLoad = useRef(loadSources);
+  useEffect(() => { newestLoad.current = loadSources; }, [loadSources]);
   const reload = (silent: boolean) => {
-    loadSources(silent, page);
+    newestLoad.current(silent, wantedPage.current);
     loadWaiting();
   };
 

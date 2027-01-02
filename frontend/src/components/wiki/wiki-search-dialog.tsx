@@ -2,7 +2,7 @@
 
 import React from "react";
 import { useRouter } from "next/navigation";
-import { useWikiPages } from "@/lib/use-wiki-pages";
+import { ensureWikiPages, useWikiPages } from "@/lib/use-wiki-pages";
 import { hideRestrictedLinks } from "@/lib/wiki-links";
 import { useI18n } from "@/lib/i18n/provider";
 import { WikiPageSummary } from "@/types/wiki";
@@ -41,6 +41,7 @@ export function WikiSearchDialog({
 
   React.useEffect(() => {
     if (open) {
+      ensureWikiPages();
       setTimeout(() => inputRef.current?.focus(), 50);
     } else {
       setQuery("");

@@ -105,6 +105,19 @@ async def test_deletions_at_once_leave_a_correct_index(world):
     assert "bulk-" not in (await indexes())[department]
 
 
+async def test_a_document_that_somebody_changed_is_not_deleted(world):
+    id_ = world.id["document"]["as"]
+    changes = [("awaiting_review", "ready"), ("rejected", "awaiting_review"), ("error", "pending")]
+    for seen, now in changes:
+        await set_source(id_, status=now)
+        answer = await world.api("admin", "DELETE", f"/sources/{id_}", params={"seen_status": seen})
+        assert answer.status_code == 409 and await world.get(Source, id_), (seen, now)
+    # The compiler finished meanwhile: still the document that the person chose
+    await set_source(id_, status="ready")
+    answer = await world.api("admin", "DELETE", f"/sources/{id_}", params={"seen_status": "processing"})
+    assert answer.status_code == 200
+
+
 async def test_retry_of_failed_documents_only(world):
     id_ = world.id["document"]["as"]
     for status in ("plan_ready", "pending", "processing", "ready"):

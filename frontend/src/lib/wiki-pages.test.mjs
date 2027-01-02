@@ -77,6 +77,26 @@ test("nothing of one person is left for the next", async () => {
   assert.deepEqual(store.getState().pages, []);
 });
 
+test("an answer that arrives after a change of the account is dropped", async () => {
+  const { store, requests, world } = setup();
+  store.ensure();
+  requests[0].resolve(["mine"]);
+  await settle();
+  store.refresh();
+  world.user = "other"; // signed in by another tab
+  requests[1].reject(new Error("offline"));
+  await settle();
+  assert.deepEqual(store.getState().pages, []);
+  store.refresh();
+  requests[2].resolve(["of other"]);
+  world.user = "me";
+  await settle();
+  assert.deepEqual(store.getState().pages, []);
+  requests[3].resolve(["mine again"]);
+  await settle();
+  assert.deepEqual(store.getState().pages, ["mine again"]);
+});
+
 test("without a view, a change only marks the list as old", async () => {
   const requests = [];
   const store = createWikiPages(async () => requests.push(1) && ["a"], () => "me", () => 0);

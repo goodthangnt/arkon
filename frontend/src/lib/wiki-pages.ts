@@ -40,7 +40,8 @@ export function createWikiPages<T>(
     set(initial);
   };
 
-  const load = async () => {
+  const load = async (): Promise<void> => {
+    if (owner !== currentUser()) clear();
     if (running) {
       again = true;
       return;
@@ -57,6 +58,8 @@ export function createWikiPages<T>(
         next = { pages: state.pages, loading: false, error: err instanceof Error ? err.message : String(err) };
       }
       if (mine !== generation) return;
+      // Somebody else signed in meanwhile, so nobody knows whose answer this is
+      if (owner !== currentUser()) return load();
       if (!next.error) loadedAt = now();
       set(next);
     } while (again);
@@ -73,8 +76,7 @@ export function createWikiPages<T>(
 
     /** Somebody shows the list now. An older list stays on the screen while it is loaded again. */
     async ensure() {
-      if (owner !== currentUser()) clear();
-      if (!running && now() - loadedAt > FRESH_MS) await load();
+      if (owner !== currentUser() || (!running && now() - loadedAt > FRESH_MS)) await load();
     },
 
     /** Pages changed. Without a view that shows the list, the next one loads it. */

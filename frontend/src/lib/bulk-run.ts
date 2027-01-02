@@ -16,6 +16,9 @@ export type BulkResult<T> = {
 
 type Failure = { status?: number; timedOut?: boolean; message?: string } | null;
 
+/** Status of a request that did not reach the server: no connection, or a message of the gateway. */
+const NO_SERVER = [0, 502, 503];
+
 /**
  * Returns one result per item, in order. An error does not stop the run, except when every
  * other request would fail too: the session ended, or the server cannot be reached.
@@ -23,14 +26,15 @@ type Failure = { status?: number; timedOut?: boolean; message?: string } | null;
 export async function runBulk<T>(
   items: readonly T[],
   send: (item: T) => Promise<unknown>,
-  { onProgress, shouldStop, currentUser }: {
+  { owner, onProgress, shouldStop, currentUser }: {
+    /** Id of the person who chose the items. */
+    owner: string | null;
     onProgress: (finished: number) => void;
     shouldStop: () => boolean;
     /** Id of whoever is signed in; another tab may change that during the run. */
     currentUser: () => string | null;
   },
 ): Promise<BulkResult<T>[]> {
-  const owner = currentUser();
   const results: BulkResult<T>[] = [];
   let over = false;
   for (const item of items) {
@@ -48,8 +52,10 @@ export async function runBulk<T>(
       results.push({ item, outcome: "done" });
     } catch (err) {
       const { status, timedOut, message: error } = (err as Failure) ?? {};
-      results.push(status === 0 ? { item, outcome: "unknown", error } : { item, outcome: "failed", status, error });
-      over = status === 401 || (status === 0 && !timedOut);
+      // The gateway can give up, or the answer can break off, while the server still works
+      const answered = status !== undefined && status !== 504 && !NO_SERVER.includes(status);
+      results.push({ item, outcome: answered ? "failed" : "unknown", status, error });
+      over = status === 401 || (status !== undefined && NO_SERVER.includes(status) && !timedOut);
     }
     onProgress(results.length);
   }

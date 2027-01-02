@@ -56,8 +56,9 @@ async def lifespan(app: FastAPI):
 
         # Ensure MinIO bucket exists
         try:
-            from app.services.storage_service import storage_service
+            from app.services.storage_service import chat_storage, storage_service
             await storage_service.ensure_bucket()
+            await chat_storage.ensure_bucket()
             logger.success("MinIO bucket ready")
         except Exception as e:
             logger.warning(f"MinIO not available yet: {e}")
@@ -169,13 +170,16 @@ app.mount("/mcp", mcp_http_app)
 
 # --- REST API Routers ---
 from app.routers import (  # noqa: E402
+    admin_chat_models,
     admin_embeddings,
     admin_models,
     admin_omniroute,
+    admin_search,
     admin_settings,
     admin_stats,
     audit,
     auth,
+    chat,
     knowledge_types,
     notes,
     notifications,
@@ -204,6 +208,9 @@ app.include_router(admin_settings.router, prefix="/api", tags=["settings"])
 app.include_router(admin_embeddings.router, prefix="/api", tags=["settings"])
 app.include_router(admin_models.router, prefix="/api", tags=["settings"])
 app.include_router(admin_omniroute.router, prefix="/api", tags=["settings"])
+app.include_router(admin_chat_models.router, prefix="/api", tags=["settings"])
+app.include_router(admin_search.router, prefix="/api", tags=["settings"])
+app.include_router(chat.router, prefix="/api", tags=["chat"])
 app.include_router(admin_stats.router, prefix="/api", tags=["statistics"])
 app.include_router(rbac.router, prefix="/api", tags=["rbac"])
 app.include_router(knowledge_types.router, prefix="/api", tags=["knowledge-types"])

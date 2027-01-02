@@ -198,6 +198,11 @@ Use the `access_token` as `Authorization: Bearer <token>` for all admin API call
 | GET/PUT | `/api/settings/omniroute` | OmniRoute address, key and models; saving tests them first |
 | POST | `/api/settings/omniroute/models` | Models that the router offers |
 | POST | `/api/settings/omniroute/test` | Test without saving |
+| GET/PUT/DELETE | `/api/settings/chat-models` | Models that people can choose in the chat; saving tests a new one first |
+| GET | `/api/settings/chat-models/offered` | Models of OmniRoute, and whether they fit the chat |
+| PUT | `/api/settings/chat-models/search` | State whether the search model runs in-house |
+| GET | `/api/settings/chat-models/usage` | Answers and ratings of the last 30 days per model, as counts |
+| GET/PUT | `/api/settings/search` | Progress of the search by passages; switch between it and the former search |
 | POST | `/api/settings/{llm,vision,embeddings}/switch` | Test and use one catalog model |
 | CRUD | `/api/departments` | Manage departments |
 | CRUD | `/api/employees` | Manage employees |
@@ -220,6 +225,18 @@ Use the `access_token` as `Authorization: Bearer <token>` for all admin API call
 | GET | `/api/wiki/index` | `_index` catalog page |
 | GET | `/api/wiki/log` | `_log` chronological log |
 | GET | `/api/wiki/graph` | Graph nodes + edges (full or neighborhood) |
+
+### Chat (requires login, only own conversations)
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/chat/models` | Models to choose from |
+| GET/POST | `/api/chat/conversations` | List, or open a new one |
+| GET/DELETE | `/api/chat/conversations/{id}` | Read, or delete with its files |
+| POST | `/api/chat/conversations/{id}/files` | Attach a file |
+| POST | `/api/chat/conversations/{id}/messages` | Ask; the answer is a stream of events |
+
+All endpoints are listed in `app/routers/chat.py`. See [Chat](CHAT.md).
 
 ### MCP (Claude Desktop)
 | Path | Auth | Description |

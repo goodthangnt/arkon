@@ -104,6 +104,8 @@ async def test_every_get_route(world, person):
     for (method, path), role in GATES.items():
         if method != "GET" or role in ("admin", "nobody signed in"):
             continue
+        if path.startswith("/chat/") and "{" in path:
+            continue  # conversations have their own tests, see test_chat.py
         params = {**LIST, **PARAMS.get(path, {})}
         missing = None
         for url, kind, key in questions(world, path):

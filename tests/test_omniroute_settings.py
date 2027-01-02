@@ -619,6 +619,10 @@ def reembed(monkeypatch, queue):
     monkeypatch.setattr("app.services.embedding_storage.cleanup_stale_embeddings", cleanup)
     monkeypatch.setattr("app.services.embedding_storage.cleanup_stale_source_chunk_embeddings", cleanup)
 
+    # The passages have their own tests with a real database
+    monkeypatch.setattr("app.services.passages.count_without_vector", cleanup)
+    monkeypatch.setattr("app.services.passages.fill_vectors", cleanup)
+
     async def run(db):
         db.sources = [SimpleNamespace(id="s1")]
         monkeypatch.setattr(database, "async_session_factory", lambda: db)

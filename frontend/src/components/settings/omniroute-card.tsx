@@ -342,6 +342,11 @@ export function OmniRouteCard({ current, onChanged }: { current: OmniRoute; onCh
             {t("Going back to the previous version of Arkon may not work with this connection.")}
           </p>
         )}
+        {outcome?.warnings.includes("chat_models_need_test") && (
+          <p className="text-amber-700 dark:text-amber-400">
+            {t("The address changed, so every chat model below must be tested again.")}
+          </p>
+        )}
         {outcome?.needs_confirmation && !tested && (
           <div className="flex flex-col gap-2 rounded-lg border border-border p-3">
             <p>

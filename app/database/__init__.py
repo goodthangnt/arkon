@@ -18,6 +18,7 @@ engine = create_async_engine(
     max_overflow=10,
     pool_pre_ping=True,
     echo=False,
+    hide_parameters=True,  # errors in the log would show questions, texts and names
 )
 
 async_session_factory = async_sessionmaker(

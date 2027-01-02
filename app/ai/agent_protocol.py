@@ -18,13 +18,14 @@ class ToolCall:
     id: str        # provider-assigned id, echoed back in tool result
     name: str
     arguments: dict
+    error: Optional[str] = None  # the arguments were not readable, so `arguments` is not what the model meant
 
 
 @dataclass
 class AssistantTurn:
     text: Optional[str]                        # narration text (may be None)
     tool_calls: list[ToolCall] = field(default_factory=list)
-    finish_reason: str = "end_turn"            # "tool_use" | "end_turn" | "max_tokens"
+    finish_reason: str = "end_turn"            # "tool_use" | "end_turn" | "max_tokens"; a stream also "incomplete"
     # Provider-specific raw content for replay (e.g. Gemini Content with thought_signature).
     # Stored in the neutral message as "_raw_content" and used by the originating provider
     # to avoid reconstructing content that may lose internal metadata.

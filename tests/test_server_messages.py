@@ -38,10 +38,11 @@ EMAIL_ONLY = {"Arkon — {0} new notifications"}
 RESULTS = {"CheckResult", "Usability", "_fail_embedding_job"}
 
 # Functions that return a message
-MESSAGE_FUNCTIONS = {"validate_zip_content", "describe_failure", "describe_stop"}
+MESSAGE_FUNCTIONS = {"validate_zip_content", "describe_failure", "describe_stop", "_explain", "interrupted"}
 
 # Not shown to people, by the reason
 NOT_SHOWN = {
+    "MINIO_CHAT_BUCKET must be another bucket than MINIO_BUCKET",  # stops the start
     # OAuth protocol codes, read by the client program
     "redirect_uris required", "invalid_redirect_uri", "unsupported_response_type",
     "unsupported_code_challenge_method", "invalid_client", "unsupported_grant_type", "invalid_grant",
@@ -214,6 +215,7 @@ PASSED_ON = {
     "app/routers/admin_embeddings.py": {"spec.notes", "job.error_message", "result.message"},
     "app/routers/admin_models.py": {"s.notes", "result.message"},
     "app/routers/admin_omniroute.py": {"r.message"},
+    "app/routers/admin_chat_models.py": {"result.message"},
     "app/routers/admin_settings.py": {"result.message"},
     "app/routers/notifications.py": {"n.subject", "n.body"},
     "app/routers/rbac.py": {"dept.name", "emp.email"},
@@ -226,6 +228,10 @@ PASSED_ON = {
     "app/routers/wiki_drafts.py": {"str(e)"},
     "app/services/ai_review/llm_checks.py": {"str(parsed.get('notes') or '')"},
     "app/services/ai_review/runner.py": {"self.message"},
+    "app/services/chat/files.py": {"TOO_MUCH"},
+    "app/services/chat/answer.py": {
+        "store.message_out(message)", "str(exc)", "describe_failure(exc, detail_allowed=False)",
+    },
     "app/services/contribution_service.py": {"note.strip()", "author_note", "reason"},
     "app/services/kb_service.py": {"safe_error(e)"},
     "app/services/notification_dispatch.py": {

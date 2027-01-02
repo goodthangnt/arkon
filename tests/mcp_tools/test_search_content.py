@@ -4,6 +4,7 @@ import asyncio
 import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -99,6 +100,7 @@ def search(monkeypatch):
         async def session():
             yield None
 
+        monkeypatch.setattr("app.services.knowledge_query.uses_passages", AsyncMock(return_value=False))
         monkeypatch.setattr("app.mcp.tools._get_identity", get_identity)
         monkeypatch.setattr(database, "async_session_factory", session)
         monkeypatch.setattr(registry.ProviderRegistry, "get_embedding", get_embedding)

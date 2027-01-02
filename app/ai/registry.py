@@ -280,6 +280,37 @@ class ProviderRegistry:
         spec = await self.get_active_vision_spec()
         return spec.id if spec else None
 
+    async def get_chat_llm(self, model_id: str) -> LLMProvider:
+        """A model of the chat's list. Raises ChatModelNotReady, never falls back."""
+        from app.ai.chat_models import chat_config
+
+        config = chat_config(await self._connection_values(), model_id)
+        return _get_llm_class(config.provider)(config)
+
+    async def get_chat_vision(self, model_id: str) -> VisionProvider:
+        from app.ai.chat_models import chat_config
+
+        config = chat_config(await self._connection_values(), model_id, images=True)
+        return _get_vision_class(config.provider)(config)
+
+    async def get_in_house_embedding(self, task: str = "search_query") -> Optional[EmbeddingProvider]:
+        """The search model for confidential text, or None when the active model is not
+        marked as in-house. The mark is compared with the connection that is returned,
+        because a re-embedding job can change the active one at any time."""
+        from app.ai.chat_models import fits_connection, stored_models
+
+        try:
+            provider = await self.get_embedding(task=task)
+        except (ValueError, KeyError):
+            return None
+        entry = stored_models(await self._connection_values()).search
+        config = provider.config
+        fits = (
+            getattr(config.spec, "via_router", False) and entry.get("in_house") is True
+            and fits_connection(entry, config.model_id, config.base_url)
+        )
+        return provider if fits else None
+
     async def test(self, capability: str) -> "CheckResult":
         """Test "embedding", "llm" or "vision" as it is configured now."""
         from app.ai import connection_check as check

@@ -59,6 +59,13 @@ One table per person: *View* or *View and upload* for each pair of department an
 - Details: [Access Control](docs/ACCESS-CONTROL.md).
 - **Audit log** for every privileged action - settings changes, plan approvals, and changed rights.
 
+### 💬 Chat
+Ask in the portal and get an answer from the documents that you may see.
+- Every statement opens the passage that it is based on.
+- People choose the model for each conversation. A label tells whether it runs on your own servers or is public.
+- Contracts, spreadsheets and scans can be attached to a conversation; they never enter the wiki.
+- Details: [Chat](docs/CHAT.md).
+
 ### 🔌 MCP Server for Claude & Other AI Clients
 Employees connect Claude Desktop or Claude.ai to Arkon via **OAuth 2.1 + PKCE** — just add the server URL and sign in through the browser. No manual token copying required. The MCP server exposes:
 - **Wiki tools** - `search_wiki`, `read_wiki_page`, `list_wiki_pages`, `read_wiki_index`.

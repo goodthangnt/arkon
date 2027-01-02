@@ -12,7 +12,7 @@ import ts from "typescript";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const DICTIONARIES = path.join(ROOT, "src/lib/i18n/vi");
-const UI_FILES = ["common", "admin", "wiki", "wiki-pages", "skills", "knowledge", "settings"];
+const UI_FILES = ["common", "chat", "admin", "wiki", "wiki-pages", "skills", "knowledge", "settings"];
 
 const TRANSLATORS = new Set(["t", "rich", "msg", "currentText"]);
 /** Calls whose text is translated elsewhere: server messages and fixed values. */

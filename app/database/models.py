@@ -11,14 +11,17 @@ from typing import Optional
 
 from pgvector.sqlalchemy import HALFVEC, Vector
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
+    Computed,
     DateTime,
     Float,
     ForeignKey,
     Index,
     Integer,
     PrimaryKeyConstraint,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -139,6 +142,10 @@ class Source(Base):
     # Char offset (in full_text) where each extracted page begins.
     # Used by MCP `get_source_pages` to slice raw text by page range.
     page_offsets: Mapped[Optional[list[int]]] = mapped_column(JSONB)
+    search_hash: Mapped[str] = mapped_column(
+        String(32), Computed("md5(coalesce(title, '') || chr(10) || coalesce(full_text, ''))", persisted=True),
+        deferred=True, comment="Passages for search count only while they carry the same value",
+    )
     metadata_: Mapped[Optional[dict]] = mapped_column("metadata", JSONB)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -313,6 +320,10 @@ class WikiPage(Base):
     # Embeddings live in per-dimension tables (wiki_page_embeddings_<dim>) so
     # different embedding models with different output sizes can coexist.
     # See app/ai/embedding_catalog.py and migration 015.
+    search_hash: Mapped[str] = mapped_column(
+        String(32), Computed("md5(title || chr(10) || summary || chr(10) || content_md)", persisted=True),
+        deferred=True, comment="Passages for search count only while they carry the same value",
+    )
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     orphaned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     has_detached_text: Mapped[bool] = mapped_column(
@@ -1172,6 +1183,49 @@ def get_source_chunk_embedding_model_for_dim(dimension: int) -> type:
         ) from e
 
 
+class SearchPassage(Base):
+    """A part of a wiki page or document that search can find. Kept up to date by
+    `app/services/passages.py`. Position 0 holds the title and the summary."""
+
+    __tablename__ = "search_passages"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    page_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("wiki_pages.id", ondelete="CASCADE"), index=True,
+    )
+    source_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("sources.id", ondelete="CASCADE"), index=True,
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    label: Mapped[str] = mapped_column(Text, nullable=False, comment="Headings above the passage")
+    start_char: Mapped[int] = mapped_column(Integer, nullable=False)
+    end_char: Mapped[int] = mapped_column(Integer, nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False, comment="As stored, so links must be masked for a reader")
+    words: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, comment="See search_words.py")
+    text_hash: Mapped[str] = mapped_column(String(32), nullable=False, comment="Title, label and text")
+    owner_hash: Mapped[str] = mapped_column(
+        String(32), nullable=False, comment="search_hash of the page or document when this was written",
+    )
+
+    __table_args__ = (
+        CheckConstraint("num_nonnulls(page_id, source_id) = 1", name="ck_search_passages_one_owner"),
+        Index("ix_search_passages_words", "words", postgresql_using="gin"),
+    )
+
+
+class PassageVector(Base):
+    """The vector of a passage for one search model. Two models exist side by side while
+    a job switches from one to the other."""
+
+    __tablename__ = "passage_vectors"
+
+    passage_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("search_passages.id", ondelete="CASCADE"), primary_key=True,
+    )
+    model_spec_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    embedding = mapped_column(HALFVEC(), nullable=False)
+
+
 class EmbeddingJob(Base):
     """Tracks a background re-embed job triggered when admin switches model."""
 
@@ -1361,3 +1415,96 @@ class StatsDailyRollup(Base):
         Index("ix_stats_rollup_metric", "metric_key", "date"),
     )
 
+
+
+# ---------------------------------------------------------------------------
+# Chat
+# ---------------------------------------------------------------------------
+
+class ChatConversation(Base):
+    """Only its owner can read it, not even an administrator."""
+
+    __tablename__ = "chat_conversations"
+    __table_args__ = (Index("ix_chat_conversations_employee", "employee_id", "updated_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False, default="", server_default="",
+                                       comment="The first question")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "position", name="uq_chat_messages_position"),
+        CheckConstraint("role IN ('user', 'assistant')", name="ck_chat_messages_role"),
+        CheckConstraint("state IN ('running', 'done', 'stopped', 'failed')", name="ck_chat_messages_state"),
+        CheckConstraint("rating IN (-1, 1)", name="ck_chat_messages_rating"),
+        Index("ix_chat_messages_running", "alive_at", postgresql_where=text("state = 'running'")),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("chat_conversations.id", ondelete="CASCADE"), nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    role: Mapped[str] = mapped_column(String(10), nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    state: Mapped[str] = mapped_column(String(12), nullable=False, default="done", server_default="done")
+    error: Mapped[Optional[str]] = mapped_column(Text)
+    model_id: Mapped[Optional[str]] = mapped_column(String(300))
+    model_name: Mapped[Optional[str]] = mapped_column(String(300))
+    in_house: Mapped[Optional[bool]] = mapped_column(Boolean)
+    used: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]",
+        comment="Everything that the tools returned, cited or not. Decides who may still see the answer")
+    sources: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    steps: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    notices: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    rating: Mapped[Optional[int]] = mapped_column(SmallInteger)
+    alive_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), comment="Sign of life of a running answer")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ChatQuestion(Base):
+    """When a person asked, for the limit of questions. Deleting a conversation does not reset it."""
+
+    __tablename__ = "chat_questions"
+    __table_args__ = (Index("ix_chat_questions_employee", "employee_id", "asked_at"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False)
+    asked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ChatFile(Base):
+    """A file of one conversation. Its content is in a bucket of its own and never becomes
+    a document, so it reaches neither the wiki nor the search."""
+
+    __tablename__ = "chat_files"
+    __table_args__ = (
+        CheckConstraint("state IN ('reading', 'ready', 'failed')", name="ck_chat_files_state"),
+        Index("ix_chat_files_conversation", "conversation_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("chat_conversations.id", ondelete="CASCADE"), nullable=False)
+    message_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("chat_messages.id", ondelete="CASCADE"),
+        comment="Empty until the question is sent")
+    name: Mapped[str] = mapped_column(String(300), nullable=False)
+    size: Mapped[int] = mapped_column(Integer, nullable=False)
+    stored_bytes: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0", comment="With the pictures of scanned pages")
+    state: Mapped[str] = mapped_column(String(10), nullable=False, default="reading", server_default="reading")
+    error: Mapped[Optional[str]] = mapped_column(Text)
+    pages: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    unread_pages: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]",
+        comment="Images and scans, until a model that reads images read them")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

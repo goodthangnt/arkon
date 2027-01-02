@@ -112,6 +112,13 @@ With an OmniRoute server, use the **OmniRoute** card: enter its address (for exa
 for reading images, then **Test** and **Save**. Choose the search model in the card below. Without
 OmniRoute, open **Direct provider access** and enter the key of each provider.
 
+**Chat models** holds the models that people can choose in the chat. Each is tested with a long
+text before it is saved. Without a model the chat does not work, and when a model fails, the chat
+never switches to another one. Mark a model as running on your own servers only if that is true:
+people see the label "Internal" and trust it with confidential files. The mark counts for one
+address and one model, so after a change of the address each model must be tested again. Arkon
+cannot see where OmniRoute forwards a request: choose a fixed local model there, without a public
+fallback. More about the chat: [Chat](CHAT.md).
 
 | Setting | Required | Notes |
 |---|---|---|

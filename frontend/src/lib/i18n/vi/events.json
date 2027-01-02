@@ -171,6 +171,11 @@
         "OmniRoute: writing {0}, images {1}, address changed: {2}, key changed: {3}, saved although the quota is used up: {4}": "OmniRoute: mô hình viết {0}, mô hình đọc ảnh {1}, đổi địa chỉ: {2}, đổi khóa: {3}, lưu dù đã hết hạn mức: {4}"
       }
     },
+    "update_search_engine:settings": {
+      "reason": {
+        "Search: {0}": "Cách tìm kiếm: {0}"
+      }
+    },
     "update:access_grant": {
       "reason": {
         "Access removed: {0} / {1}": "Bỏ quyền: {0} / {1}",
@@ -183,6 +188,18 @@
     "update:source": {
       "reason": {
         "{0} — text stays in: {1}": "{0} — nội dung còn lại trong: {1}"
+      }
+    },
+    "update_chat_models:settings": {
+      "reason": {
+        "Chat model {0}: runs in-house: {1}": "Mô hình chat {0}: chạy nội bộ: {1}",
+        "Chat model {0}: removed": "Mô hình chat {0}: đã bỏ",
+        "Search model {0}: runs in-house: {1}": "Mô hình tìm kiếm {0}: chạy nội bộ: {1}"
+      }
+    },
+    "send:chat_conversation": {
+      "reason": {
+        "{0} files to the public AI model {1}": "{0} tệp gửi tới mô hình AI công khai {1}"
       }
     }
   }

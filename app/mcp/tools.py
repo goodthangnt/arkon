@@ -82,15 +82,6 @@ async def _find_source(session: AsyncSession, identity, source_id: str, *options
     return source, None if source else f"Source not found: {source_id}"
 
 
-def _readable_skill():
-    """Condition on Skill: in use, with a finished version. While a new one is read, the last one counts."""
-    from sqlalchemy import and_
-
-    from app.database.models import Skill
-
-    return and_(Skill.status.in_(("active", "processing")), Skill.storage_path.is_not(None))
-
-
 async def _find_draft_to_change(session: AsyncSession, identity, draft_id: str):
     """Return (draft, employee, None) or (None, None, message). The page of the draft is loaded."""
     from app.database.models import Employee
@@ -206,6 +197,83 @@ def _type_label(page) -> str:
     return f" [{', '.join(slugs)}]" if slugs else ""
 
 
+def _render_search(query: str, ranked: list, mask) -> str:
+    """The answer of `search_wiki` for [("wiki", similarity, page) or ("source", similarity, group)]."""
+    from app.config import settings
+
+    def _portal_link(source_id) -> str:
+        base = (settings.portal_base_url or "").rstrip("/")
+        return f"{base}/wiki/source/{source_id}" if base else f"/wiki/source/{source_id}"
+
+    lines = [f"**KB search — {len(ranked)} result(s) for: \"{query}\"**\n"]
+    for kind, sim, obj in ranked:
+        # Without a similarity the words of the question were found
+        similarity_pct = "khớp từ khóa" if sim is None else f"{sim:.0%}"
+        if kind == "wiki":
+            page = obj
+            entry = (
+                f"- 📘 `{page.slug}` ({page.page_type}){_type_label(page)} — {similarity_pct}\n"
+                f"  **{page.title}**"
+            )
+            if page.summary:
+                entry += f" — {mask.show(page.id, page.scope_id, page.summary)}"
+            entry += "\n  _Read: `read_wiki_page(\"%s\")`_" % page.slug
+        else:
+            source = obj["source"]
+            title = source.title or source.file_name or source.url or "Untitled"
+            pages_sorted = sorted(obj["pages"])
+            pages_label = ",".join(str(p) for p in pages_sorted[:5])
+            entry = (
+                f"- 📄 **{title}** (nguyên văn) — {similarity_pct} — trang {pages_label}\n"
+                f"  “{obj['preview']}”\n"
+                f"  _Đọc bản gốc: `get_source_pages(\"{source.id}\", \"{pages_sorted[0]}\")` · "
+                f"Link: {_portal_link(source.id)}_"
+            )
+        lines.append(entry)
+
+    matched_pages = [
+        SimpleNamespace(slug=obj.slug, content_md=mask.show(obj.id, obj.scope_id, obj.content_md))
+        for kind, _, obj in ranked if kind == "wiki"
+    ]
+    return "\n".join(lines) + render_page_contents(matched_pages)
+
+
+async def _search_passages(session: AsyncSession, access, query: str, top_k: int) -> str:
+    """`search_wiki` over the passages of pages and of all documents."""
+    from sqlalchemy import select
+
+    from app.database.models import WikiPage
+    from app.services import knowledge_query
+    from app.services.wiki_links import LinkMask
+
+    result = await knowledge_query.search(session, access, query, limit=min(top_k * knowledge_query.PER_OWNER, 100))
+    grouped: dict = {}
+    for hit in result.hits:
+        grouped.setdefault(hit.owner_id, []).append(hit)
+    best = list(grouped.values())[:top_k]
+    if not best:
+        return f"No knowledge base matches found for: \"{query}\""
+    page_ids = [hits[0].owner_id for hits in best if hits[0].kind == "page"]
+    pages = {p.id: p for p in (await session.execute(select(WikiPage).where(WikiPage.id.in_(page_ids)))).scalars()}
+    mask = await LinkMask.load(session, access, [t for p in pages.values() for t in (p.summary, p.content_md)])
+
+    ranked: list = []
+    for hits in best:
+        first = hits[0]
+        similarity = max((h.similarity for h in hits if h.similarity is not None), default=None)
+        if first.kind == "page":
+            if first.owner_id in pages:
+                ranked.append(("wiki", similarity, pages[first.owner_id]))
+            continue
+        preview = " ".join(first.text.split())
+        ranked.append(("source", similarity, {
+            "source": SimpleNamespace(id=first.owner_id, title=first.title, file_name=None, url=None),
+            "preview": preview[:200] + ("…" if len(preview) > 200 else ""),
+            "pages": {h.page_number for h in hits},
+        }))
+    return _render_search(query, ranked, mask)
+
+
 # ---------------------------------------------------------------------------
 # Tool registration
 # ---------------------------------------------------------------------------
@@ -261,13 +329,14 @@ def register_tools(mcp: FastMCP):
         top_k = min(max(1, top_k), 50)
 
         from app.ai.registry import ProviderRegistry
-        from app.config import settings
         from app.database import async_session_factory
-        from app.services import wiki_service
+        from app.services import knowledge_query, wiki_service
         from app.services.access import document_clause, page_clause
         from app.services.wiki_links import LinkMask
 
         async with async_session_factory() as session:
+            if await knowledge_query.uses_passages(session):
+                return await _search_passages(session, identity.access, query, top_k)
             registry = ProviderRegistry(session)
             embedding_provider = await registry.get_embedding(task="search_query")
             query_embedding = await embedding_provider.embed(query)
@@ -306,40 +375,7 @@ def register_tools(mcp: FastMCP):
         if not ranked:
             return f"No knowledge base matches found for: \"{query}\""
 
-        def _portal_link(source_id) -> str:
-            base = (settings.portal_base_url or "").rstrip("/")
-            return f"{base}/wiki/source/{source_id}" if base else f"/wiki/source/{source_id}"
-
-        lines = [f"**KB search — {len(ranked)} result(s) for: \"{query}\"**\n"]
-        for kind, sim, obj in ranked:
-            similarity_pct = f"{sim:.0%}"
-            if kind == "wiki":
-                page = obj
-                entry = (
-                    f"- 📘 `{page.slug}` ({page.page_type}){_type_label(page)} — {similarity_pct}\n"
-                    f"  **{page.title}**"
-                )
-                if page.summary:
-                    entry += f" — {mask.show(page.id, page.scope_id, page.summary)}"
-                entry += "\n  _Read: `read_wiki_page(\"%s\")`_" % page.slug
-            else:
-                source = obj["source"]
-                title = source.title or source.file_name or source.url or "Untitled"
-                pages_sorted = sorted(obj["pages"])
-                pages_label = ",".join(str(p) for p in pages_sorted[:5])
-                entry = (
-                    f"- 📄 **{title}** (nguyên văn) — {similarity_pct} — trang {pages_label}\n"
-                    f"  “{obj['preview']}”\n"
-                    f"  _Đọc bản gốc: `get_source_pages(\"{source.id}\", \"{pages_sorted[0]}\")` · "
-                    f"Link: {_portal_link(source.id)}_"
-                )
-            lines.append(entry)
-
-        matched_pages = [
-            SimpleNamespace(slug=obj.slug, content_md=mask.show(obj.id, obj.scope_id, obj.content_md))
-            for kind, _, obj in ranked if kind == "wiki"
-        ]
-        return "\n".join(lines) + render_page_contents(matched_pages)
+        return _render_search(query, ranked, mask)
 
     @kb_tool(mcp, requires=ANY_AUTHENTICATED)
     @logged_tool("read_wiki_index")
@@ -906,7 +942,7 @@ def register_tools(mcp: FastMCP):
 
         from app.database import async_session_factory
         from app.database.models import Skill
-        from app.services.access import skill_clause
+        from app.services.access import usable_skill_clause
         from app.services.skill_content import description
 
         identity, err = await _get_identity()
@@ -916,7 +952,7 @@ def register_tools(mcp: FastMCP):
 
         async with async_session_factory() as session:
             skills = (await session.execute(
-                select(Skill).where(skill_clause(identity.access), _readable_skill())
+                select(Skill).where(usable_skill_clause(identity.access))
                 # Those of a department first, they fit the work of the user better
                 .order_by(Skill.knowledge_type_id.is_(None), Skill.name)
             )).scalars().all()
@@ -953,7 +989,7 @@ def register_tools(mcp: FastMCP):
 
         from app.database import async_session_factory
         from app.database.models import Skill
-        from app.services.access import skill_clause
+        from app.services.access import usable_skill_clause
         from app.services.skill_content import is_text_file, read_text
 
         identity, err = await _get_identity()
@@ -963,7 +999,7 @@ def register_tools(mcp: FastMCP):
 
         async with async_session_factory() as session:
             skill = (await session.execute(
-                select(Skill).where(Skill.slug == slug, skill_clause(identity.access), _readable_skill())
+                select(Skill).where(Skill.slug == slug, usable_skill_clause(identity.access))
             )).scalar_one_or_none()
         if skill is None:
             return f"Skill `{slug}` not found. Use list_skills() to see the available ones."

@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import connection_check as check
+from app.ai.chat_models import CHAT_API_KEY, CHAT_URL_KEY, stored_models
 from app.ai.embedding_catalog import EMBEDDING_CATALOG, EmbeddingModelSpec
 from app.ai.llm_catalog import LLM_CATALOG, LLMModelSpec
 from app.ai.providers.base import ProviderConfig, ProviderType
@@ -336,6 +337,9 @@ async def apply(
     if not save or blocked or outcome.needs_confirmation:
         return outcome
 
+    if values[CHAT_URL_KEY] and values[CHAT_URL_KEY] != connection.base_url:
+        if stored_models(values).models:
+            outcome.warnings.append("chat_models_need_test")
     await lock_unchanged(db, values)
     await refuse_during_embedding_job(db)
     await _write(db, user, values, connection, targets, saved_despite_quota=bool(confirmable))
@@ -357,6 +361,12 @@ async def _write(
         if target.active_id:
             await config.set(f"active_{capability}_model_spec_id", target.active_id)
             await config.set(f"router_{capability}_model", json.dumps(target.chosen) if target.chosen else "")
+
+    if values[CHAT_URL_KEY]:
+        # The models and in-house marks stay stored with the old address, so after a move
+        # every chat model waits for a new test
+        await config.set(CHAT_URL_KEY, connection.base_url)
+        await config.set(CHAT_API_KEY, connection.api_key)
 
     specs = {**active_specs(values), **{capability: target.spec for capability, target in targets.items()}}
     writing, images = (specs[c].model_id if specs[c] else "-" for c in ("llm", "vision"))

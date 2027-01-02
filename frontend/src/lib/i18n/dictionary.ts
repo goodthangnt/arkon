@@ -1,4 +1,5 @@
 import admin from "./vi/admin.json";
+import chat from "./vi/chat.json";
 import common from "./vi/common.json";
 import events from "./vi/events.json";
 import knowledge from "./vi/knowledge.json";
@@ -10,7 +11,7 @@ import wiki from "./vi/wiki.json";
 import wikiPages from "./vi/wiki-pages.json";
 import { LOCALES, serverTranslator, type Dictionary, type Language } from "./core";
 
-const ui = { ...common, ...admin, ...wiki, ...wikiPages, ...skills, ...knowledge, ...settings };
+const ui = { ...common, ...chat, ...admin, ...wiki, ...wikiPages, ...skills, ...knowledge, ...settings };
 
 /** Every English text of the interface. A text without a translation fails the build. */
 export type Message = keyof typeof ui;

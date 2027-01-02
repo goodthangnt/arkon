@@ -45,6 +45,7 @@ const navSections: NavSection[] = [
     id: "org-knowledge",
     label: msg("Org Knowledge"),
     items: [
+      { label: msg("Ask||menu"), href: "/chat", icon: "forum" },
       { label: msg("Documents"), href: "/knowledge", icon: "description" },
       { label: msg("Wiki"), href: "/wiki", icon: "auto_stories" },
       { label: msg("Reviews"), href: "/wiki/review", icon: "fact_check", managersOnly: true },

@@ -30,7 +30,7 @@ def _is_sensitive(key: str) -> bool:
     return (
         key in {
             "embedding_api_key", "llm_api_key", "vision_api_key",
-            "smtp_password", "webhook_secret",
+            "smtp_password", "webhook_secret", "chat_api_key",
             PENDING_EMBEDDING_KEY,
         }
         or key.startswith("embedding_api_key__")  # per-provider keys
@@ -220,6 +220,7 @@ class ConfigService:
 
 def ai_connection_keys() -> list[str]:
     """Every setting that decides which AI service, key and model is used."""
+    from app.ai.chat_models import CHAT_API_KEY, CHAT_MODELS_KEY, CHAT_URL_KEY
     from app.ai.embedding_catalog import EMBEDDING_CATALOG
 
     return [
@@ -228,6 +229,7 @@ def ai_connection_keys() -> list[str]:
         ACTIVE_VISION_MODEL_KEY, ROUTER_VISION_MODEL_KEY, "vision_api_key", "vision_base_url",
         "vision_provider", "vision_model_id",
         ACTIVE_EMBEDDING_MODEL_KEY, PENDING_EMBEDDING_KEY, "embedding_base_url", "embedding_api_key",
+        CHAT_URL_KEY, CHAT_API_KEY, CHAT_MODELS_KEY,
         *sorted({embedding_api_key_for(s.provider) for s in EMBEDDING_CATALOG.values()}),
     ]
 

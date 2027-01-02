@@ -42,7 +42,8 @@ def _text_type(object_name: str) -> Optional[str]:
 class StorageService:
     """S3-compatible object storage via MinIO."""
 
-    def __init__(self):
+    def __init__(self, bucket: str = settings.minio_bucket):
+        self.bucket = bucket
         self._client: Optional[Minio] = None
         self._presign_client: Optional[Minio] = None
 
@@ -78,13 +79,13 @@ class StorageService:
                 secret_key=settings.minio_secret_key,
                 secure=presign_secure,
             )
-            client._region_map[settings.minio_bucket] = "us-east-1"
+            client._region_map[self.bucket] = "us-east-1"
             self._presign_client = client
         return self._presign_client
 
     async def ensure_bucket(self):
         """Create the default bucket if it doesn't exist."""
-        bucket = settings.minio_bucket
+        bucket = self.bucket
         try:
             if not self.client.bucket_exists(bucket):
                 self.client.make_bucket(bucket)
@@ -102,7 +103,7 @@ class StorageService:
         content_type: str = "application/octet-stream",
     ) -> str:
         """Upload a file to MinIO. Returns the object key."""
-        bucket = settings.minio_bucket
+        bucket = self.bucket
         self.client.put_object(
             bucket_name=bucket,
             object_name=object_name,
@@ -115,7 +116,7 @@ class StorageService:
 
     def download_file(self, object_name: str, length: int = 0) -> bytes:
         """Download a file from MinIO and return its bytes, or only the first `length` of them."""
-        bucket = settings.minio_bucket
+        bucket = self.bucket
         response = None
         try:
             response = self.client.get_object(bucket, object_name, length=length)
@@ -137,7 +138,7 @@ class StorageService:
         content_type: str = "application/octet-stream",
     ) -> str:
         """Upload from a stream."""
-        bucket = settings.minio_bucket
+        bucket = self.bucket
         self.client.put_object(
             bucket_name=bucket,
             object_name=object_name,
@@ -173,7 +174,7 @@ class StorageService:
         hours = expiry_hours or settings.minio_presign_expiry_hours
         text_type = _text_type(object_name)
         return self.presign_client.presigned_get_object(
-            bucket_name=settings.minio_bucket,
+            bucket_name=self.bucket,
             object_name=object_name,
             expires=timedelta(hours=hours),
             response_headers={"response-content-type": text_type} if text_type else None,
@@ -181,25 +182,25 @@ class StorageService:
 
     def delete_object(self, object_name: str):
         """Delete a file from MinIO."""
-        self.client.remove_object(settings.minio_bucket, object_name)
+        self.client.remove_object(self.bucket, object_name)
         logger.debug(f"Deleted {object_name} from MinIO")
 
     def list_objects(self, prefix: str, recursive: bool = True):
         """List all objects under a given prefix."""
-        return self.client.list_objects(settings.minio_bucket, prefix=prefix, recursive=recursive)
+        return self.client.list_objects(self.bucket, prefix=prefix, recursive=recursive)
 
     def delete_prefix(self, prefix: str):
         """Delete all objects with a given prefix (e.g. a source's files)."""
-        objects = self.client.list_objects(settings.minio_bucket, prefix=prefix, recursive=True)
+        objects = self.client.list_objects(self.bucket, prefix=prefix, recursive=True)
         for obj in objects:
             if obj.object_name:
-                self.client.remove_object(settings.minio_bucket, obj.object_name)
+                self.client.remove_object(self.bucket, obj.object_name)
         logger.debug(f"Deleted all objects with prefix: {prefix}")
 
     def copy_object(self, src_key: str, dest_key: str):
         """Copy a single object within the same bucket."""
         from minio.commonconfig import CopySource
-        bucket = settings.minio_bucket
+        bucket = self.bucket
         self.client.copy_object(
             bucket,
             dest_key,
@@ -208,7 +209,7 @@ class StorageService:
 
     def copy_prefix(self, src_prefix: str, dest_prefix: str):
         """Copy all objects from one prefix to another (recursively)."""
-        bucket = settings.minio_bucket
+        bucket = self.bucket
         
         # Check if src_prefix is a specific file using stat_object (more reliable)
         is_file = False
@@ -241,7 +242,7 @@ class StorageService:
     
     def move_prefix(self, src_prefix: str, dest_prefix: str):
         """Move all objects from one prefix to another (recursively), then delete source."""
-        bucket = settings.minio_bucket
+        bucket = self.bucket
         
         # Determine if it's a file or folder before moving
         is_file = False
@@ -268,7 +269,7 @@ class StorageService:
         Uses object names and ETags to detect any content or structure change.
         """
         import hashlib
-        bucket = settings.minio_bucket
+        bucket = self.bucket
         p = prefix if prefix.endswith("/") else f"{prefix}/"
         
         objects = self.client.list_objects(bucket, prefix=p, recursive=True)
@@ -287,3 +288,6 @@ class StorageService:
 
 # Singleton
 storage_service = StorageService()
+
+# Files of the chat. A bucket of its own, which the gateway does not serve and the backup leaves out
+chat_storage = StorageService(settings.minio_chat_bucket)

@@ -19,6 +19,7 @@ from app.ai import quota
 from app.ai.providers.base import ProviderConfig
 
 CHECK_TIMEOUT_SECONDS = 60
+LONG_TEXT_TIMEOUT_SECONDS = 180  # a local model reads slowly
 MAX_DETAIL_CHARS = 300
 
 _PROVIDER_PACKAGES = {"openai", "anthropic", "google"}
@@ -98,8 +99,9 @@ def _is_connection_error(exc: BaseException) -> bool:
     )
 
 
-def describe_failure(exc: Exception, *known_keys: str) -> str:
-    """One sentence for a failed provider call, without any key."""
+def describe_failure(exc: Exception, *known_keys: str, detail_allowed: bool = True) -> str:
+    """One sentence for a failed provider call, without any key. The provider's own message
+    can repeat the text that was sent, so confidential calls leave it out."""
     if isinstance(exc, quota.QuotaExhausted):
         return f"The AI quota is used up until {exc.reset_at:%Y-%m-%dT%H:%MZ}."
     if _is_timeout(exc):
@@ -124,7 +126,9 @@ def describe_failure(exc: Exception, *known_keys: str) -> str:
     if 300 <= status < 400:
         return "The AI service redirects to another address. Enter the final address."
 
-    detail = _hide_keys(_json_message(exc), {*known_keys, *_request_keys(exc)})[:MAX_DETAIL_CHARS]
+    detail = ""
+    if detail_allowed:
+        detail = _hide_keys(_json_message(exc), {*known_keys, *_request_keys(exc)})[:MAX_DETAIL_CHARS]
     if status >= 500:
         if detail:
             return f"The AI service has a problem (HTTP {status}): {detail}"
@@ -173,9 +177,11 @@ class CheckResult:
         return self.status == "ok"
 
 
-async def _run(call: Awaitable[CheckResult], api_key: str) -> CheckResult:
+async def _run(
+    call: Awaitable[CheckResult], api_key: str, timeout: Optional[int] = None
+) -> CheckResult:
     try:
-        return await asyncio.wait_for(call, CHECK_TIMEOUT_SECONDS)
+        return await asyncio.wait_for(call, timeout or CHECK_TIMEOUT_SECONDS)
     except Exception as exc:
         used_up = isinstance(exc, quota.QuotaExhausted) or quota.find_reset_time(exc) is not None
         return CheckResult("quota" if used_up else "failed", describe_failure(exc, api_key))
@@ -219,6 +225,73 @@ async def check_llm(config: ProviderConfig) -> CheckResult:
         )
 
     return await _run(call(), config.api_key)
+
+
+_CODES = {"first": "4817", "last": "2953"}
+_CODES_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "report_codes",
+        "description": "Report the two codes of the text.",
+        "parameters": {
+            "type": "object",
+            "properties": {"first": {"type": "string"}, "last": {"type": "string"}},
+            "required": ["first", "last"],
+        },
+    },
+}
+
+
+def _long_text(context_tokens: int) -> str:
+    from app.ai.chat_models import max_input_chars
+
+    filler = "Điều khoản này chỉ dùng để kiểm tra và không có giá trị áp dụng. "
+    size = max_input_chars(context_tokens) - 500
+    return (
+        f"Mã đầu văn bản: {_CODES['first']}.\n{(filler * (size // len(filler) + 1))[:size]}\n"
+        f"Mã cuối văn bản: {_CODES['last']}."
+    )
+
+
+async def check_long_text(config: ProviderConfig, context_tokens: int, with_tools: bool) -> CheckResult:
+    """A request of the full size that the chat will send. Some servers cut a text that
+    is too long without saying so, which the code at its beginning or end reveals."""
+
+    async def call() -> CheckResult:
+        from app.ai.json_answer import parse_json_object
+        from app.ai.registry import _get_llm_class
+
+        llm = _get_llm_class(config.provider)(_without_retries(config))
+        text = _long_text(context_tokens)
+        answer: Optional[dict] = None
+        if with_tools:
+            turn = await llm.generate_with_tools(
+                messages=[{"role": "user", "content": f"{text}\n\nCall the tool report_codes with the first "
+                           "code and the last code of this text."}],
+                tools=[_CODES_TOOL],
+            )
+            calls = [c for c in turn.tool_calls if c.name == "report_codes"]
+            if not calls or calls[0].error:
+                return CheckResult(
+                    "failed",
+                    "The model did not call the tool that Arkon needs for this function. Test again or choose another model.",
+                )
+            answer = calls[0].arguments
+        else:
+            answer = parse_json_object(await llm.generate(
+                f"{text}\n\nAnswer only with this JSON object, filled with the two codes of this text: "
+                '{"first": "...", "last": "..."}',
+                temperature=0,
+            ))
+            if answer is None:
+                return CheckResult(
+                    "failed", "The model did not answer in the fixed form that Arkon needs. Test again or choose another model."
+                )
+        if all(str(answer.get(name)) == code for name, code in _CODES.items()):
+            return CheckResult("ok", "The model works, also with a long text.")
+        return CheckResult("failed", "The model lost a part of a long text. Choose a model that reads more text at once.")
+
+    return await _run(call(), config.api_key, LONG_TEXT_TIMEOUT_SECONDS)
 
 
 _IMAGE_NUMBER = "4817"

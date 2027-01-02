@@ -13,7 +13,7 @@ by setting a custom base_url.
 import asyncio
 import base64
 import json
-from typing import Optional
+from typing import AsyncIterator, Optional, Union
 
 import openai
 from loguru import logger
@@ -110,6 +110,24 @@ class OpenAIEmbedding(EmbeddingProvider):
         return all_embeddings
 
 
+_FINISH_REASONS = {"stop": "end_turn", "tool_calls": "tool_use", "length": "max_tokens"}
+
+
+def _tool_call(call_id: str, name: str, arguments: Optional[str]) -> ToolCall:
+    args: dict = {}
+    error = None
+    if arguments:
+        try:
+            args = json.loads(arguments)
+        except Exception:
+            error = "The arguments are not valid JSON."
+        else:
+            if not isinstance(args, dict):
+                error = "The arguments are not a JSON object."
+                args = {}
+    return ToolCall(id=call_id, name=name, arguments=args, error=error)
+
+
 class OpenAILLM(LLMProvider):
     """OpenAI LLM provider."""
 
@@ -180,24 +198,76 @@ class OpenAILLM(LLMProvider):
         choice = response.choices[0]
         message = choice.message
         text = message.content
-        tool_calls: list[ToolCall] = []
-        if message.tool_calls:
-            for tc in message.tool_calls:
-                args: dict = {}
-                if tc.function.arguments:
-                    try:
-                        args = json.loads(tc.function.arguments)
-                    except Exception:
-                        pass
-                tool_calls.append(ToolCall(id=tc.id, name=tc.function.name, arguments=args))
+        tool_calls = [
+            _tool_call(tc.id, tc.function.name, tc.function.arguments) for tc in message.tool_calls or []
+        ]
 
-        reason_map = {"stop": "end_turn", "tool_calls": "tool_use", "length": "max_tokens"}
-        finish_reason = reason_map.get(choice.finish_reason or "stop", "end_turn")
+        finish_reason = _FINISH_REASONS.get(choice.finish_reason or "stop", "end_turn")
 
         return AssistantTurn(
             text=text or None,
             tool_calls=tool_calls,
             finish_reason=finish_reason,
+        )
+
+    async def stream(
+        self,
+        messages: list[dict],
+        tools: list[dict],
+        system: Optional[str] = None,
+        max_tokens: Optional[int] = None,
+        may_call: bool = True,
+    ) -> AsyncIterator[Union[str, AssistantTurn]]:
+        kwargs: dict = {
+            "model": self.config.model_id,
+            "messages": [
+                *([{"role": "system", "content": system}] if system else []),
+                *neutral_to_openai_messages(messages),
+            ],
+            "temperature": 0.2,
+            "stream": True,
+        }
+        if tools:
+            kwargs["tools"] = tools
+            if not may_call:
+                kwargs["tool_choice"] = "none"
+        if max_tokens is not None:
+            kwargs["max_tokens"] = max_tokens
+
+        text: list[str] = []
+        calls: dict[int, dict] = {}
+        finish_reason = None
+        with quota.watch():
+            response = await self.client.chat.completions.create(**kwargs)
+            async with response:
+                async for chunk in response:
+                    if not chunk.choices:
+                        continue
+                    choice = chunk.choices[0]
+                    finish_reason = choice.finish_reason or finish_reason
+                    if choice.delta is None:
+                        continue
+                    for part in choice.delta.tool_calls or []:
+                        # Some servers leave the index out and send each call in one piece
+                        index = part.index if part.index is not None else len(calls)
+                        call = calls.setdefault(index, {"id": "", "name": "", "arguments": ""})
+                        call["id"] = part.id or call["id"]
+                        if part.function:
+                            call["name"] = part.function.name or call["name"]
+                            call["arguments"] += part.function.arguments or ""
+                    if choice.delta.content:
+                        text.append(choice.delta.content)
+                    # Some models send their thoughts separately for minutes. The empty
+                    # piece tells that they are still working
+                    yield choice.delta.content or ""
+        yield AssistantTurn(
+            text="".join(text) or None,
+            tool_calls=[
+                _tool_call(c["id"] or f"call_{i}", c["name"], c["arguments"]) for i, c in sorted(calls.items())
+            ],
+            # Without a reason the service was cut off; a filter stops in the middle as well
+            finish_reason="incomplete" if finish_reason in (None, "content_filter")
+            else _FINISH_REASONS.get(finish_reason, "end_turn"),
         )
 
 
@@ -228,7 +298,7 @@ class OpenAIVision(VisionProvider):
                             {"type": "text", "text": prompt},
                             {
                                 "type": "image_url",
-                                "image_url": {"url": data_url, "detail": "low"},
+                                "image_url": {"url": data_url, "detail": self.config.extra.get("image_detail", "low")},
                             },
                         ],
                     }

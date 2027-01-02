@@ -24,7 +24,14 @@ ROUTES = {
     # The answer is limited to what the person may see
     "signed in": """
         DELETE /my/mcp-token
+        DELETE /chat/conversations/{conversation_id}
+        DELETE /chat/files/{file_id}
         GET /auth/me
+        GET /chat/conversations
+        GET /chat/conversations/{conversation_id}
+        GET /chat/files/{file_id}
+        GET /chat/messages/{message_id}/sources/{number}
+        GET /chat/models
         GET /departments
         GET /knowledge-types
         GET /my/mcp-token/status
@@ -59,6 +66,11 @@ ROUTES = {
         GET /wiki/pages/{slug:path}/drafts
         GET /wiki/pages/{slug:path}/revisions
         POST /auth/change-password
+        POST /chat/conversations
+        POST /chat/conversations/{conversation_id}/files
+        POST /chat/conversations/{conversation_id}/messages
+        POST /chat/messages/{message_id}/stop
+        PUT /chat/messages/{message_id}/rating
         POST /my/mcp-token
         POST /notifications/read-all
         POST /notifications/{notification_id}/read
@@ -126,6 +138,7 @@ ROUTES = {
         DELETE /employees/{emp_id}/token
         DELETE /knowledge-types/{kt_id}
         DELETE /notes/{note_id}
+        DELETE /settings/chat-models
         GET /admin/stats/content
         GET /admin/stats/contribution
         GET /admin/stats/export/{section}.csv
@@ -137,12 +150,16 @@ ROUTES = {
         GET /employees
         GET /notes
         GET /settings
+        GET /settings/chat-models
+        GET /settings/chat-models/offered
+        GET /settings/chat-models/usage
         GET /settings/embeddings/catalog
         GET /settings/embeddings/jobs/{job_id}
         GET /settings/embeddings/status
         GET /settings/llm/catalog
         GET /settings/omniroute
         GET /settings/providers
+        GET /settings/search
         GET /settings/vision/catalog
         GET /wiki/lint
         GET /wiki/log
@@ -172,7 +189,10 @@ ROUTES = {
         PUT /employees/{emp_id}
         PUT /knowledge-types/{kt_id}
         PUT /settings
+        PUT /settings/chat-models
+        PUT /settings/chat-models/search
         PUT /settings/omniroute
+        PUT /settings/search
     """,
 }
 GATES = {tuple(line.split()): role for role, lines in ROUTES.items() for line in lines.strip().splitlines()}

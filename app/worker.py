@@ -25,6 +25,7 @@ from sqlalchemy import select
 from app.ai import quota
 from app.ai.connection_check import is_provider_error, safe_error
 from app.config import settings
+from app.services import passages as _passages  # noqa: F401  writes passages for every changed text
 from app.services.access import UNAPPROVED
 from app.utils.job_priority import queue_time, resume_time
 
@@ -693,6 +694,9 @@ async def _fail_embedding_job(job_id: uuid.UUID, message: str) -> None:
             await session.commit()
 
 
+REEMBED_TIMEOUT_SECONDS = 6 * 3600  # some ten thousand passages on a shared graphics card
+
+
 async def reembed_all_pages_task(ctx: dict, job_id: str) -> None:
     """
     Re-embed every wiki page using the model spec referenced by the job.
@@ -767,7 +771,10 @@ async def reembed_all_pages_task(ctx: dict, job_id: str) -> None:
                 )
             )
         ).scalars().all()
-        job.total_pages = len(total)
+        from app.services import passages
+
+        passage_count = await passages.count_without_vector(session, spec.id)
+        job.total_pages = len(total) + passage_count
         job.done_pages = 0
         job.status = "running"
         job.started_at = datetime.now(timezone.utc)
@@ -852,6 +859,24 @@ async def reembed_all_pages_task(ctx: dict, job_id: str) -> None:
                 return
         if verbatim_sources:
             logger.info(f"reembed: re-indexed {len(verbatim_sources)} verbatim sources")
+
+    # The passages of the new search, also before the switch
+    async def go_on(done: int) -> bool:
+        async with async_session_factory() as own:
+            job = await own.get(EmbeddingJob, job_uuid)
+            if job is None or job.status == "cancelled":
+                return False
+            job.done_pages = min(len(total) + done, job.total_pages)
+            await own.commit()
+            return True
+
+    async with async_session_factory() as session:
+        try:
+            await passages.fill_vectors(session, spec.id, provider, REEMBED_TIMEOUT_SECONDS, go_on)
+        except Exception as e:
+            logger.error(f"reembed: passages failed: {safe_error(e)}")
+            await _fail_embedding_job(job_uuid, f"Embedding API failed: {safe_error(e)}")
+            return
 
     # Atomic flip + cleanup of old model's vectors.
     async with async_session_factory() as session:
@@ -1515,6 +1540,34 @@ async def ai_pre_review_draft_task(
     await run_async_checks(draft_id, expected_round=expected_round)
 
 
+async def update_passages_cron(ctx: dict) -> None:
+    """Every minute: vectors for new passages, and texts that have no passages yet."""
+    from app.database import async_session_factory
+    from app.services.passages import update_passages
+
+    async with async_session_factory() as session:
+        await update_passages(session)
+
+
+async def read_chat_file_task(ctx: dict, file_id: str) -> None:
+    from app.services.chat.files import read_file
+
+    await read_file(uuid.UUID(file_id))
+
+
+async def chat_cleanup_cron(ctx: dict) -> None:
+    """Every night: files without a conversation, and conversations without a question."""
+    from app.database import async_session_factory
+    from app.services.chat import files, store
+
+    async with async_session_factory() as session:
+        empty = await store.remove_empty(session)
+        await session.commit()
+    await files.remove_objects([files.prefix_of(i) for i in empty])
+    if count := await files.remove_orphans():
+        logger.info(f"chat: {count} stored objects without a conversation were deleted")
+
+
 class WorkerSettings:
     """arq worker configuration."""
 
@@ -1529,7 +1582,7 @@ class WorkerSettings:
         # changes in the meantime is merged again. Each AI call has its own, short limit.
         arq_func(ingest_refine_task, timeout=6 * 3600),
         regenerate_plan_task,
-        reembed_all_pages_task,
+        arq_func(reembed_all_pages_task, timeout=REEMBED_TIMEOUT_SECONDS),
         ai_pre_review_draft_task,
     ]
     redis_settings = _get_redis_settings()
@@ -1560,7 +1613,12 @@ class WorkerSettings:
 class SkillWorkerSettings:
     """arq worker configuration dedicated to Skills."""
 
-    functions = [ingest_skill_task, delete_skill_task]
+    functions = [
+        ingest_skill_task,
+        delete_skill_task,
+        # Here, because somebody waits for the file while documents are compiled on the other worker
+        arq_func(read_chat_file_task, timeout=600),
+    ]
     queue_name = "skills_queue"
     redis_settings = _get_redis_settings()
     max_jobs = settings.worker_max_jobs
@@ -1571,6 +1629,9 @@ class SkillWorkerSettings:
     
     cron_jobs = [
         cron(cleanup_temp_uploads_cron, minute=0),
+        cron(chat_cleanup_cron, hour=3, minute=10),
+        # On this worker, because a batch of documents would keep it waiting on the other
+        cron(update_passages_cron, second=20, timeout=300),
         # Every 10 minutes: recover documents whose job was lost. Flips to 'error'
         # only; no auto-retry. It runs here because arq queues crons with ordinary
         # jobs, so on the document worker it would wait behind the batch it protects.

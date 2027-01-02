@@ -360,9 +360,21 @@
       "en": "Update OmniRoute",
       "vi": "Đổi cấu hình OmniRoute"
     },
+    "update_search_engine": {
+      "en": "Switch search",
+      "vi": "Đổi cách tìm kiếm"
+    },
     "update_embedding_key": {
       "en": "Replace search model key",
       "vi": "Thay khóa mô hình tìm kiếm"
+    },
+    "update_chat_models": {
+      "en": "Update chat models",
+      "vi": "Đổi mô hình cho chat"
+    },
+    "send": {
+      "en": "Send",
+      "vi": "Gửi"
     }
   },
   "auditResource": {
@@ -425,6 +437,10 @@
     "source_upload": {
       "en": "Submitted document",
       "vi": "Tài liệu gửi duyệt"
+    },
+    "chat_conversation": {
+      "en": "Chat conversation",
+      "vi": "Cuộc trò chuyện"
     }
   },
   "decision": {

@@ -146,7 +146,10 @@ until the client reconnects.
 ### Tier 1 — Read (all authenticated employees)
 
 #### `search_wiki`
-Semantic search across the knowledge wiki. The results contain only what the employee may see.
+Searches wiki pages and original documents. The results contain only what the employee may see.
+With the search by passages (see [WIKI.md](WIKI.md#search)) it finds a passage by its meaning
+and by its words, so document numbers such as `123/2020` are found too. A result without a
+similarity score was found by its words only.
 
 ```
 search_wiki(query: str, top_k: int = 10) → list of pages with similarity scores,

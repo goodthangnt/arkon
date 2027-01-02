@@ -35,6 +35,7 @@ from app.services.auth_service import (
     hash_password,
     require_admin,
 )
+from app.services.chat import files as chat_files
 from app.services.mcp_auth_service import MCPAuthService
 
 router = APIRouter()
@@ -446,7 +447,10 @@ async def delete_employee(
     if emp.role == ADMIN:
         raise HTTPException(400, "Cannot delete an admin account")
     await log_audit(db, _user, "delete", "employee", str(emp.id), reason=emp.email)
+    attached = await chat_files.conversations_of(db, emp.id)
     await db.delete(emp)
+    await db.commit()
+    await chat_files.remove_objects(attached)
     return {"deleted": True}
 
 

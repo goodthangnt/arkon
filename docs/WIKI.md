@@ -148,6 +148,25 @@ Each page is stored with:
 
 ---
 
+## Search
+
+Arkon splits every wiki page and every document into passages of about 2,000 characters.
+A question is compared with them by meaning and by words, and both lists are merged.
+
+- **Words** follow a change at once, in the same transaction as the text. Document numbers
+  are kept whole, and rare words count more than common ones.
+- **Meaning** needs the search model. A background job computes missing vectors every minute.
+  Until then, and while the model does not answer, a passage is found by its words only.
+- **Rights** are part of both queries. Names of linked pages are left out of the words and of
+  the text for the search model, so a search never confirms that a hidden page exists.
+
+After an update, Arkon keeps using the former search, which compares whole pages, while the
+passages are prepared. An administrator switches in **Settings** once everything is ready, and
+can switch back at any time. When the search model is replaced, the vectors for the new one
+are computed beside the old ones.
+
+---
+
 ## Version history
 
 Every change to a wiki page creates an immutable revision record:

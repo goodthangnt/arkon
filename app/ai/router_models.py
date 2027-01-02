@@ -1,6 +1,6 @@
 """The models that OmniRoute offers, and what Arkon can use them for."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Optional
 
 import httpx
@@ -32,29 +32,44 @@ class RouterModel:
     max_output_tokens: Optional[int]
     llm: Usability
     vision: Usability
+    entry: dict = field(default_factory=dict, repr=False, compare=False)  # as OmniRoute sent it
 
 
 def _positive_int(value: Any) -> Optional[int]:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
 
 
-def _for_writing(entry: dict, context_length: Optional[int]) -> Usability:
+def calls_tools(entry: dict) -> Optional[bool]:
+    """None when OmniRoute does not say it."""
+    capabilities = entry.get("capabilities")
+    return capabilities.get("tool_calling") if isinstance(capabilities, dict) else None
+
+
+def usable_for_text(
+    entry: dict, context_length: Optional[int], min_context_tokens: int, needs_tools: bool,
+    unknown_context: Usability,
+) -> Usability:
     if str(entry.get("type")) in _OTHER_TYPES:
         return Usability(False, "This model does not write texts.")
-    capabilities = entry.get("capabilities")
-    calls_tools = capabilities.get("tool_calling") if isinstance(capabilities, dict) else None
-    if calls_tools is False:
+    if needs_tools and calls_tools(entry) is False:
         return Usability(False, "This model cannot call tools.")
-    if context_length and context_length < MIN_CONTEXT_TOKENS:
+    if context_length and context_length < min_context_tokens:
         return Usability(False, "This model reads too little text at once.")
-    if calls_tools is None:
+    if needs_tools and calls_tools(entry) is None:
         return Usability(True, "OmniRoute does not say whether this model can call tools.")
     if context_length is None:
-        return Usability(True, "OmniRoute does not say how much text this model reads. Arkon uses 32,000 tokens.")
+        return unknown_context
     return Usability(True)
 
 
-def _for_images(entry: dict) -> Usability:
+def _for_writing(entry: dict, context_length: Optional[int]) -> Usability:
+    return usable_for_text(
+        entry, context_length, MIN_CONTEXT_TOKENS, True,
+        Usability(True, "OmniRoute does not say how much text this model reads. Arkon uses 32,000 tokens."),
+    )
+
+
+def usable_for_images(entry: dict) -> Usability:
     if str(entry.get("type")) in _OTHER_TYPES:
         return Usability(False, "This model does not describe images.")
     modalities = entry.get("input_modalities")
@@ -80,7 +95,8 @@ def parse_model(entry: dict) -> RouterModel:
         context_length=context_length,
         max_output_tokens=_positive_int(entry.get("max_output_tokens")),
         llm=_for_writing(entry, context_length),
-        vision=_for_images(entry),
+        vision=usable_for_images(entry),
+        entry=entry,
     )
 
 

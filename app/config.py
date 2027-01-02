@@ -3,7 +3,7 @@ Application configuration loaded from environment variables.
 """
 
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     minio_access_key: str = Field(default="minioadmin")
     minio_secret_key: str = Field(default="minioadmin123")
     minio_bucket: str = Field(default="arkon-files")
+    minio_chat_bucket: str = Field(default="arkon-chat", description="Files that people attach in the chat")
     minio_secure: bool = Field(default=False)
     minio_presign_expiry_hours: int = Field(default=24)
 
@@ -112,6 +113,13 @@ class Settings(BaseSettings):
     )
 
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "ignore"}
+
+    @model_validator(mode="after")
+    def _own_bucket_for_the_chat(self):
+        if self.minio_chat_bucket == self.minio_bucket:
+            # The nightly cleanup of the chat must never see documents
+            raise ValueError("MINIO_CHAT_BUCKET must be another bucket than MINIO_BUCKET")
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:

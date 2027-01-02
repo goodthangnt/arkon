@@ -9,7 +9,7 @@ import asyncio
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, AsyncIterator, Optional, Union
 
 from loguru import logger
 
@@ -122,6 +122,19 @@ class LLMProvider(ABC):
             f"{type(self).__name__} does not support tool calling. "
             "Configure a provider that supports function calling (Anthropic, OpenAI, Google)."
         )
+
+    async def stream(
+        self,
+        messages: list[dict],
+        tools: list[dict],
+        system: Optional[str] = None,
+        max_tokens: Optional[int] = None,
+        may_call: bool = True,
+    ) -> "AsyncIterator[Union[str, AssistantTurn]]":
+        """Pieces of text as they arrive (an empty one is a sign of life), then the complete turn. Without `tools` the model
+        only writes; with `may_call=False` it knows them but may not call one any more."""
+        raise NotImplementedError
+        yield  # makes this an async generator
 
 
 # ---------------------------------------------------------------------------

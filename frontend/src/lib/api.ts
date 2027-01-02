@@ -3,6 +3,7 @@
  * All API calls go through this module.
  */
 
+import { readEvents, type StreamEvent } from "@/lib/event-stream";
 import { errorDetail, validationMessages } from "@/lib/i18n/core";
 import { currentServerText, currentText } from "@/lib/i18n/current";
 import { msg, type Message } from "@/lib/i18n/dictionary";
@@ -151,6 +152,47 @@ export async function apiUpload<T = unknown>(
   if (!res.ok) throw await refusal(res);
 
   return res.json();
+}
+
+/** Ask, and read the answer while it is written. Ends with the stream or with `signal`. */
+export async function* apiStream(path: string, body: unknown, signal: AbortSignal): AsyncGenerator<StreamEvent> {
+  const token = getToken();
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method: "POST",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}), // i18n-ignore: HTTP header
+      },
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    throw connectionError(err, currentText("The server took too long to answer."));
+  }
+  if (!res.ok || !res.body) throw await refusal(res);
+  yield* readEvents(res.body);
+}
+
+/** Save a file that needs the sign-in header, so a plain link cannot load it. */
+export async function apiDownload(path: string, name: string): Promise<void> {
+  const token = getToken();
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {}, // i18n-ignore: HTTP header
+    });
+  } catch (err) {
+    throw connectionError(err, currentText("The server took too long to answer."));
+  }
+  if (!res.ok) throw await refusal(res);
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 export { ApiError };

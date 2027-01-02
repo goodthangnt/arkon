@@ -186,7 +186,7 @@ export function EmbeddingSettingsCard({
         <div className="mb-4 p-3 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800">
           <div className="flex items-center justify-between text-xs mb-1.5">
             <span>
-              {rich("Rebuilding the search data for {model}: {done} of {total} pages", {
+              {rich("Rebuilding the search data for {model}: {done} of {total} parts", {
                 model: <strong>{job.model_spec_id}</strong>,
                 done: job.done_pages,
                 total: job.total_pages,

@@ -244,6 +244,14 @@ def skill_clause(access: Access):
     )
 
 
+def usable_skill_clause(access: Access):
+    """Condition on Skill: may be seen, in use, and with a finished version. While a new
+    version is read, the last one counts."""
+    return and_(
+        skill_clause(access), Skill.status.in_(("active", "processing")), Skill.storage_path.is_not(None),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Drafts and branches: they take department and types from the page
 # ---------------------------------------------------------------------------
